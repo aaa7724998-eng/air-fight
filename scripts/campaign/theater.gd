@@ -164,10 +164,12 @@ static func layout(m: Mission) -> Array:
 				add.call("TRUCK", (i % 3 - 1) * 90.0, 100.0 + (i / 3) * 130.0, false, 0, Vector2((i % 3 - 1) * 90.0, 3600.0))
 			for i in 3:
 				add.call("TANK", (i - 1) * 200.0, -120.0, false, 0)
-			for i in 7:
-				add.call("TANK", (i % 4 - 1.5) * 200.0, -1500.0 - (i / 4) * 200.0, true, 1, Vector2((i % 4 - 1.5) * 150.0, 3000.0))
-			for i in 3:
-				add.call("HELI", (i - 1) * 400.0, -2000.0, true, 1, Vector2((i - 1) * 200.0, 2600.0))
+			for i in 4:                   # 追兵
+				add.call("TANK", (i - 1.5) * 200.0, -900.0, true, 1, Vector2((i - 1.5) * 150.0, 3000.0))
+			for i in 4:                   # 埋伏在退路兩側，不清掉就過不去
+				add.call("TANK", (-1.0 if i % 2 == 0 else 1.0) * 420.0, 1250.0 + i * 420.0, true)
+			for i in 4:
+				add.call("HELI", (i - 1.5) * 500.0, -1300.0, true, 1, Vector2((i - 1.5) * 160.0, 2900.0))
 		Kind.DRONES:
 			for i in 14:
 				add.call("DRONE", (i % 7 - 3) * 170.0, 6300.0 + (i / 7) * 800.0, true, 1, Vector2((i % 7 - 3) * 60.0, 0.0))

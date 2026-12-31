@@ -88,6 +88,9 @@ func _scout() -> void:
 		mission.crowd = Mission.crowd_setting
 		mission.surprise(rng, true)
 		mission.muddle(rng)
+		mission.weather = ["clear", "cloud", "rain", "storm", "fog"][rng.randi() % 5]
+		mission.night = rng.randf() < 0.25
+		mission.boss = [-1, -1, 0, 2, 3, 4, 5][rng.randi() % 7]
 		mission.airship = 1
 
 
@@ -96,10 +99,11 @@ func _new_battle() -> void:
 		view.queue_free()
 		hud.queue_free()
 		sim.dispose()
-	var land := "%d/%d/%s/%d" % [mission.place, mission.climate, mission.style, mission.stage]
+	var land := "%d/%d/%s/%d/%s/%s" % [mission.place, mission.climate, mission.style, mission.stage, mission.weather, mission.night]
 	if land != _land:
 		_land = land
 		Terrain.prepare(mission.place, mission.style, mission.stage)
+		Terrain.make_clouds(mission.place + mission.stage * 31, mission.weather)
 		if _world:
 			_world.queue_free()
 		_world = World.new(mission.climate)
@@ -122,6 +126,9 @@ func _new_battle() -> void:
 		sfx.radio(dur))
 	hud.command_given.connect(func(cmd: int, squad: Squad, aim: Object) -> void:
 		if sim.command(cmd, squad, aim):
+			sfx.play("order", -4.0))
+	hud.divert_requested.connect(func(squad: Squad) -> void:
+		if sim.divert(squad):
 			sfx.play("order", -4.0))
 	hud.request_answered.connect(func(squad: Squad) -> void:
 		if sim.answer_request(squad):
@@ -264,7 +271,7 @@ func _absent() -> String:
 	if campaign:
 		for i in Campaign.SQUADS:
 			if campaign.hired[i] == 1 and not campaign.ready(i, mission.place):
-				out.append("%s（%s）" % [BattleSim.ALLY_FLIGHTS[i], "缺 %d 架" % campaign.lost[i] if campaign.lost[i] > 0 else "在%s，不在航程內" % Campaign.info(campaign.bases[i]).name])
+				out.append("%s（%s）" % [BattleSim.ALLY_FLIGHTS[i], "缺 %d 架" % campaign.lost[i] if campaign.lost[i] > 0 else campaign.why_not(i, mission.place)])
 	return "、".join(out)
 
 
@@ -283,6 +290,8 @@ func _show_briefing() -> void:
 	else:
 		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.seen("cap"), mission.seen("reserve"), tier,
 			mission.pilots(), mission.seen("sam"), mission.seen("aaa")], 20 if tight else 24, Color(0.8, 0.88, 0.94))
+	if mission.boss >= 0:
+		_label(v, "敵方王牌「%s」出陣：%s" % [Campaign.BOSSES[mission.boss].nick, Campaign.BOSSES[mission.boss].desc], 23, WARN_TEXT)
 	if mission.shadow_text() != "":
 		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 實力僅次於燕子" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
 	if not tight and mission.reserve > 0 and mission.kind not in [Theater.Kind.AIRFIELD, Theater.Kind.FLEET]:
@@ -324,6 +333,7 @@ func _show_briefing() -> void:
 		notes.append("空中戰艦蒼穹號 %d 級隨隊" % mission.airship)
 	if mission.awacs > 0:
 		notes.append("預警機天眼 %d 級" % mission.awacs)
+	notes.append(Campaign.WEATHER_NAMES[mission.weather] + ("、夜間" if mission.night else ""))
 	notes.append("情報可信度 %d%%" % roundi(mission.trust() * 100.0))
 	notes.append("空中支援 %d 次" % mission.support)
 	if mission.allies + mission.foes > 0:
@@ -413,6 +423,10 @@ func _show_map(c: Campaign) -> void:
 			campaign = map.campaign
 			target = -1
 			_plan(campaign.defend_mission()))
+		map.evac_requested.connect(func() -> void:
+			campaign = map.campaign
+			target = -1
+			_plan(campaign.evac_mission()))
 		map.quick_requested.connect(func() -> void:
 			campaign = null
 			_scout()
@@ -424,6 +438,9 @@ func _show_map(c: Campaign) -> void:
 
 func _plan(m: Mission) -> void:
 	mission = m
+	for a: Dictionary in campaign.alerts:      # 別的省份同時告急：戰鬥中可以分兵去救
+		if a.to != m.place and m.other_front.is_empty():
+			m.other_front = {"to": a.to, "name": Campaign.info(a.to).name}
 	mission.gears = campaign.gears()
 	while roles.filter(func(o: int) -> bool: return o != Squad.Order.NONE).size() > BattleSim.MAX_SORTIE:
 		roles[roles.rfind(roles.filter(func(o: int) -> bool: return o != Squad.Order.NONE)[-1])] = Squad.Order.NONE
@@ -454,20 +471,30 @@ func _settle(won: bool) -> void:
 	campaign.news.clear()
 	var foe: int = campaign.owner[campaign.threat.from] if mission.defend else campaign.owner[target]
 	campaign.wear(mission.place, regular, mission.tanks - sim.column_left() if mission.kind == Theater.Kind.PUSH else 0, won)
-	if mission.defend:
+	var spot := {} if campaign.threat.is_empty() else campaign.threat.duplicate()
+	if mission.kind == Theater.Kind.EVAC:
+		campaign._take_losses(losses)
+		campaign.retreat(spot.to, won)
+	elif mission.defend:
 		campaign.finish_defence(won, losses)
 	else:
 		campaign.finish_attack(target, won, downed, losses)
-		var headline := campaign.news.duplicate()
-		campaign.end_turn()
-		campaign.news = headline + campaign.news if won else campaign.news
 	for sq in sim.squads:
 		if sq.members[0].shadow and sq.members.all(func(f: Fighter) -> bool: return f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]):
 			campaign.shadow_down(sq.members[0].shadow)
 	campaign.spoils(sim.bounty, foe, downed, regular[1])
+	for f in sim.fighters:
+		if f.boss > 0 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]:
+			campaign.boss_down(mission.boss)
+	if sim.diverted:                  # 戰鬥中派去支援別條戰線的小隊
+		for a: Dictionary in campaign.alerts.duplicate():
+			if a.to == mission.other_front.to:
+				campaign.threat = a
+				campaign.finish_defence(campaign.rng.randf() < 0.85, [], true)
 	var ship := sim.airship()
 	if ship and not ship.alive():
 		campaign.airship_wrecked()
+	campaign.after_sortie(range(roles.size()).filter(func(i: int) -> bool: return roles[i] != Squad.Order.NONE) + ([Campaign.AIRSHIP] if mission.airship > 0 else []))
 	campaign.save()
 
 
@@ -484,7 +511,7 @@ func _show_result() -> void:
 	var dead: int = count.call(Fighter.Fate.KIA)
 	var lost: int = dead + count.call(Fighter.Fate.EJECTED)
 	var won := sim.result == BattleSim.Result.WIN
-	var title := "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign and _last_stage() else "%s任務達成") % mission.base_name
+	var title := "%s撤退成功" % mission.base_name if mission.kind == Theater.Kind.EVAC else "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign and _last_stage() else "%s任務達成") % mission.base_name
 	if sim.failure != "":
 		title = sim.failure + "，任務失敗"
 	elif sim.result == BattleSim.Result.DRAW:
@@ -520,9 +547,11 @@ func _show_result() -> void:
 		if won and not mission.defend and not _last_stage():
 			_label(v, "戰線向前推進：%s第 %d/%d 階段。" % [mission.base_name, mission.stage + 1, campaign.depth(target)], 27, Hud.GOOD)
 		elif won and not mission.defend:
-			_label(v, "%s併入我國領土，週收入 +%d。" % [mission.base_name, Campaign.info(target).value * 6], 27, Hud.GOOD)
+			_label(v, "%s併入我國領土，日收入 +%d。" % [mission.base_name, Campaign.info(target).value * 6], 27, Hud.GOOD)
+		elif mission.kind == Theater.Kind.EVAC:
+			_label(v, "%s讓給敵軍，%s" % [mission.base_name, "部隊與居民平安撤出，敵人的補給線拉長了。" if won else "撤退途中損失慘重，只有一半部隊脫身。"], 25, Hud.GOOD if won else Hud.FOE)
 		elif mission.defend and not won:
-			_label(v, ("%s失守。" if campaign.progress(campaign.threat.to, campaign.owner[campaign.threat.from]) + 1 >= Campaign.HOME_DEPTH else "%s的外圍陣地失守，再輸一次就會丟掉這個省份。") % mission.base_name, 27, Hud.FOE)
+			_label(v, ("%s失守。" if campaign.siege[campaign.threat.to] + 0.9 >= campaign.depth(campaign.threat.to) else "%s的防線被突破，外圍陣地失守。") % mission.base_name, 27, Hud.FOE)
 		if cost > 0:
 			_label(v, "補充飛機需要 %d，不足時缺額的小隊無法出擊。" % cost, 22, Color(1, 1, 1, 0.7))
 		_button(_row(v), "回到世界地圖", func() -> void:

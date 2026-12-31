@@ -38,6 +38,7 @@ var move_cd := 0.0
 var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
+var boss := 0            ## 各國王牌：1 日晷、2 鐵冬、3 白后、4 信風、5 獨眼鯊；0 = 不是
 var npc := false         ## 正規空軍：不歸玩家指揮，不算進勝負，數量多、技術差
 var wind := false        ## ACE 隊：不會被擊落，飛行不受重力和能量限制
 var prime := false       ## ACE1：全世界最強，連 SHADOW 22 也贏不了他
@@ -47,6 +48,7 @@ var drift := false       ## SHADOW 22：飛法和 ACE 隊同級，但會被擊�
 var dodge_cd := 0.0
 var pressure := 0.0      ## SHADOW 22 被 ACE1 緊咬的累積秒數
 var tired_t := 0.0       ## 體力透支、露出破綻的剩餘秒數
+var hidden_t := 0.0      ## 剛在雲裡，還沒被重新看見的剩餘秒數
 var shy_t := 0.0         ## 剛被防空逼退，短時間內不會再被逼退一次
 var stagger_t := 0.0     ## ACE 被 SHADOW 22 逼退的剩餘秒數，期間無法開火
 var sweep := 0.0         ## 可變翼：0 全展開，1 收成三角形

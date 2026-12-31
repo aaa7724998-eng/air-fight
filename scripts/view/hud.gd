@@ -6,6 +6,7 @@ extends Control
 
 signal command_given(cmd: int, squad: Squad, aim: Object)
 signal request_answered(squad: Squad)
+signal divert_requested(squad: Squad)
 signal follow_requested(f: Fighter)
 signal mode_changed(mode: int)
 signal pause_requested
@@ -18,11 +19,12 @@ const GOOD := Color("66e08a")
 const PANEL := Color(0.02, 0.06, 0.1, 0.62)
 const CELL := Vector2(66, 62)
 const RADAR_R := 104.0
-const RADAR_RANGE := 5200.0
+const RADAR_RANGE := 6800.0
 
 var sim: BattleSim
 var view: BattleView
 var aim: Object                ## 點選的對象：Ground、敵方 Fighter 或友軍小隊
+var _call_box := Rect2()       ## 另一條戰線的求援卡片
 var _ask := Rect2()            ## 支援請求卡片
 var confirm_t := 0.0           ## 撤退要再按一次的剩餘秒數
 var sel: Squad                 ## 目前要下令的小隊
@@ -100,6 +102,11 @@ func handle(e: Dictionary) -> void:
 		"request": show_banner("%s請求支援！%s逼近" % [e.name, e.foe], WARN)
 		"request_done": show_banner("支援成功！%s脫險%s" % [e.name, "，空中支援 +1" if e.bonus else ""], GOOD)
 		"request_failed": show_toast("%s沒能撐住" % e.name)
+		"wave": show_banner("%s%s的%s趕到戰場！" % [e.nation, e.from, "友軍" if e.team == 0 else "敵軍增援"], GOOD if e.team == 0 else FOE)
+		"front_call": show_banner("%s戰線同時告急！要不要分兵？" % e.name, FOE)
+		"diverted": show_toast("已派隊馳援%s" % e.name)
+		"cloud_escape": _call(e.who, "鑽進雲裡", 1.6)
+		"boss_in": show_banner("敵方王牌「%s」出現！" % e.name, FOE)
 		"tired": show_toast("SHADOW 22 露出破綻！")
 		"clash": _call(e.who, "被逼退", 2.2)
 
@@ -270,6 +277,9 @@ func _tap_ui(p: Vector2) -> bool:
 			_choose(hit)
 		else:
 			map_open = false
+		return true
+	if not sim.front_call.is_empty() and _call_box.has_point(p):
+		divert_requested.emit(sel)
 		return true
 	if not sim.request.is_empty() and _ask.has_point(p):
 		request_answered.emit(sel)
@@ -747,6 +757,8 @@ func _draw_detail() -> void:
 
 func _progress() -> String:
 	var total := sim.base_total()
+	if sim.mission.kind == Theater.Kind.EVAC:
+		return "掩護撤退　%d/5 輛已脫身" % sim.arrived
 	if sim.phase == 1:
 		return "掩護空降部隊　%d 架在途中，抵達 2 架就佔領" % sim.landing_party().filter(func(g: Ground) -> bool: return g.moving).size()
 	if sim.done:
@@ -787,7 +799,7 @@ func _draw_top() -> void:
 	_text(Vector2(size.x * 0.5 + 78, 42), "%d 幀%s" % [Engine.get_frames_per_second(), "　最低 %d" % _fps_low if _fps_low < 999.0 else ""], 17, Color(1, 1, 1, 0.6))
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
-	elif not duel and sim.mission.defend:
+	elif not duel and sim.mission.defend and sim.mission.kind != Theater.Kind.EVAC:
 		_text(Vector2(size.x * 0.5 - 300, 80), "防衛%s　防線 %d%%　敵機 %d%s" % [sim.mission.base_name, ceili(sim.front), sim.team_flying(1).size(),
 			"　%s %d" % [sim.mission.word(), sim.base_left()] if sim.base_total() > 0 else ""], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel:
@@ -851,6 +863,11 @@ func _draw_buttons() -> void:
 
 ## 支援請求卡片：點一下就派選中的小隊去
 func _draw_request() -> void:
+	if not sim.front_call.is_empty():
+		_call_box = Rect2(size.x * 0.5 - 190, size.y - 318, 380, 60)
+		_box(_call_box, Color(0.4, 0.05, 0.04, 0.9), FOE, 2.5)
+		_text(_call_box.position + Vector2(12, 25), "總部：%s戰線同時告急！" % sim.front_call.name, 20, Color.WHITE)
+		_text(_call_box.position + Vector2(12, 50), "點這裡派%s隊離場馳援　%d 秒" % [sel.name, ceili(sim.front_call.t)], 18, WARN)
 	if sim.request.is_empty():
 		return
 	var q: Dictionary = sim.request

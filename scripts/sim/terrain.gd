@@ -58,6 +58,29 @@ static func prepare(place: int, style := "", stage := 0) -> void:
 	ISLANDS = list
 
 
+## 雲：[中心, 半徑]。模擬和畫面共用；躲進雲裡不容易被鎖定
+static var clouds: Array = []
+
+
+static func make_clouds(cloud_seed: int, weather: String) -> void:
+	clouds = []
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([cloud_seed, weather, 11])
+	var count: int = {"clear": 16, "cloud": 40, "rain": 46, "storm": 54, "fog": 24, "snow": 40}.get(weather, 24)
+	for i in count:
+		var high := r.randf() < 0.3
+		clouds.append([Vector3(r.randf_range(-10000, 10000), r.randf_range(3300, 4600) if high else r.randf_range(1500, 3100), r.randf_range(-10000, 9000)), r.randf_range(330.0, 820.0)])
+
+
+static func in_cloud(p: Vector3) -> bool:
+	for c: Array in clouds:
+		var d: Vector3 = p - c[0]
+		d.y *= 2.2                    # 雲是扁的
+		if d.length_squared() < c[1] * c[1]:
+			return true
+	return false
+
+
 static func _setup() -> void:
 	for d: Array in ISLANDS:
 		var n := FastNoiseLite.new()
