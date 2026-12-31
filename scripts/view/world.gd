@@ -11,6 +11,13 @@ const CLIMATES := [
 
 var ocean: MeshInstance3D
 var climate := 0
+var env := Environment.new()             ## 以下給 Weather 調整
+var sky := ProceduralSkyMaterial.new()
+var sun := DirectionalLight3D.new()
+var fog := 0.00007                       ## 霧的基本濃度；鑽進雲裡時會在這之上加濃
+var _cloud_mat := ShaderMaterial.new()
+var _hideouts: Array = []                ## 有遮蔽作用的雲 [中心, 半徑]
+var _inside := 0.0
 
 
 func _init(c := 0) -> void:
@@ -19,7 +26,7 @@ func _init(c := 0) -> void:
 
 func _ready() -> void:
 	var look: Array = CLIMATES[climate]
-	var sky_mat := ProceduralSkyMaterial.new()
+	var sky_mat := sky
 	sky_mat.sky_top_color = look[0]
 	sky_mat.sky_horizon_color = look[1]
 	sky_mat.sky_curve = 0.11
@@ -27,12 +34,13 @@ func _ready() -> void:
 	sky_mat.ground_horizon_color = look[1]
 	sky_mat.ground_curve = 0.3
 	sky_mat.sun_angle_max = 22.0
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
-	var env := Environment.new()
+	sky_mat.sky_cover = _stars()
+	sky_mat.sky_cover_modulate = Color(0, 0, 0, 0)
+	var dome := Sky.new()
+	dome.sky_material = sky_mat
+	dome.radiance_size = Sky.RADIANCE_SIZE_128
 	env.background_mode = Environment.BG_SKY
-	env.sky = sky
+	env.sky = dome
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 0.9
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
@@ -47,7 +55,6 @@ func _ready() -> void:
 	we.environment = env
 	add_child(we)
 
-	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-32, 140, 0)
 	sun.light_color = look[7]
 	sun.light_energy = 1.5
@@ -186,34 +193,78 @@ static func puff_texture() -> ImageTexture:
 	return _puff
 
 
+## 鏡頭在雲裡時整片變白，出雲立刻放晴
+func _process(dt: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	var deep := 0.0
+	if cam:
+		var eye := cam.global_position
+		for c: Array in _hideouts:
+			var off: Vector3 = (eye - c[0]) / float(c[1])
+			off.y /= 0.62
+			deep = maxf(deep, 1.0 - smoothstep(0.62, 0.95, off.length()))
+	_inside = move_toward(_inside, deep, dt * 3.5)
+	env.fog_density = lerpf(fog, 0.011, _inside * _inside)
+	env.fog_sky_affect = _inside
+
+
+## 雲的明暗，陰天時由 Weather 調暗
+func cloud_shade(k: float) -> void:
+	_cloud_mat.set_shader_parameter("shade", k)
+
+
+## 星空貼圖，夜裡疊在天空上
+static func _stars() -> ImageTexture:
+	var img := Image.create(2048, 1024, false, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for i in 2200:
+		var y := int(acos(rng.randf_range(-0.15, 1.0)) / PI * 1023.0)      # 天頂不會擠成一團
+		var b := pow(rng.randf(), 5.0) * 0.75 + 0.1
+		img.set_pixel(rng.randi() % 2048, y, Color(b * rng.randf_range(0.8, 1.0), b * 0.93, b))
+	return ImageTexture.create_from_image(img)
+
+
+## 有 Terrain.clouds 清單時照清單畫（模擬用同一份來遮蔽），否則隨機撒
 func _clouds() -> void:
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/cloud.gdshader")
-	mat.set_shader_parameter("puff", puff_texture())
+	_cloud_mat.shader = load("res://shaders/cloud.gdshader")
+	_cloud_mat.set_shader_parameter("puff", puff_texture())
 	var quad := QuadMesh.new()
-	quad.material = mat
+	quad.material = _cloud_mat
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 5
+	var spots: Array = []      # [位置, 大小, 不透明度]
+	var listed: Variant = (load("res://scripts/sim/terrain.gd") as GDScript).get("clouds")
+	if _hideouts.is_empty() and listed is Array:
+		_hideouts = listed
+	for c: Array in _hideouts:
+		var radius: float = c[1]
+		var n := clampi(int(radius / 26.0), 12, 30)
+		for p in n:
+			var dir := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized() * pow(rng.randf(), 0.45) * 0.78
+			dir.y = maxf(dir.y, -0.42) * 0.62      # 底部較平
+			spots.append([c[0] + dir * radius, radius * rng.randf_range(0.6, 1.05), rng.randf_range(0.72, 0.95)])
+	if _hideouts.is_empty():
+		for c in 60:
+			var centre := Vector3(rng.randf_range(-10000, 10000), rng.randf_range(1100, 2000), rng.randf_range(-10000, 10000))
+			if c % 4 == 0:
+				centre.y = rng.randf_range(2900, 4200)
+			var size := rng.randf_range(330, 800)
+			for p in 9:
+				spots.append([centre + Vector3(rng.randf_range(-1, 1) * size, rng.randf_range(-0.1, 0.22) * size, rng.randf_range(-0.6, 0.6) * size),
+					size * rng.randf_range(0.5, 1.1), rng.randf_range(0.5, 0.85)])
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = quad
-	const CLOUDS := 60
-	const PUFFS := 9
-	mm.instance_count = CLOUDS * PUFFS
-	for c in CLOUDS:
-		var centre := Vector3(rng.randf_range(-10000, 10000), rng.randf_range(1100, 2000), rng.randf_range(-10000, 10000))
-		if c % 4 == 0:
-			centre.y = rng.randf_range(2900, 4200)
-		var size := rng.randf_range(330, 800)
-		for p in PUFFS:
-			var at := centre + Vector3(rng.randf_range(-1, 1) * size, rng.randf_range(-0.1, 0.22) * size, rng.randf_range(-0.6, 0.6) * size)
-			var s := size * rng.randf_range(0.5, 1.1)
-			mm.set_instance_transform(c * PUFFS + p, Transform3D(Basis.from_scale(Vector3(s, s * 0.6, 1)), at))
-			var g := rng.randf_range(0.93, 1.0)
-			mm.set_instance_color(c * PUFFS + p, Color(g, g, g, rng.randf_range(0.5, 0.85)))
+	mm.instance_count = spots.size()
+	for i in spots.size():
+		var s: float = spots[i][1]
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(s, s * 0.66, 1)), spots[i][0]))
+		var g := rng.randf_range(0.93, 1.0)
+		mm.set_instance_color(i, Color(g, g, g, spots[i][2]))
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-12000, 0, -12000), Vector3(24000, 6000, 24000))
+	mi.custom_aabb = AABB(Vector3(-20000, 0, -20000), Vector3(40000, 9000, 40000))
 	add_child(mi)

@@ -61,6 +61,9 @@ static func _air(f: Fighter) -> Color:
 
 ## 有專屬機體的我方小隊
 static func _role(f: Fighter) -> int:
+	var boss: Variant = f.get("boss")
+	if boss:
+		return 10 + int(boss)
 	return f.flight if f.team == 0 and not f.npc and f.flight in [PlaneMeshBuilder.HAMMER, PlaneMeshBuilder.ALBATROSS] else 0
 
 
@@ -113,7 +116,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		mi.add_child(burner)
 		for ground: bool in [false, true]:      # 掛彈：剩幾枚就顯示幾枚，模型共用
 			var rack := MultiMeshInstance3D.new()
-			rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind)
+			rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind or _role(f) > 10)
 			rack.name = "Agm" if ground else "Aam"
 			mi.add_child(rack)
 		var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
@@ -138,6 +141,11 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		add_child(pivot)
 		_planes[f] = pivot
 		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
+		if _role(f) > 10:
+			for r: Ribbon in _trails[f]:
+				r.color = Color(PlaneMeshBuilder.BOSSES[_role(f)][6], 0.55)
+				r.width = 1.7
+				r.fade_time = 2.4
 		if f.wind or f.drift:      # 翼尖是有色長尾，另有四條只在側滑時出現的氣流
 			_trails[f] = [_ribbon(1.8, _air(f), 3.2, 3.0), _ribbon(1.8, _air(f), 3.2, 3.0)]
 			for i in 4:
@@ -872,8 +880,29 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			if e.fire:      # 火球由亮橘冷卻成黑煙
 				c = c.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.05, 0.34, k))
 			n = _draw_ball(n, e, Color(c, (1.0 - k) * 0.9), e.size * (0.3 + 0.7 * sqrt(k)))
+	n = _nav_lights(n, eye)
 	_sprites.visible_instance_count = n
 	_fx = keep
+
+
+## 夜間航行燈：左紅右綠，機尾白燈閃爍。由 Weather 設定 night
+var night := 0.0
+
+
+func _nav_lights(n: int, eye: Vector3) -> int:
+	if night < 0.25:
+		return n
+	for f: Fighter in _planes:
+		if not f.flying() or eye.distance_squared_to(f.pos) > 1.6e7:
+			continue
+		var node: Node3D = _planes[f]
+		var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f)) * PLANE_SCALE
+		var size := clampf(eye.distance_to(f.pos) * 0.006, 1.2, 9.0)
+		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * (tip * Vector3(-1, 1, 1))}, Color(1.6, 0.16, 0.1, night), size)
+		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * tip}, Color(0.12, 1.5, 0.35, night), size)
+		if fmod(_clock + f.id * 0.37, 1.3) < 0.12:
+			n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * Vector3(0, 6, 14)}, Color(1.8, 1.8, 1.8, night), size * 1.6)
+	return n
 
 
 func _draw_ball(i: int, e: Dictionary, c: Color, size: float) -> int:

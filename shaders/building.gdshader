@@ -1,6 +1,7 @@
 shader_type spatial;
 // 佈景方塊：牆面自動長出窗戶，屋頂和小物件保持素面
 
+global uniform float night;
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 varying vec3 at;
 varying vec3 face;
@@ -28,6 +29,9 @@ void fragment() {
 		w = mix(w, 0.23, smoothstep(0.25, 0.6, max(px.x, px.y)));
 		col = mix(col, vec3(0.03, 0.045, 0.06), w * 0.85);
 		ROUGHNESS = mix(0.9, 0.25, w);
+		vec2 room = floor(uv / vec2(4.4, 4.2)) + floor(tint.rg * 91.0) + floor(size.xz);
+		float lit = step(0.52, fract(sin(dot(room, vec2(12.99, 78.23))) * 43758.5));      // 夜裡半數窗戶亮著
+		EMISSION = vec3(1.0, 0.72, 0.36) * w * mix(lit, 0.3, smoothstep(0.25, 0.6, max(px.x, px.y))) * night * 1.1;
 	}
 	ALBEDO = col;
 	SPECULAR = 0.4;

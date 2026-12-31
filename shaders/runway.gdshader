@@ -3,6 +3,7 @@ shader_type spatial;
 
 uniform vec2 half_size = vec2(625.0, 35.0);
 uniform float major = 1.0;       // 1 = 跑道，0 = 滑行道
+global uniform float night;
 uniform sampler2D noise : filter_linear_mipmap_anisotropic, repeat_enable;
 varying vec3 at;
 
@@ -34,5 +35,7 @@ void fragment() {
 		paint = max(band(at.z, 0.5), band(z - half_size.y + 2.0, 0.4));
 		ALBEDO = mix(col, vec3(0.65, 0.48, 0.08), paint * 0.8);
 	}
+	float edge_lamp = step(abs(z - half_size.y + 1.6), 1.1) * step(fract(at.x / 30.0), 0.075);      // 夜間跑道邊燈
+	EMISSION = (major > 0.5 ? vec3(1.0, 0.86, 0.6) : vec3(0.15, 0.35, 1.0)) * edge_lamp * night * 6.0;
 	ROUGHNESS = 0.9;
 }
