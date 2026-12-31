@@ -712,6 +712,11 @@ func runway_ok() -> bool:
 	return g == null or g.alive()
 
 
+## 還有幾波敵機沒到
+func waves_ahead() -> int:
+	return squads.filter(func(q: Squad) -> bool: return q.launch_at >= 0.0).size() if runway_ok() else 0
+
+
 func enemy_grounds() -> bool:
 	return grounds.any(func(g: Ground) -> bool: return g.team == 1 and g.alive())
 
@@ -2916,12 +2921,19 @@ func _check_end() -> void:
 				loose += 1
 		if time > 20.0:
 			front = maxf(0.0, front - loose * FRONT_DAMAGE / 60.0 / (1.0 + 0.25 * mission.fortify))
-		if base_left() == 0 and team_flying(1).size() <= mission.cap:      # 剩四分之一就潰退，追不追隨你
+		var ahead := waves_ahead()
+		if ahead > 0 and team_flying(1).is_empty():      # 打退一波，下一波提早到，防線趁空檔重整
+			front = minf(100.0, front + 0.4 / 60.0)
+			for q in squads:
+				if q.launch_at >= 0.0:
+					q.launch_at = minf(q.launch_at, time + 9.0)
+					break
+		if ahead == 0 and base_left() == 0 and team_flying(1).size() <= mission.cap:      # 剩四分之一就潰退，追不追隨你
 			for e in team_flying(1):
 				e.state = Fighter.State.RETREAT
 		if team_flying(0).is_empty() or front <= 0.0:
 			result = Result.LOSE
-		elif base_left() == 0 and team_flying(1).is_empty() or time > DEFEND_TIME and base_left() == 0 or time > DEFEND_TIME + 60.0:
+		elif ahead == 0 and base_left() == 0 and team_flying(1).is_empty() or time > DEFEND_TIME and base_left() == 0 or time > DEFEND_TIME + 60.0:
 			result = Result.WIN
 	elif done:
 		done_t += 1.0 / 60.0

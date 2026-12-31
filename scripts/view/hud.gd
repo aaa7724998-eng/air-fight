@@ -106,7 +106,6 @@ func handle(e: Dictionary) -> void:
 		"front_call": show_banner("%s戰線同時告急！要不要分兵？" % e.name, FOE)
 		"diverted": show_toast("已派隊馳援%s" % e.name)
 		"cloud_escape": _call(e.who, "鑽進雲裡", 1.6)
-		"boss_in": show_banner("敵方王牌「%s」出現！" % e.name, FOE)
 		"tired": show_toast("SHADOW 22 露出破綻！")
 		"clash": _call(e.who, "被逼退", 2.2)
 
@@ -669,7 +668,7 @@ func _order_text(q: Squad) -> String:
 	if q.team == 1:
 		if q.launch_at < 0.0 or not sim.runway_ok():
 			return "" if q.fighting().is_empty() else Squad.PLAN_NAMES[q.plan] + (q.focus.name if q.plan == Squad.Plan.HUNT and q.focus else "")
-		return "%d 秒後起飛" % maxi(0, ceili(q.launch_at - sim.time))
+		return ("%d 秒後抵達" if sim.mission.defend else "%d 秒後起飛") % maxi(0, ceili(q.launch_at - sim.time))
 	if q.leader() == null:
 		return ""
 	if q.cmd == Squad.Cmd.ATTACK:

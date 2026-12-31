@@ -552,6 +552,7 @@ func defend_mission() -> Mission:
 	m.kind = Theater.defence(threat.to, day())
 	if m.has_targets():               # 地面部隊來犯時，空中掩護少一隊
 		m.cap = maxi(1, m.cap - 1)
+	m.reserve = mini(4 - mini(m.cap, 4), 1 + int(day() > 12))      # 一波一波來，不會一次打完
 	if bosses.has(foe) and siege[threat.to] > 1.5 and m.shadows.is_empty():
 		m.boss = foe
 	_finish_mission(m, threat.to, foe)
