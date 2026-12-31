@@ -29,7 +29,7 @@ static func material() -> ShaderMaterial:
 
 static func build(parent: Node3D, g: Ground) -> void:
 	var mi := _part(parent, g.kind + ("_ALLY" if g.team == 0 else ""))
-	if g.place == "air":
+	if g.place == "air" and g.kind != "AIRSHIP":
 		mi.position.y = 6.0
 		mi.scale = Vector3.ONE * 1.4
 	if g.kind == "HELI":
@@ -39,27 +39,20 @@ static func build(parent: Node3D, g: Ground) -> void:
 		rotor.name = "Rotor"
 	if g.kind == "SILO":
 		_part(parent, "ICBM").name = "Icbm"
+	if g.kind == "AIRSHIP":
+		for spot: Vector3 in FANS:
+			var fan := _part(parent, "FAN")
+			fan.position = spot
+			fan.name = "Fan%d" % fan.get_index()
 
 
 static func animate(n: Node3D, g: Ground, clock: float) -> void:
 	if g.kind == "HELI":
 		n.get_node("Rotor").rotation.y = clock * 30.0
-
-
-## 空中戰艦（暫用模型，等正式版）：長約 260 公尺，扁平艦身、兩側升力艙、艦橋與下方主砲
-static func _airship(st: SurfaceTool) -> void:
-	for p: Array in [[Vector3(46, 26, 230), Vector3.ZERO, ALLY], [Vector3(30, 16, 60), Vector3(0, -4, -140), ALLY.darkened(0.15)],
-			[Vector3(34, 14, 170), Vector3(-52, 4, 10), ALLY.lightened(0.1)], [Vector3(34, 14, 170), Vector3(52, 4, 10), ALLY.lightened(0.1)],
-			[Vector3(20, 22, 34), Vector3(0, 22, 40), NAVY], [Vector3(16, 6, 6), Vector3(0, 28, 23), GLASS],
-			[Vector3(8, 8, 90), Vector3(0, -20, -60), DARK], [Vector3(4, 34, 40), Vector3(-52, 24, 80), NAVY], [Vector3(4, 34, 40), Vector3(52, 24, 80), NAVY],
-			[Vector3(24, 10, 10), Vector3(-52, 4, 98), DARK], [Vector3(24, 10, 10), Vector3(52, 4, 98), DARK]]:
-		var box := BoxMesh.new()
-		box.size = p[0]
-		var data := box.get_mesh_arrays()
-		for i: int in data[Mesh.ARRAY_INDEX]:
-			st.set_color(p[2])
-			st.set_normal(data[Mesh.ARRAY_NORMAL][i])
-			st.add_vertex(data[Mesh.ARRAY_VERTEX][i] + p[1])
+	elif g.kind == "AIRSHIP":
+		for part in n.get_children():
+			if part.name.begins_with("Fan"):
+				part.rotation.y = clock * 9.0
 
 
 static func _part(parent: Node3D, id: String) -> MeshInstance3D:
@@ -97,6 +90,7 @@ static func mesh(id: String) -> ArrayMesh:
 			"AWACS": _awacs(st)
 			"DISH": _dish(st)
 			"CHUTE": _chute(st)
+			"FAN": _fan(st)
 		st.generate_normals()
 		_cache[id] = st.commit()
 		_cache[id].surface_set_material(0, material())
@@ -550,3 +544,63 @@ static func _chute(st: SurfaceTool) -> void:
 		var a := TAU * i / 8.0
 		_rod(st, Vector3(cos(a) * 7.8, 0, sin(a) * 7.8), Vector3(0, -13, 0), 0.05, DARK, 3)
 	_lathe(st, Vector3(0, -15.4, 0), [[0.0, 0.2], [0.3, 0.55], [1.6, 0.6], [2.0, 0.3], [2.2, 0.4], [2.6, 0.35], [2.8, 0.05]], Color(0.26, 0.3, 0.2), 8)
+
+
+## 空中戰艦「蒼穹號」，長約 260 公尺：寬扁的升力艦身，左右浮筒各有兩具升力風扇，艦底主砲塔，側舷防空砲
+const FANS := [Vector3(-56, 9.5, -38), Vector3(56, 9.5, -38), Vector3(-56, 9.5, 44), Vector3(56, 9.5, 44)]
+
+
+static func _airship(st: SurfaceTool) -> void:
+	var c := Color(0.45, 0.5, 0.55)
+	var low := c.darkened(0.3)
+	# 主艦身
+	PlaneMeshBuilder._loft(st, 0.0, 0.0, [[-132.0, 1.0, 1.0, 1.0, 2.0], [-124.0, 8.0, 3.5, 5.0, 2.4], [-100.0, 17.0, 7.5, 9.5, 2.8], [-60.0, 25.0, 11.5, 13.0, 3.2], [10.0, 29.0, 13.0, 14.0, 3.4],
+		[80.0, 27.0, 12.0, 12.0, 3.2], [116.0, 20.0, 9.0, 7.5, 2.8], [126.0, 16.0, 7.0, 5.5, 2.6]], c, 24)
+	_box(st, Vector3(29, 8, 1.5), Vector3(0, 0.6, 126), DARK)
+	for x: float in [-9.5, 0.0, 9.5]:      # 艦尾推進器
+		PlaneMeshBuilder._loft(st, x, 0.6, [[124.0, 4.3, 4.3, 4.3, 2.0], [133.0, 3.5, 3.5, 3.5, 2.0], [132.8, 3.0, 3.0, 3.0, 2.0], [126.0, 0.1, 0.1, 0.1, 2.0]], low, 14)
+	for s: float in [-1.0, 1.0]:
+		# 浮筒與連接翼
+		PlaneMeshBuilder._loft(st, s * 56.0, 2.0, [[-84.0, 0.5, 0.5, 0.5, 2.0], [-78.0, 6.0, 3.6, 4.5, 2.4], [-60.0, 14.5, 6.6, 7.5, 3.0], [66.0, 14.5, 6.6, 7.5, 3.0], [88.0, 8.0, 4.2, 5.0, 2.6], [94.0, 5.5, 3.2, 3.6, 2.4]], c.lightened(0.05), 18)
+		PlaneMeshBuilder._loft(st, s * 56.0, 2.0, [[94.0, 5.2, 3.0, 3.4, 2.4], [94.1, 0.1, 0.1, 0.1, 2.0]], DARK, 18)
+		for z: float in [-38.0, 44.0]:
+			PlaneMeshBuilder._wing(st, Vector3(s * 22, 3.0, z - 17), Vector3(s * 46, 3.0, z - 11), Vector3(s * 46, 3.0, z + 11), Vector3(s * 22, 3.0, z + 17), 6.0, 5.0, c.darkened(0.08), c, 1.0)
+			_lathe(st, Vector3(s * 56, 7.0, z), [[0.0, 12.6], [2.6, 12.0], [2.6, 10.8], [0.6, 10.6]], low, 24)      # 風扇環
+		PlaneMeshBuilder._wing(st, Vector3(s * 58, 6, 58), Vector3(s * 66, 36, 84), Vector3(s * 66, 36, 95), Vector3(s * 58, 5, 91), 2.6, 0.9, c, Color(0.2, 0.42, 0.62), 0.82)
+		# 側舷防空砲座
+		for i in 5:
+			var at := Vector3(s * 27.0, 7.5, -52.0 + i * 30.0)
+			_lathe(st, at, [[-3.0, 4.2], [0.8, 4.2], [1.2, 3.0], [3.0, 2.4]], low, 10)
+			for k: float in [-0.7, 0.7]:
+				_rod(st, at + Vector3(0, 2.2, k), at + Vector3(s * 8.5, 6.0, k - 2.0), 0.35, DARK, 6)
+		_box(st, Vector3(0.4, 1.5, 78), Vector3(s * 28.6, -1.0, 24), GLASS)      # 舷窗列
+		_box(st, Vector3(1.0, 1.1, 110), Vector3(s * 14.0, 12.4, 6), Color(0.62, 0.64, 0.62))      # 甲板邊線
+	# 艦橋
+	_wedge(st, Vector2(22, 48), Vector2(17, 38), 9, Vector3(0, 11, 50), c.darkened(0.05), 1.0)
+	_wedge(st, Vector2(15, 24), Vector2(11, 17), 8, Vector3(0, 20, 44), c.lightened(0.06), 1.0)
+	_box(st, Vector3(12.8, 1.8, 0.8), Vector3(0, 25.6, 33.2), GLASS, -14.0)
+	for s: float in [-1.0, 1.0]:
+		_box(st, Vector3(0.6, 1.8, 14), Vector3(s * 6.4, 25.2, 43), GLASS)
+	_rod(st, Vector3(0, 28, 48), Vector3(0, 46, 50), 0.7, NAVY, 6)
+	_box(st, Vector3(13, 4.5, 1.0), Vector3(0, 35, 47), NAVY.lightened(0.12), 6.0)
+	_lathe(st, Vector3(0, 20, 64), [[0.0, 3.0], [2.5, 4.2], [6.0, 2.8], [7.4, 0.2]], WHITE, 12)
+	# 前甲板飛彈垂直發射井
+	for i in 12:
+		_box(st, Vector3(3.4, 0.5, 3.4), Vector3((i % 4 - 1.5) * 5.2, 12.6, -34 + (i / 4) * 5.4), DARK)
+	_box(st, Vector3(24, 0.5, 20), Vector3(0, 12.35, -28.6), low)
+	# 艦底主砲塔，砲管朝前
+	_lathe(st, Vector3(0, -22, -34), [[0.0, 7.0], [2.5, 11.0], [8.5, 12.5], [10.5, 11.5]], low, 18)
+	for x: float in [-3.4, 3.4]:
+		_rod(st, Vector3(x, -18, -42), Vector3(x, -20.5, -98), 1.5, DARK, 10)
+		_rod(st, Vector3(x, -18, -42), Vector3(x, -18.8, -60), 2.3, low.darkened(0.2), 10)
+	# 腹部鰭
+	PlaneMeshBuilder._wing(st, Vector3(0, -10, 74), Vector3(0, -25, 96), Vector3(0, -25, 108), Vector3(0, -8, 112), 2.4, 0.9, c.darkened(0.1), c, 1.0)
+
+
+static func _fan(st: SurfaceTool) -> void:
+	_lathe(st, Vector3.ZERO, [[-1.0, 1.8], [0.6, 1.5], [1.4, 0.3]], DARK, 10)
+	st.set_smooth_group(-1)
+	for i in 7:
+		var d := Vector3(cos(TAU * i / 7.0), 0, sin(TAU * i / 7.0))
+		var w := Vector3(-d.z, 0.35, d.x) * 1.5
+		PlaneMeshBuilder._quad(st, d * 1.4 - w * 0.5, d * 10.4 - w, d * 10.4 + w, d * 1.4 + w * 0.5, NAVY.darkened(0.45))

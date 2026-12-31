@@ -9,12 +9,17 @@ const DARK := Color(0.07, 0.07, 0.08, 0.2)
 const NOZZLES := [Vector3(-0.95, -0.15, 8.1), Vector3(0.95, -0.15, 8.1)]   ## 尾焰位置
 const RING := 18
 
+const HAMMER := 4          ## 重錘隊：對地打擊機
+const ALBATROSS := 5       ## 信天翁隊：艦載機
+
 static var _noise: NoiseTexture2D
 static var _stores := {}
 
 
 ## 翼尖位置（機體座標，右側），凝結尾從這裡拉出
-static func wingtip(enemy: bool, wind := false, prime := false, sweep := 0.0) -> Vector3:
+static func wingtip(enemy: bool, wind := false, prime := false, sweep := 0.0, role := 0) -> Vector3:
+	if role:
+		return Vector3(6.3, 0.05, 1.6) if role == HAMMER else Vector3(6.6, 0.25, 3.0)
 	if wind:
 		return wing_pose(1.0, sweep, prime) * (Vector3(4.7, 0.1, 7.4) if prime else Vector3(4.3, 0.1, 5.75))
 	return Vector3(5.8 if enemy else 6.2, 0, 3.4)
@@ -45,7 +50,7 @@ static func build_wing(side: float, prime: bool) -> ArrayMesh:
 	return mesh
 
 
-static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false) -> ArrayMesh:
+static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false, role := 0) -> ArrayMesh:
 	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -73,6 +78,23 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 			_wing(st, Vector3(s * 1.2, -0.55, 4.4), Vector3(s * 1.7, -1.5, 6.0), Vector3(s * 1.7, -1.5, 6.7), Vector3(s * 1.2, -0.55, 6.5), 0.1, 0.04, PAINT, PAINT, 1.0)
 			if s > 0.0:
 				_wing(st, Vector3(0, 0.7, 2.0), Vector3(0, 3.5, 6.2), Vector3(0, 3.5, 7.5), Vector3(0, 0.3, 7.0), 0.24, 0.06, PAINT, mark, 0.92)
+		elif role == HAMMER:      # 粗短直翼、方正雙尾、肩部裝甲，機鼻一門重砲
+			_wing(st, Vector3(s * 1.0, -0.05, -1.7), Vector3(s * 6.3, 0.05, -0.5), Vector3(s * 6.3, 0.05, 1.7), Vector3(s * 1.0, -0.05, 2.7), 0.5, 0.3, PAINT, mark, 0.92)
+			_wing(st, Vector3(s * 1.2, 0.05, 5.4), Vector3(s * 3.6, 0.1, 6.0), Vector3(s * 3.6, 0.1, 7.8), Vector3(s * 1.2, 0.05, 7.9), 0.22, 0.16, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 3.6, -0.6, 5.8), Vector3(s * 3.75, 2.3, 6.4), Vector3(s * 3.75, 2.3, 7.9), Vector3(s * 3.6, -0.6, 8.0), 0.2, 0.14, PAINT, mark, 0.86)
+			_loft(st, s * 0.98, 0.35, [[-1.8, 0.1, 0.1, 0.1, 2.0], [-1.2, 0.62, 0.5, 0.3, 3.0], [2.4, 0.66, 0.52, 0.3, 3.0], [5.6, 0.5, 0.36, 0.2, 2.6]], PAINT, 12)
+			_loft(st, s * 3.4, -0.36, [[-0.9, 0.05, 0.05, 0.05, 2.0], [-0.4, 0.3, 0.26, 0.26, 2.2], [2.4, 0.3, 0.26, 0.26, 2.2], [3.2, 0.05, 0.05, 0.05, 2.0]], PAINT, 10)      # 起落架艙
+			if s > 0.0:
+				_loft(st, 0.0, -0.5, [[-9.1, 0.11, 0.11, 0.11, 2.0], [-6.2, 0.13, 0.13, 0.13, 2.0]], METAL, 8)
+				_loft(st, 0.0, -0.42, [[-7.2, 0.2, 0.2, 0.2, 2.0], [-6.4, 0.42, 0.3, 0.42, 2.4], [-2.4, 0.6, 0.3, 0.44, 2.6], [-1.6, 0.3, 0.1, 0.2, 2.0]], PAINT, 12)
+		elif role == ALBATROSS:   # 海鷗式彎折長翼、單片高垂尾、著艦鉤
+			_wing(st, Vector3(s * 0.62, 0.1, -4.2), Vector3(s * 1.7, 0.0, -1.8), Vector3(s * 1.7, 0.0, 0.5), Vector3(s * 0.7, 0.1, 0.5), 0.1, 0.1, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.0, 0.1, -2.2), Vector3(s * 2.9, -0.42, -0.6), Vector3(s * 2.9, -0.42, 2.6), Vector3(s * 1.0, 0.1, 3.3), 0.36, 0.24, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 2.9, -0.42, -0.6), Vector3(s * 6.6, 0.25, 1.9), Vector3(s * 6.6, 0.25, 3.0), Vector3(s * 2.9, -0.42, 2.6), 0.24, 0.08, PAINT, mark, 0.9)
+			_wing(st, Vector3(s * 1.4, -0.1, 4.9), Vector3(s * 3.9, 0.15, 6.7), Vector3(s * 3.9, 0.15, 7.7), Vector3(s * 1.4, -0.1, 7.6), 0.15, 0.06, PAINT, PAINT, 1.0)
+			if s > 0.0:
+				_wing(st, Vector3(0, 0.6, 2.4), Vector3(0, 3.7, 6.0), Vector3(0, 3.7, 7.6), Vector3(0, 0.3, 7.4), 0.24, 0.07, PAINT, mark, 0.8)
+				_loft(st, 0.0, -0.62, [[4.6, 0.07, 0.07, 0.07, 2.0], [8.9, 0.07, 0.07, 0.07, 2.0]], METAL, 6)
 		elif shadow:   # SHADOW：鑽石翼、沒有前翼、大幅外傾的 V 形尾
 			_wing(st, Vector3(s * 0.62, 0.1, -4.4), Vector3(s * 1.6, 0.03, -1.9), Vector3(s * 1.6, 0.03, 0.5), Vector3(s * 0.7, 0.1, 0.5), 0.1, 0.1, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.0, 0, -2.5), Vector3(s * 5.8, -0.05, 2.3), Vector3(s * 5.8, -0.05, 3.3), Vector3(s * 1.0, 0, 5.2), 0.32, 0.07, PAINT, PAINT, 1.0)
@@ -88,11 +110,11 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 			_wing(st, Vector3(s * 1.1, 0.25, 2.9), Vector3(s * 1.85, 3.0, 5.7), Vector3(s * 1.85, 3.0, 6.9), Vector3(s * 1.1, 0.25, 6.4), 0.17, 0.05, PAINT, mark, 0.6)
 	st.generate_normals()
 	var mesh := st.commit()
-	mesh.surface_set_material(0, _paint(enemy, wind, shadow, top, prime))
+	mesh.surface_set_material(0, _paint(enemy, wind, shadow, top, prime, role))
 	return mesh
 
 
-static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool) -> ShaderMaterial:
+static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool, role := 0) -> ShaderMaterial:
 	if _noise == null:
 		var n := FastNoiseLite.new()
 		n.frequency = 0.016
@@ -110,6 +132,14 @@ static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool)
 		mat.set_shader_parameter("paint_b", Color(0.23, 0.265, 0.315))
 		mat.set_shader_parameter("belly", Color(0.34, 0.375, 0.42))
 		mat.set_shader_parameter("gale", 2.0 if prime else 1.0)
+	elif role == HAMMER:
+		mat.set_shader_parameter("paint_a", Color(0.37, 0.4, 0.36))
+		mat.set_shader_parameter("paint_b", Color(0.26, 0.29, 0.27))
+		mat.set_shader_parameter("belly", Color(0.42, 0.45, 0.45))
+	elif role == ALBATROSS:
+		mat.set_shader_parameter("paint_a", Color(0.64, 0.68, 0.7))
+		mat.set_shader_parameter("paint_b", Color(0.58, 0.62, 0.65))
+		mat.set_shader_parameter("belly", Color(0.84, 0.86, 0.86))
 	elif shadow:
 		mat.set_shader_parameter("paint_a", Color(0.74, 0.725, 0.69))
 		mat.set_shader_parameter("paint_b", Color(0.69, 0.675, 0.64))
