@@ -23,6 +23,14 @@ func _init() -> void:
 		_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_mat.vertex_color_use_as_albedo = true
 		_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var soft := Gradient.new()      # 兩側柔邊，看起來是水氣而不是紙帶
+		soft.offsets = [0.0, 0.25, 0.5, 0.75, 1.0]
+		soft.colors = [Color(1, 1, 1, 0), Color(1, 1, 1, 0.5), Color.WHITE, Color(1, 1, 1, 0.5), Color(1, 1, 1, 0)]
+		var tex := GradientTexture1D.new()
+		tex.gradient = soft
+		tex.width = 64
+		_mat.albedo_texture = tex
+		_mat.texture_repeat = false
 	mesh = _im
 	material_override = _mat
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -51,12 +59,14 @@ func advance(head: Vector3, dt: float, cam: Vector3) -> bool:
 		var o := _pts[maxi(i - 1, 0)]
 		var side := (q - o).cross(cam - p).normalized()
 		var k := 0.0 if i == n else clampf(_age[i] / fade_time, 0.0, 1.0)
-		var w := (width + grow * k) * 0.5
+		var w := (width + grow * k) * 0.75      # 柔邊會顯得細，補寬一點
 		var c := color
 		c.a *= (1.0 - k) * (0.0 if i == 0 else 1.0) * smoothstep(45.0, 190.0, cam.distance_to(p))   # 貼近鏡頭時淡出
 		_im.surface_set_color(c)
+		_im.surface_set_uv(Vector2(0, 0.5))
 		_im.surface_add_vertex(p + side * w)
 		_im.surface_set_color(c)
+		_im.surface_set_uv(Vector2(1, 0.5))
 		_im.surface_add_vertex(p - side * w)
 	_im.surface_end()
 	return true

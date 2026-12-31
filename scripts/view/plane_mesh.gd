@@ -13,7 +13,12 @@ static var _noise: NoiseTexture2D
 static var _stores := {}
 
 
-static func build(enemy: bool, accent: Color) -> ArrayMesh:
+## 翼尖位置（機體座標，右側），凝結尾從這裡拉出
+static func wingtip(enemy: bool, wind := false) -> Vector3:
+	return Vector3(5.6, 0.05, -0.6) if wind else Vector3(5.8 if enemy else 6.2, 0, 3.4)
+
+
+static func build(enemy: bool, accent: Color, wind := false) -> ArrayMesh:
 	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -31,7 +36,12 @@ static func build(enemy: bool, accent: Color) -> ArrayMesh:
 		_loft(st, nozzle.x, nozzle.y, [[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0],
 			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
 		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
-		if enemy:      # 前翼加大三角翼，剪影和我方分得開
+		if wind:       # 疾風隊：前掠翼加前翼，全場唯一的剪影
+			_wing(st, Vector3(s * 1.0, 0.02, 0.4), Vector3(s * 5.6, 0.05, -2.0), Vector3(s * 5.6, 0.05, -0.9), Vector3(s * 1.0, 0.02, 4.9), 0.34, 0.08, PAINT, mark, 0.9)
+			_wing(st, Vector3(s * 0.62, 0.2, -5.0), Vector3(s * 2.9, 0.32, -3.7), Vector3(s * 2.9, 0.32, -3.1), Vector3(s * 0.7, 0.2, -3.1), 0.1, 0.04, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.6)
+			_wing(st, Vector3(s * 1.2, -0.5, 5.0), Vector3(s * 1.8, -1.5, 6.5), Vector3(s * 1.8, -1.5, 7.1), Vector3(s * 1.2, -0.5, 6.8), 0.1, 0.04, PAINT, PAINT, 1.0)
+		elif enemy:      # 前翼加大三角翼，剪影和我方分得開
 			_wing(st, Vector3(s * 1.0, 0, -2.4), Vector3(s * 5.8, -0.05, 4.4), Vector3(s * 5.8, -0.05, 5.5), Vector3(s * 1.0, 0, 5.6), 0.3, 0.07, PAINT, mark, 0.88)
 			_wing(st, Vector3(s * 0.62, 0.22, -4.9), Vector3(s * 2.6, 0.3, -3.5), Vector3(s * 2.6, 0.3, -3.0), Vector3(s * 0.7, 0.22, -3.2), 0.1, 0.04, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.15, 0.3, 3.4), Vector3(s * 1.75, 3.0, 6.7), Vector3(s * 1.75, 3.0, 7.7), Vector3(s * 1.15, 0.3, 7.2), 0.16, 0.05, PAINT, mark, 0.6)
@@ -42,11 +52,11 @@ static func build(enemy: bool, accent: Color) -> ArrayMesh:
 			_wing(st, Vector3(s * 1.1, 0.25, 2.9), Vector3(s * 1.85, 3.0, 5.7), Vector3(s * 1.85, 3.0, 6.9), Vector3(s * 1.1, 0.25, 6.4), 0.17, 0.05, PAINT, mark, 0.6)
 	st.generate_normals()
 	var mesh := st.commit()
-	mesh.surface_set_material(0, _paint(enemy))
+	mesh.surface_set_material(0, _paint(enemy, wind))
 	return mesh
 
 
-static func _paint(enemy: bool) -> ShaderMaterial:
+static func _paint(enemy: bool, wind: bool) -> ShaderMaterial:
 	if _noise == null:
 		var n := FastNoiseLite.new()
 		n.frequency = 0.016
@@ -59,7 +69,12 @@ static func _paint(enemy: bool) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/aircraft.gdshader")
 	mat.set_shader_parameter("noise", _noise)
-	if enemy:
+	if wind:
+		mat.set_shader_parameter("paint_a", Color(0.86, 0.87, 0.86))
+		mat.set_shader_parameter("paint_b", Color(0.82, 0.84, 0.84))
+		mat.set_shader_parameter("belly", Color(0.74, 0.79, 0.8))
+		mat.set_shader_parameter("gale", 1.0)
+	elif enemy:
 		mat.set_shader_parameter("paint_a", Color(0.36, 0.33, 0.28))
 		mat.set_shader_parameter("paint_b", Color(0.19, 0.19, 0.18))
 		mat.set_shader_parameter("belly", Color(0.4, 0.42, 0.43))
@@ -68,8 +83,8 @@ static func _paint(enemy: bool) -> ShaderMaterial:
 
 
 ## 掛載：剩幾枚就畫幾枚。aam = 空對空，agm = 對地；同樣數量的共用一份網格
-static func stores(enemy: bool, aam: int, agm: int) -> ArrayMesh:
-	var key := [enemy, aam, agm]
+static func stores(enemy: bool, aam: int, agm: int, wind := false) -> ArrayMesh:
+	var key := [enemy, aam, agm, wind]
 	if _stores.has(key):
 		return _stores[key]
 	var st := SurfaceTool.new()
@@ -82,6 +97,8 @@ static func stores(enemy: bool, aam: int, agm: int) -> ArrayMesh:
 		if x < 1.3 or x > 5.2:
 			continue
 		var z := lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)
+		if wind:
+			z = lerpf(2.4, -0.6, (x - 1.3) / 4.3)      # 跟著前掠翼往前
 		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6)
 		_box(st, Vector3(s * x, -0.2, z), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
 	st.generate_normals()

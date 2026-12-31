@@ -5,6 +5,8 @@ extends Node3D
 const PLANE_SCALE := 2.4
 const ACCENTS := [Color("4fb3ff"), Color("ffd34f"), Color("ff5a4a"), Color("6fe08a")]
 
+const JADE := Color(0.45, 0.95, 0.78, 0.42)      ## 疾風隊的氣流
+
 var sim: BattleSim
 var sfx: Sfx
 var cam := Camera3D.new()
@@ -22,6 +24,7 @@ var _canopy := PlaneMeshBuilder.build_canopy()
 var _inside := PlaneMeshBuilder.build_cockpit()
 var _rocket := PlaneMeshBuilder.build_missile()
 var _jet := _jet_mesh()
+var _ring := _ring_mesh()
 var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
 var _gun_t := 0.0
@@ -67,7 +70,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	for f in sim.fighters:
 		var enemy := f.team == 1
 		var mi := MeshInstance3D.new()
-		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f))
+		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind)
 		mi.scale = Vector3.ONE * PLANE_SCALE
 		var burner := Node3D.new()
 		burner.name = "Burner"
@@ -104,6 +107,12 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		add_child(pivot)
 		_planes[f] = pivot
 		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
+		if f.wind:      # 翼尖是翡翠色長尾，另有四條只在側滑時出現的氣流
+			_trails[f] = [_ribbon(1.8, JADE, 3.2, 3.0), _ribbon(1.8, JADE, 3.2, 3.0)]
+			for i in 4:
+				_trails[f].append(_ribbon(4.0, Color(0.93, 1.0, 0.98, 0.0), 0.9, 16.0))
+			for r: Ribbon in _trails[f]:
+				r.max_points = 70
 		_smoke[f] = null
 	_build_base()
 	rig = CameraRig.new(sim, cam, self)
@@ -278,6 +287,8 @@ func handle(e: Dictionary) -> void:
 				sfx.play_at("launch", e.pos, cam.global_position, 0.0)
 			if e.who == rig.subject and e.who.team == 0:
 				sfx.play("alarm", -12.0)
+		"stunt":
+			_gust(e.who)
 		"boom":
 			_explode(e.pos, 0.6)
 		"flare":
@@ -328,7 +339,7 @@ func _explode(at: Vector3, power: float) -> void:
 		_add_ball(at + d * 0.5, d * 0.6, Color(0.1, 0.095, 0.095), randf_range(45, 75) * power, randf_range(1.4, 2.4), 1.0, false)
 	for i in int(12 * power):
 		var d := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 26.0 * power
-		_add_ball(at + d * 0.4, d * 1.2, Color(1.0, randf_range(0.28, 0.5), 0.08), randf_range(34, 60) * power, randf_range(1.0, 1.9), 1.7, false, true)
+		_add_ball(at + d * 0.4, d * 1.2, Color(1.0, randf_range(0.5, 0.68), 0.12), randf_range(34, 60) * power, randf_range(1.0, 1.9), 1.7, false, true)
 	rig.shake(power * 1.2 - at.distance_to(cam.global_position) / 700.0)
 
 
@@ -416,12 +427,15 @@ func render(dt: float, real: float, a: float) -> void:
 			jet.position.z = PlaneMeshBuilder.NOZZLES[0].z + 2.2 * length      # 縮短時仍貼著噴口
 			jet.set_instance_shader_parameter("power", clampf(f.throttle * 1.6 - 0.35, 0.12, 1.25))
 		var stores: MeshInstance3D = body.get_node("Stores")
-		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm)
+		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm, f.wind)
 		for i in 2:
-			var tip := Vector3((i * 2 - 1) * (5.8 if f.team == 1 else 6.2), 0, 3.4) * PLANE_SCALE
+			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind) * PLANE_SCALE
+			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
-			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else 0.22, dt * 1.5)
+			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind else 0.22), dt * 1.5)
 			_trails[f][i].advance(node.transform * tip, dt, eye)
+		if f.wind:
+			_slip_air(f, node.transform, dt, eye)
 		if f.hp / f.max_hp <= 0.35 and _smoke[f] == null:
 			_smoke[f] = _ribbon(4.0, Color(0.12, 0.12, 0.12, 0.7), 2.4, 16.0)
 		if _smoke[f]:
@@ -442,6 +456,55 @@ func render(dt: float, real: float, a: float) -> void:
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
 	_update_streaks(dt, eye)
+
+
+## 機頭和航跡分開時，氣流從機翼整片剝離
+func _slip_air(f: Fighter, at: Transform3D, dt: float, eye: Vector3) -> void:
+	var slip := smoothstep(0.15, 0.7, f.fwd().angle_to(f.track))
+	for i in 4:
+		var r: Ribbon = _trails[f][i + 2]
+		r.color.a = move_toward(r.color.a, slip * 0.36, dt * 3.0)
+		r.advance(at * (Vector3([-4.2, -1.9, 1.9, 4.2][i], 0.2, [0.6, 3.0, 3.0, 0.6][i]) * PLANE_SCALE), dt, eye)
+
+
+## 大角度掉頭的瞬間：一圈沿航跡擴散的壓縮氣流，加上甩出去的水氣
+func _gust(f: Fighter) -> void:
+	var dir := f.path()
+	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT).normalized()
+	var tint := Color(JADE, 1.0).lerp(Color.WHITE, 0.55) if f.wind else Color.WHITE
+	for i in 2 if f.wind else 1:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _ring
+		var m := _glow(tint, 1.0)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.vertex_color_use_as_albedo = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.basis = Basis(side, dir.cross(side), dir)
+		mi.position = f.pos
+		mi.scale = Vector3.ONE * 0.01
+		add_child(mi)
+		_fx.append({"kind": "ring", "node": mi, "mat": m, "pos": f.pos, "vel": f.vel() * (0.35 + 0.3 * i), "t": 0.0,
+			"life": 0.8 + 0.3 * i, "size": 62.0 - 18.0 * i})
+	for i in 9:
+		var a := TAU * i / 9.0
+		var out := side * cos(a) + dir.cross(side) * sin(a)
+		_add_ball(f.pos + out * 9.0, f.vel() * 0.5 + out * 42.0, Color(0.93, 0.98, 1.0), 22.0, 0.7, 1.0, false)
+
+
+## 圓環網格，內外緣透明；半徑 1
+static func _ring_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 48:
+		var a := Vector3(cos(TAU * i / 48.0), sin(TAU * i / 48.0), 0)
+		var b := Vector3(cos(TAU * (i + 1) / 48.0), sin(TAU * (i + 1) / 48.0), 0)
+		for band: Array in [[0.72, 0.0, 0.94, 1.0], [0.94, 1.0, 1.0, 0.0]]:
+			for v: Array in [[a, 0], [b, 0], [b, 2], [a, 0], [b, 2], [a, 2]]:
+				st.set_color(Color(1, 1, 1, band[v[1] + 1]))
+				st.add_vertex(v[0] * float(band[v[1]]))
+	return st.commit()
 
 
 func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
@@ -505,9 +568,12 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 		elif e.kind == "flare":
 			e.mat.albedo_color.a = 1.0 - k * k
 			e.node.scale = Vector3.ONE * e.size * randf_range(0.8, 1.3)
+		elif e.kind == "ring":
+			e.mat.albedo_color.a = (1.0 - k) * (1.0 - k) * 0.45
+			e.node.scale = Vector3.ONE * e.size * (0.12 + 0.88 * sqrt(k))
 		elif e.kind == "ball":
 			if e.fire:      # 火球由亮橘冷卻成黑煙
-				e.mat.albedo_color = e.tint.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.12, 0.55, k))
+				e.mat.albedo_color = e.tint.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.05, 0.34, k))
 			e.mat.albedo_color.a = (1.0 - k) * 0.9
 			e.node.scale = Vector3.ONE * e.size * (0.3 + 0.7 * sqrt(k))
 	_fx = keep
