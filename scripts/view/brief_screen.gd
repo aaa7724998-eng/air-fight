@@ -60,6 +60,13 @@ func _write() -> void:
 		say.call("高塔", "空中估計有 %d 隊敵機%s。" % [m.seen("cap"), "，後面還有 %d 波，別把力氣一次用完" % m.seen("reserve") if m.seen("reserve") > 0 else ""], "air")
 	else:
 		say.call("高塔", "巡邏機估計 %d 隊%s。防空飛彈 %d 座，防空砲 %d 座，紅圈就是他們的射程。" % [m.seen("cap"), "，後備 %d 隊" % m.seen("reserve") if m.seen("reserve") > 0 else "", m.seen("sam"), m.seen("aaa")], "air")
+	var first := Theater.assets(m)
+	if not first.is_empty():
+		say.call("高塔", "先別急著打主要目標。偵察機拍到%s。" % "、".join(first.map(func(k: String) -> String: return Ground.TYPES[k][0])), "assets")
+		for k: String in first.slice(0, 2):
+			say.call("高塔", "%s：%s。" % [Ground.TYPES[k][0], Ground.ASSETS[k][0]], "assets")
+		if "ABM" in first or "CRUISER" in first:
+			say.call(pal.call(), "也就是說，不先拆掉它，我們的飛彈都是煙火。", "")
 	if m.shadow_text() != "":
 		say.call("高塔", "還有壞消息。偵察機拍到了 %s。" % m.shadow_text(), "")
 		say.call(pal.call(), ["……我就知道今天不該換幸運襪子。", "數字小的那些？太好了，真是太好了。", "他們也該累了吧？不會嗎？"][r.randi() % 3], "")
@@ -126,8 +133,8 @@ func _gui_input(ev: InputEvent) -> void:
 
 
 func _spot(x: float, z: float) -> Vector2:
-	var k := _map.size.y / 12500.0
-	return _map.get_center() + Vector2(x - Terrain.BASE.x, z - Terrain.BASE.z - 2900.0) * k
+	var k := _map.size.y / 17500.0
+	return _map.get_center() + Vector2(x - Terrain.BASE.x, z - Terrain.BASE.z - 3300.0) * k
 
 
 func _age(k: String) -> float:
@@ -151,7 +158,7 @@ func _draw() -> void:
 		var a := 1.0 if now else 0.45
 		if now:
 			Portrait.draw(self, Rect2(size.x - 210, size.y - 200, 164, 164), s.who, _chars < s.text.length())
-		_word(Vector2(x, y), s.who, 21, Color(Color("ffc44d") if s.who == "高塔" else Color("7fd4ff"), a))
+		_word(Vector2(x, y), s.who, 21, Color(Hud.ALLY, a))
 		var text: String = s.text.left(int(_chars)) if now else s.text
 		var h := _font.get_multiline_string_size(s.text, HORIZONTAL_ALIGNMENT_LEFT, w, 23).y
 		draw_multiline_string(_font, Vector2(x, y + 30), text, HORIZONTAL_ALIGNMENT_LEFT, w, 23, -1, Color(1, 1, 1, a))
@@ -186,7 +193,7 @@ func _draw_map() -> void:
 		for c: Array in Terrain.clouds:
 			var p := _spot(c[0].x, c[0].z)
 			if _map.grow(-20).has_point(p):
-				draw_circle(p, c[1] * _map.size.y / 12500.0, Color(0.8, 0.9, 1.0, 0.13 * sky))
+				draw_circle(p, c[1] * _map.size.y / 17500.0, Color(0.8, 0.9, 1.0, 0.13 * sky))
 	var base := Vector2(Terrain.BASE.x, Terrain.BASE.z)
 	var goal := _age("goal")
 	var air := _age("air")
@@ -197,18 +204,25 @@ func _draw_map() -> void:
 		if not _map.has_point(p):
 			continue
 		var kind: String = u[0]
+		if Ground.ASSETS.has(kind):    # 重點目標：閃爍的大紅點
+			var k := _age("assets")
+			if k > 0.0:
+				draw_circle(p, 8.0 + 2.0 * sin(_t * 6.0), Color(1.0, 0.25, 0.2, k))
+				draw_arc(p, 16.0, 0, TAU, 24, Color(1.0, 0.25, 0.2, 0.8 * k), 2.0)
+				_word(p + Vector2(20, 6), Ground.TYPES[kind][0], 17, Color(1.0, 0.45, 0.4, k))
+			continue
 		if kind in ["SAM", "AAA"]:     # 防空依情報的數量畫，和實際可能不同
 			if air <= 0.0 or kind == "SAM" and sam <= 0 or kind == "AAA" and aaa <= 0:
 				continue
 			if kind == "SAM":
 				sam -= 1
-				draw_arc(p, 118.0 * air, 0, TAU, 48, Color(1.0, 0.35, 0.3, 0.55), 1.5)
+				draw_arc(p, 96.0 * air, 0, TAU, 48, Color(1.0, 0.35, 0.3, 0.55), 1.5)
 			else:
 				aaa -= 1
 				draw_arc(p, 46.0 * air, 0, TAU, 32, Color(1.0, 0.6, 0.3, 0.6), 1.5)
 			draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), Color(1.0, 0.4, 0.3, air))
 		elif goal > 0.0:
-			var c := Color("7fd4ff") if u[3] == 0 else (Color("ffc44d") if u[2] else Color("ff6b5a"))
+			var c := Hud.ALLY if u[3] == 0 else Hud.FOE
 			draw_circle(p, (5.0 if u[2] else 3.0) * goal, Color(c, goal))
 			if u[4] != null and u[2]:  # 會移動的目標畫出去向
 				draw_dashed_line(p, _spot(base.x + u[4].x, base.y + u[4].y), Color(c, 0.35 * goal), 1.0, 5.0)
@@ -223,7 +237,7 @@ func _draw_map() -> void:
 				draw_circle(p, 3.0, Color(1.0, 0.4, 0.35, air))
 	var route := _age("route")
 	if route > 0.0:
-		var from := _spot(base.x, base.y + 8800.0)
+		var from := _spot(base.x, base.y + 11500.0)
 		from.y = minf(from.y, _map.end.y - 8.0)
 		var to := _spot(base.x, base.y + 700.0)
 		var bend := Vector2(_map.size.x * 0.16, 0)

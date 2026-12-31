@@ -40,7 +40,7 @@ var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
 var boss := 0            ## 各國王牌：1 日晷、2 鐵冬、3 白后、4 信風、5 獨眼鯊；0 = 不是
 var npc := false         ## 正規空軍：不歸玩家指揮，不算進勝負，數量多、技術差
-var wind := false        ## ACE 隊：不會被擊落，飛行不受重力和能量限制
+var wind := false        ## ACE 隊：轉得更緊、更會閃，但一樣有慣性、會被擊落；飛行員一定生還
 var prime := false       ## ACE1：全世界最強，連 SHADOW 22 也贏不了他
 var rearm_t := 0.0
 var shadow := 0          ## SHADOW 的編號，越小越強；0 = 不是 SHADOW
@@ -58,6 +58,11 @@ var track := Vector3.FORWARD
 var spin := Vector3.ZERO ## 機頭的角速度
 var power := 0.8         ## 引擎實際推力，跟著油門慢慢變
 var flip := 0.0          ## 庫爾比特已翻過的角度
+var lift := 0.0          ## 目前實際建立起來的升力（0~1），會慢半拍跟上攻角
+var stick := Vector3.ZERO ## 操縱面：x 滾轉（正 = 右滾）、y 俯仰（正 = 拉）、z 偏航（正 = 右）
+var why_foe: Fighter     ## 為了誰做這個機動
+var why_missile: Missile ## 或是為了躲哪一枚飛彈
+var why := ""            ## 這個機動想達成什麼，給鏡頭字幕用
 var roll_v := 0.0        ## 目前滾轉角速度
 var dodged := -1         ## 已經對哪一枚飛彈做過最後閃避
 var dodge_at := 0.0      ## 這枚飛彈打算在命中前幾秒閃
@@ -106,6 +111,7 @@ var aim_err := Vector3.ZERO     ## 瞄準誤差（弧度），技術越差越大
 var firing := false
 
 var kills := 0
+var prey := 0            ## 擊落的正規軍數，給王牌屠殺戰績用
 var saves := 0
 var saved_by: Fighter
 

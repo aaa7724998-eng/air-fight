@@ -70,6 +70,91 @@ static func occupied(k: Kind) -> bool:
 	return k in [Kind.AIRFIELD, Kind.PORT, Kind.RAILGUN, Kind.MISSILE]
 
 
+## 這場戰役的重點目標（給敵方加成的設施與兵器）。由地點和階段決定，越後面越多
+static func assets(m: Mission) -> Array:
+	if m.kind == Kind.EVAC:
+		return []
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([m.place, m.stage, m.kind, 91])
+	if m.defend:
+		return ["EYE"] if m.tier > 0 and r.randf() < 0.5 else []
+	if m.kind == Kind.FLEET:
+		return ["CRUISER", "EYE"] + (["CRUISER"] if m.stage > 0 or m.tier > 1 else [])
+	var n := clampi(2 + int(m.stage > 0) + int(m.stage > 2) + int(m.tier > 1), 2, 4)
+	var out := []
+	if m.kind == Kind.CONVOY:
+		n = 2
+	elif m.kind != Kind.PUSH:
+		out.append("ABM")              # 主要目標一定有反飛彈掩護，得先拆掉
+	else:
+		out.append("FORTRESS")
+	var pool := ["RAILAA", "FORTRESS", "EWR", "JAMMER", "COMMAND", "EYE"] if m.kind != Kind.CONVOY else ["EWR", "JAMMER", "EYE", "COMMAND"]
+	if m.kind == Kind.RAILGUN:
+		pool.erase("RAILAA")
+	while out.size() < n:
+		var k: String = pool[r.randi() % pool.size()]
+		pool.erase(k)
+		if k not in out:
+			out.append(k)
+	return out
+
+
+## 重點目標擺在哪裡：依用途佈陣，前方是防空堡壘，兩翼是軌道砲和雷達，後方是指揮所
+const SITES := {"FORTRESS": Vector2(900, 3900), "RAILAA": Vector2(3700, 2000), "ABM": Vector2(-1700, 1500), "EWR": Vector2(-4700, -300),
+	"JAMMER": Vector2(4400, -1100), "COMMAND": Vector2(-2300, -3600), "EYE": Vector2(0, -7500), "CRUISER": Vector2(-2600, 2600)}
+
+
+static func _dry(at: Vector2) -> bool:
+	var h := Terrain.height(Terrain.BASE + Vector3(at.x, 0, at.y))
+	return h > 8.0 and absf(Terrain.height(Terrain.BASE + Vector3(at.x + 90.0, 0, at.y)) - h) < 45.0 and absf(Terrain.height(Terrain.BASE + Vector3(at.x, 0, at.y + 90.0)) - h) < 45.0
+
+
+## 從理想位置開始找，找不到平地就往戰場中心靠
+static func _site(kind: String, flip: float, taken: Array) -> Vector2:
+	var want: Vector2 = SITES[kind] * Vector2(flip, 1.0)
+	if kind in ["EYE", "CRUISER"]:
+		return want if taken.all(func(o: Vector2) -> bool: return o.distance_to(want) > 600.0) else want * Vector2(-1.0, 1.0)
+	for pull: float in [1.0, 0.88, 0.76, 0.64, 0.52, 0.4, 0.3, 0.22]:
+		for turn: float in [0.0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5, 2.2, -2.2]:
+			var at := want.rotated(turn) * pull
+			if at.length() > 620.0 and _dry(at) and taken.all(func(o: Vector2) -> bool: return o.distance_to(at) > 520.0):
+				return at
+	return want * 0.4
+
+
+static func _add_assets(m: Mission, add: Callable) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([m.place, m.stage, 57])
+	var flip := 1.0 if r.randf() < 0.5 else -1.0
+	var taken := []
+	for k: String in assets(m):
+		var at := _site(k, flip, taken)
+		if k == "FORTRESS" and m.kind == Kind.PUSH:
+			at = Vector2(120.0 * flip, 1250.0)
+		taken.append(at)
+		if k == "FORTRESS" and m.kind != Kind.PUSH:
+			add.call(k, at.x, at.y, false, 1, at * 0.72)      # 會慢慢移動，不是固定靶
+		else:
+			add.call(k, at.x, at.y)
+		if k in ["EYE", "CRUISER"]:
+			continue
+		for i in 2:                   # 每個據點都有自己的守衛
+			var g := at + Vector2(110.0 if i == 0 else -120.0, 90.0)
+			if _dry(g):
+				add.call("SPAA" if i == 0 and k in ["ABM", "RAILAA", "COMMAND"] else "TANK", g.x, g.y)
+
+
+## 前線：我方先頭部隊和敵軍對峙，天上打的時候地面也在打
+static func _add_front(m: Mission, add: Callable) -> void:
+	if m.kind in [Kind.FLEET, Kind.CONVOY, Kind.PUSH]:
+		return
+	for i in 4:
+		var x := (i - 1.5) * 420.0
+		if _dry(Vector2(x, 5100.0)) and _dry(Vector2(x, 4500.0)):
+			add.call("TANK", x, 5100.0, false, 0)
+			add.call("TANK" if i % 3 != 1 else "BUNKER", x + 60.0, 4500.0)
+
+
 ## 依戰鬥類型排出地面單位： [種類, 相對戰場中心的位置, 是否為任務目標, 陣營, 目的地（可省略）]
 static func layout(m: Mission) -> Array:
 	var out := []
@@ -103,7 +188,7 @@ static func layout(m: Mission) -> Array:
 			add.call("HELI", -300.0, 400.0)
 			add.call("HELI", 300.0, 500.0)
 		Kind.PUSH:
-			for i in m.tanks:
+			for i in m.tanks + 2:
 				add.call("TANK", (i % 5 - 2) * 130.0, 2550.0 + (i / 5) * 120.0, false, 0, Vector2((i % 5 - 2) * 130.0, -350.0))
 			# 三道防線，由外到內；縱隊要一道一道突破
 			for i in 5:
@@ -177,6 +262,7 @@ static func layout(m: Mission) -> Array:
 		for d: Array in out:
 			d[1] = Vector2(-d[1].y, d[1].x)
 			d[4] = Vector2(-d[4].y, d[4].x)
+	_add_assets(m, add)
 	if m.defend:
 		# 守城的友軍：會跟來犯的部隊互相射擊
 		if m.kind in [Kind.ARMOR, Kind.LANDING]:
@@ -189,6 +275,7 @@ static func layout(m: Mission) -> Array:
 		for i in 4:
 			add.call("TRUCK", -180.0 + i * 120.0, 330.0)
 		add.call("HELI", 420.0, 520.0)
+	_add_front(m, add)
 	# 固定的防空陣地：艦隊靠軍艦自己防空，車隊有自走砲隨行
 	var sams := [Vector2(620, -330), Vector2(-700, 380), Vector2(80, -520)]
 	var guns := [Vector2(330, -220), Vector2(-250, 420), Vector2(600, 330)]

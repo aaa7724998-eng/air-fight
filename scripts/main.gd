@@ -6,7 +6,7 @@ const INTRO := [
 	"沉穩可靠。隊長從不抗命，會把隊員一個個帶回來。",
 	"火力兇猛。隊長不愛護航也不愛撤退，可能抗命。",
 	"面面俱到。隊長顧人，什麼任務都能扛。",
-	"不會被擊落、無視重力。燕子駕駛世界唯一的空優機「夜燕」。",
+	"轉得最緊、最會閃，被打下來也一定生還。燕子駕駛世界唯一的空優機「夜燕」。",
 	"打擊機。耐打，對地飛彈是別隊的兩倍，但空戰不拿手。",
 	"艦載機。從艦隊起飛，打軍艦特別痛，只能到沿海作戰。",
 ]
@@ -167,7 +167,7 @@ func _process(real: float) -> void:
 		if not _paused:
 			view.render(0.0, real, 1.0)
 		return
-	var dt := real
+	var dt := real * view.rig.pace()
 	if sim.result == BattleSim.Result.ONGOING:
 		_acc += dt
 		_acc = minf(_acc, STEP * 3.0)       # 卡頓後最多補三步，寧可慢一點也不要越補越卡
@@ -325,7 +325,7 @@ func _show_briefing() -> void:
 		names.alignment = BoxContainer.ALIGNMENT_BEGIN
 		names.add_theme_constant_override("separation", 14)
 		for p: Dictionary in BattleSim.ROSTER[i].slice(0, mission.aces if i == BattleSim.ACE_SQUAD else 4):
-			_label(names, p.nick, 23, BattleView.ACCENTS[["vet", "rookie", "ace", "care"].find(p.persona)])
+			_label(names, p.nick, 23, Hud.ALLY)
 		_label(names, "戰力 %d" % mission.squad_power(i), 21, Color(1, 1, 1, 0.6))
 		if not tight:
 			_label(col, INTRO[i], 20, Color(1, 1, 1, 0.75), 500)
@@ -564,7 +564,7 @@ func _show_result() -> void:
 			var gone := f.fate == Fighter.Fate.KIA
 			var h := _row(col)
 			h.add_theme_constant_override("separation", 8)
-			_label(h, f.nick, 25, BattleView.accent(f).darkened(0.45 if gone else 0.0), 62)
+			_label(h, f.nick, 25, Hud.ALLY.darkened(0.45 if gone else 0.0), 62)
 			var bail := f.fate == Fighter.Fate.EJECTED
 			_label(h, "陣亡" if gone else ("跳傘獲救" if bail else "平安返航"), 23, Hud.FOE if gone else (WARN_TEXT if bail else Color(0.7, 0.95, 0.8)), 110)
 			_label(h, "擊落 %d" % f.kills if f.kills > 0 else "", 22, Color.WHITE, 80)

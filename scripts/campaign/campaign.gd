@@ -29,6 +29,7 @@ const BOSSES := {
 }
 const HEGEMONY := 24            ## 擁有這麼多省份就算稱霸
 const PLANE_COST := 30          ## 補一架飛機
+const ACE_PLANE := 120          ## ACE 的特製座機
 const GEARS := [1.0, 1.08, 1.16, 1.25]
 const GEAR_NAMES := ["標準型", "改良型", "強化型", "王牌型"]
 const GEAR_COST := [500, 1300, 3000]
@@ -82,8 +83,9 @@ var alerts: Array = []          ## 我方省份遭攻擊的緊急通報 {"from",
 var threat := {}                ## 正在處理的那一則通報
 var feed: Array = []            ## 新聞
 var trails: Array = []          ## 部隊調動軌跡，給地圖畫箭頭 {"a", "b", "k", "n", "t"}
-var shadows: Array[int] = []    ## 還在服役的 SHADOW 編隊（起始編號），全滅就除名
-var bosses: Array[int] = []     ## 還活著的各國王牌（以國家編號表示）
+var shadows: Array[int] = []    ## 還在服役的 SHADOW 編隊（起始編號）；國家滅亡才除名
+var bosses: Array[int] = []     ## 各國王牌（以國家編號表示）；被擊落會跳傘養傷，國家滅亡才消失
+var healing := {}               ## 養傷中的王牌：「b國家」或「s編號」-> 復出的時刻
 var gear: Array[int] = [0, 0, 0, 0, 0, 0, 0]
 var hired: Array[int] = [0, 0, 0, 1, 0, 0, 0]
 var lost: Array[int] = [0, 0, 0, 0, 0, 0, 0]          ## 各小隊還沒補的飛機
@@ -95,6 +97,7 @@ var airship := 0                ## 空中戰艦等級
 var airship_back := 0.0         ## 修好的時刻
 var awacs := 0                  ## 預警機等級
 var wins := 0
+var ace_hurt := 0               ## 上一場 ACE 被擊落幾架，決定要養傷多久
 var news: Array[String] = []    ## 上一場之後的摘要，給結算用
 var crowned := false            ## 已宣布稱霸，之後可以繼續打
 var rng := RandomNumberGenerator.new()
@@ -502,7 +505,12 @@ func take(i: int, to: int, by_hand: bool, retreat := false) -> void:
 		for x in NATIONS.size():
 			if stance[from][x] != 0 and x != from:
 				Diplomacy._set_stance(self, from, x, 0)
-		bosses.erase(from)
+		if bosses.has(from):          # 王牌與國家共存亡
+			bosses.erase(from)
+			NewsDesk.plain(self, "ace", "王牌「%s」隨%s一同走入歷史" % [BOSSES[from].nick, NATIONS[from].short], true)
+		if from == shadow_nation() and not shadows.is_empty():
+			shadows.clear()
+			NewsDesk.plain(self, "ace", "祖國已亡，SHADOW 的番號就此封存", true)
 
 
 # ---------------------------------------------------------------- 任務
@@ -529,7 +537,7 @@ func attack_mission(i: int) -> Mission:
 	var field := Theater.stage(i, m.stage, depth(i))
 	m.style = field[0]
 	m.kind = field[1]
-	if bosses.has(owner[i]) and (info(i).capital or m.stage >= depth(i) - 1):      # 最後防線由王牌坐鎮
+	if boss_fit(owner[i]) and (info(i).capital or m.stage >= depth(i) - 1):      # 最後防線由王牌坐鎮
 		m.boss = owner[i]
 	_finish_mission(m, i, owner[i])
 	return m
@@ -553,7 +561,7 @@ func defend_mission() -> Mission:
 	if m.has_targets():               # 地面部隊來犯時，空中掩護少一隊
 		m.cap = maxi(1, m.cap - 1)
 	m.reserve = mini(4 - mini(m.cap, 4), 1 + int(day() > 12))      # 一波一波來，不會一次打完
-	if bosses.has(foe) and siege[threat.to] > 1.5 and m.shadows.is_empty():
+	if boss_fit(foe) and siege[threat.to] > 1.5 and m.shadows.is_empty():
 		m.boss = foe
 	_finish_mission(m, threat.to, foe)
 	return m
@@ -588,7 +596,7 @@ func _finish_mission(m: Mission, i: int, foe: int) -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([i, day(), 53])
 	m.crowd = Mission.crowd_setting
-	m.surprise(r, day() > 12 or info(i).capital, foe == shadow_nation() and not shadows.is_empty())
+	m.surprise(r, day() > 12 or info(i).capital, foe == shadow_nation() and not shadows_fit().is_empty())
 	m.muddle(r)
 	for j: int in info(i).near:       # 地圖上的鄰省有空軍，戰鬥中就會真的趕來
 		var friend: bool = mine(j) or stance[nation][owner[j]] == 1
@@ -599,11 +607,11 @@ func _finish_mission(m: Mission, i: int, foe: int) -> void:
 
 ## 這支敵軍裡有哪些 SHADOW 編隊。首都一定有最強的；別處通常是三位數，戰爭越久越常遇到強的
 func _shadows_at(i: int, squads: int, attacking := false) -> Array:
-	if owner[i] != shadow_nation() or shadows.is_empty():
+	if owner[i] != shadow_nation() or shadows_fit().is_empty():
 		return []
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([i, day() / 6, attacking, 91])      # 同一地點每六天換防一次
-	var by_rank := shadows.duplicate()
+	var by_rank := shadows_fit()
 	by_rank.sort()
 	if info(i).capital and not attacking:
 		return by_rank.slice(0, mini(2, squads))
@@ -652,8 +660,17 @@ func airship_wrecked() -> void:
 	news.append("空中戰艦蒼穹號受損返航，要修 %d 天。" % roundi(AIRSHIP_REPAIR / 24.0))
 
 
+func boss_fit(n: int) -> bool:
+	return bosses.has(n) and clock >= healing.get("b%d" % n, 0.0)
+
+
+func shadows_fit() -> Array:
+	return shadows.filter(func(n: int) -> bool: return clock >= healing.get("s%d" % n, 0.0))
+
+
+## 王牌被擊落：一定跳傘獲救，養傷八天後再回來
 func boss_down(n: int) -> void:
-	bosses.erase(n)
+	healing["b%d" % n] = clock + 24.0 * 8
 	strain[n] += 10.0
 	weary[n] = minf(100.0, weary[n] + 20.0)
 	NewsDesk.post(self, "ace", "boss_down", n, -1, BOSSES[n].nick, true)
@@ -664,7 +681,8 @@ func boss_down(n: int) -> void:
 ## 出擊過的小隊要整備，世界也往前走了幾小時
 func after_sortie(used: Array) -> void:
 	for s: int in used:
-		rested[s] = clock + SORTIE_HOURS + REST_HOURS[s]
+		rested[s] = clock + SORTIE_HOURS + REST_HOURS[s] + (14.0 * ace_hurt if s == BattleSim.ACE_SQUAD else 0.0)      # ACE 被擊落要養傷
+	ace_hurt = 0
 	threat = {}
 	tick(SORTIE_HOURS)
 
@@ -827,13 +845,17 @@ func shadow_nation() -> int:
 
 ## 四架全被打下來的 SHADOW 編隊就此除名
 func shadow_down(number: int) -> void:
-	shadows.erase(number)
-	news.append("SHADOW %d 編隊全滅！%s" % [number, "天空換了主人。" if number == Mission.TOP_SHADOW else ""])
+	healing["s%d" % number] = clock + 24.0 * (12 if number == Mission.TOP_SHADOW else 8)
+	news.append("SHADOW %d 編隊全數被擊落，跳傘撤離。%s" % [number, "但他們還會回來。"])
 
 
 func _take_losses(losses: Array) -> void:
 	for i in losses.size():
-		lost[i] += losses[i]
+		if i == BattleSim.ACE_SQUAD:      # ACE 一定生還；座機特製，重造很貴，錢不夠會先欠著
+			ace_hurt = losses[i]
+			funds = maxi(0, funds - ACE_PLANE * losses[i])
+		else:
+			lost[i] += losses[i]
 
 
 static func has_save() -> bool:
@@ -852,7 +874,7 @@ func _drain_n(kind: Force, i: int, n: float) -> void:
 # ---------------------------------------------------------------- 存檔
 
 const SAVED := ["nation", "clock", "funds", "owner", "garrison", "pool", "forces", "siege", "siege_by", "orders", "posture", "stretched", "quiet_until",
-	"plans", "objective", "relation", "stance", "truce_until", "weary", "strain", "offers", "envoy_at", "alerts", "feed", "shadows", "bosses",
+	"plans", "objective", "relation", "stance", "truce_until", "weary", "strain", "offers", "envoy_at", "alerts", "feed", "shadows", "bosses", "healing",
 	"gear", "hired", "lost", "bases", "going", "rested", "reserve", "airship", "airship_back", "awacs", "wins", "news", "crowned"]
 
 
