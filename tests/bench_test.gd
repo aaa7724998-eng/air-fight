@@ -20,7 +20,7 @@ func _initialize() -> void:
 	await process_frame
 	await _shot("bench_result")
 	print(app.text())
-	bad += _check(app.results.size() == 4 and app.total() > 0, "四個戰場都有分數")
+	bad += _check(app.results.size() == 5 and app.total() > 0, "五個戰場都有分數")
 	bad += _check(app.probes.size() == 7 and app.probes.min() > 0.0, "逐項檢查都有數據")
 	bad += _check(root.scaling_3d_scale == 1.0, "檢查後恢復原本畫質")
 	app._begin_soak()
