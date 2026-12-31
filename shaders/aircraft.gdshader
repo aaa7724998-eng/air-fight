@@ -14,12 +14,31 @@ uniform int number = 0;           // 機身編號，0 = 不畫
 uniform int crest = 0;            // 各國王牌的記號：1 日晷 2 鐵冬 3 白后 4 信風 5 獨眼鯊
 uniform vec3 trim : source_color = vec3(1.0);
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+instance uniform vec4 stick = vec4(0.0);      // 滾轉（正 = 右）、俯仰（正 = 拉）、偏航（正 = 右）、減速板 0~1
 varying vec3 at;
 varying vec3 face;
 
 void vertex() {
 	at = VERTEX;
 	face = NORMAL;
+	// 操縱面：CUSTOM0.xyz = 轉動方向乘上離鉸鏈的距離，w = 種類（PlaneMeshBuilder.Ctrl）
+	int part = int(CUSTOM0.w + 0.5);
+	if (part > 0) {
+		float side = sign(VERTEX.x);
+		float a = 0.0;      // 正 = 後緣往上（垂尾往右）
+		if (part == 1) a = stick.x * side * 0.42;
+		else if (part == 2) a = -max(stick.y, 0.0) * 0.3 - stick.w * 0.35;
+		else if (part == 3) a = stick.y * 0.36 + stick.x * side * 0.34;
+		else if (part == 4) a = stick.y * 0.4 + stick.x * side * 0.16;
+		else if (part == 5) a = -stick.y * 0.42;
+		else if (part == 6) a = stick.z * 0.45;
+		else if (part == 7) a = stick.z * 0.32 + stick.y * sign(CUSTOM0.y) * 0.34;
+		else a = stick.w * 1.05;
+		VERTEX += CUSTOM0.xyz * sin(a);
+		if (part != 4 && part != 5) VERTEX.z -= (1.0 - cos(a)) * length(CUSTOM0.xyz);
+		vec3 lift = normalize(CUSTOM0.xyz + vec3(0.0, 0.0001, 0.0));
+		NORMAL = normalize(NORMAL - vec3(0.0, 0.0, 1.0) * dot(NORMAL, lift) * sin(a) * 0.9);
+	}
 }
 
 // 抗鋸齒細線；遠到不足一個像素就淡掉，不會閃爍

@@ -59,6 +59,23 @@ static func _air(f: Fighter) -> Color:
 	return SMOKE if f.drift else JADE
 
 
+## 操縱面跟著桿量動。只更新看得到細節的距離，而且變化夠大才送，64 架也不重
+func _steer(f: Fighter, body: Node3D, eye: Vector3) -> void:
+	if eye.distance_squared_to(f.pos) > 4.0e6:
+		return
+	var s: Variant = f.get("stick")
+	var hand: Vector3 = s if s is Vector3 else Vector3(clampf(f.roll_v / 2.6, -1.0, 1.0), clampf(f.turn_accel.dot(f.basis.y) / 150.0, -0.4, 1.0), clampf(f.turn_accel.dot(f.basis.x) / 90.0, -1.0, 1.0))
+	var now := Vector4(hand.x, hand.y, hand.z, clampf(-f.throttle, 0.0, 1.0))
+	var old: Vector4 = body.get_meta("stick", Vector4.INF)
+	if (now - old).length_squared() < 0.0003:
+		return
+	body.set_meta("stick", now)
+	(body as MeshInstance3D).set_instance_shader_parameter("stick", now)
+	if f.wind:
+		for part: String in ["WingL", "WingR"]:
+			(body.get_node(part) as MeshInstance3D).set_instance_shader_parameter("stick", now)
+
+
 ## 有專屬機體的我方小隊
 static func _role(f: Fighter) -> int:
 	if f.boss:
@@ -588,6 +605,7 @@ func render(dt: float, real: float, a: float) -> void:
 		if sim.new_chase and not f.inert:      # 拉桿時機頭先抬起來，航跡才跟上，不會像在軌道上滑
 			var aoa := clampf(f.turn_accel.dot(f.basis.y) / maxf(f.speed, 1.0) / BattleSim.TURN_RATE, -0.3, 1.2) * 0.2
 			body.rotation.x = lerpf(body.rotation.x, 0.0 if rig.in_cockpit() and f == rig.subject else aoa, 1.0 - exp(-8.0 * dt))
+		_steer(f, body, eye)
 		var muzzle: Node3D = body.get_node("Muzzle")
 		muzzle.visible = f.firing and dt > 0.0 and fmod(_clock, 0.075) < 0.045
 		muzzle.scale = Vector3.ONE * randf_range(1.8, 3.0)
