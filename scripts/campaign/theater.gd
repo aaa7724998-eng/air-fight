@@ -100,8 +100,8 @@ static func assets(m: Mission) -> Array:
 
 
 ## 重點目標擺在哪裡：依用途佈陣，前方是防空堡壘，兩翼是軌道砲和雷達，後方是指揮所
-const SITES := {"FORTRESS": Vector2(500, 2300), "RAILAA": Vector2(1900, 1100), "ABM": Vector2(-950, 950), "EWR": Vector2(-2500, -300),
-	"JAMMER": Vector2(2300, -500), "COMMAND": Vector2(-1100, -1900), "EYE": Vector2(0, -5200), "CRUISER": Vector2(-1700, 1700)}
+const SITES := {"FORTRESS": Vector2(900, 3900), "RAILAA": Vector2(3700, 2000), "ABM": Vector2(-1700, 1500), "EWR": Vector2(-4700, -300),
+	"JAMMER": Vector2(4400, -1100), "COMMAND": Vector2(-2300, -3600), "EYE": Vector2(0, -7500), "CRUISER": Vector2(-2600, 2600)}
 
 
 static func _dry(at: Vector2) -> bool:
@@ -114,7 +114,7 @@ static func _site(kind: String, flip: float, taken: Array) -> Vector2:
 	var want: Vector2 = SITES[kind] * Vector2(flip, 1.0)
 	if kind in ["EYE", "CRUISER"]:
 		return want if taken.all(func(o: Vector2) -> bool: return o.distance_to(want) > 600.0) else want * Vector2(-1.0, 1.0)
-	for pull: float in [1.0, 0.85, 0.7, 0.55, 0.42]:
+	for pull: float in [1.0, 0.88, 0.76, 0.64, 0.52, 0.4, 0.3, 0.22]:
 		for turn: float in [0.0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5, 2.2, -2.2]:
 			var at := want.rotated(turn) * pull
 			if at.length() > 620.0 and _dry(at) and taken.all(func(o: Vector2) -> bool: return o.distance_to(at) > 520.0):
@@ -149,10 +149,10 @@ static func _add_front(m: Mission, add: Callable) -> void:
 	if m.kind in [Kind.FLEET, Kind.CONVOY, Kind.PUSH]:
 		return
 	for i in 4:
-		var x := (i - 1.5) * 330.0
-		if _dry(Vector2(x, 3350.0)) and _dry(Vector2(x, 2750.0)):
-			add.call("TANK", x, 3350.0, false, 0)
-			add.call("TANK" if i % 3 != 1 else "BUNKER", x + 60.0, 2750.0)
+		var x := (i - 1.5) * 420.0
+		if _dry(Vector2(x, 5100.0)) and _dry(Vector2(x, 4500.0)):
+			add.call("TANK", x, 5100.0, false, 0)
+			add.call("TANK" if i % 3 != 1 else "BUNKER", x + 60.0, 4500.0)
 
 
 ## 依戰鬥類型排出地面單位： [種類, 相對戰場中心的位置, 是否為任務目標, 陣營, 目的地（可省略）]

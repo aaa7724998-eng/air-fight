@@ -31,29 +31,29 @@ static func prepare(place: int, style := "", stage := 0) -> void:
 	r.seed = hash([place, 5]) + stage * 7919
 	var at := Vector2(BASE.x, BASE.z)
 	var list := []
-	var small := 3                     # 周圍再撒幾座小島
+	var small := 5                     # 周圍再撒幾座小島
 	match shape:
 		"sea":
 			BASE_ISLAND = -1
 		"isles":
 			BASE_ISLAND = 0
-			list.append([at, r.randf_range(2700.0, 3300.0), 420.0, r.randi() % 1000])
+			list.append([at, r.randf_range(4300.0, 5100.0), 760.0, r.randi() % 1000])
 		"bay":
 			BASE_ISLAND = 0
-			list.append([at, r.randf_range(4600.0, 5400.0), r.randf_range(420.0, 650.0), r.randi() % 1000])
-			small = 2
+			list.append([at, r.randf_range(7000.0, 8000.0), r.randf_range(700.0, 1100.0), r.randi() % 1000])
+			small = 4
 		_:                               # 整片陸地
 			BASE_ISLAND = 0
-			var tall: float = {"plain": 260.0, "mountain": 1150.0, "valley": 800.0, "mesa": 620.0, "crater": 900.0}[shape]
-			list.append([at, r.randf_range(8200.0, 9000.0), tall * r.randf_range(0.85, 1.15), r.randi() % 1000])
+			var tall: float = {"plain": 380.0, "mountain": 2000.0, "valley": 1500.0, "mesa": 900.0, "crater": 1500.0}[shape]
+			list.append([at, r.randf_range(12500.0, 13500.0), tall * r.randf_range(0.85, 1.15), r.randi() % 1000])
 			small = 0
 	for k in small:
 		for attempt in 40:
-			var p := Vector2(r.randf_range(-6800, 6800), r.randf_range(-3200, 6500))
-			var radius := r.randf_range(1400.0, 2500.0)
+			var p := Vector2(r.randf_range(-13000, 13000), r.randf_range(-11000, 12000))
+			var radius := r.randf_range(1600.0, 3400.0)
 			var clear := p.distance_to(at) > radius + 3000.0
 			if clear and list.all(func(o: Array) -> bool: return p.distance_to(o[0]) > (radius + o[1]) * 0.95):
-				list.append([p, radius, r.randf_range(380.0, 700.0), r.randi() % 1000])
+				list.append([p, radius, r.randf_range(450.0, 1100.0), r.randi() % 1000])
 				break
 	ISLANDS = list
 
@@ -66,15 +66,32 @@ static func make_clouds(cloud_seed: int, weather: String) -> void:
 	clouds = []
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([cloud_seed, weather, 11])
-	var count: int = {"clear": 16, "cloud": 40, "rain": 46, "storm": 54, "fog": 24, "snow": 40}.get(weather, 24)
+	cloud_drift = Vector3.ZERO
+	_wind = Vector3.RIGHT.rotated(Vector3.UP, r.randf() * TAU) * r.randf_range(8.0, 22.0)
+	var count: int = {"clear": 26, "cloud": 74, "rain": 80, "storm": 92, "fog": 40, "snow": 70}.get(weather, 40)
+	var banks := []                    # 雲會成群，群與群之間是開闊的天空
+	for i in maxi(4, count / 9):
+		banks.append(Vector2(r.randf_range(-15500, 15500), r.randf_range(-15500, 14500)))
 	for i in count:
-		var high := r.randf() < 0.3
-		clouds.append([Vector3(r.randf_range(-10000, 10000), r.randf_range(3300, 4600) if high else r.randf_range(1500, 3100), r.randf_range(-10000, 9000)), r.randf_range(330.0, 820.0)])
+		var at: Vector2 = banks[i % banks.size()] + Vector2(r.randfn(0.0, 2100.0), r.randfn(0.0, 2100.0))
+		var tier := r.randf()          # 低層雲海、中層積雲、高層塔狀雲
+		var y := r.randf_range(1400, 2300) if tier < 0.42 else (r.randf_range(2900, 4700) if tier < 0.8 else r.randf_range(5400, 7600))
+		var size := r.randf_range(380.0, 760.0) if r.randf() < 0.65 else r.randf_range(850.0, 1500.0)
+		clouds.append([Vector3(at.x, y, at.y), size])
+
+
+## 雲隨風飄移；畫面和模擬都要加上這個位移
+static var cloud_drift := Vector3.ZERO
+static var _wind := Vector3.ZERO
+
+
+static func drift_clouds(dt: float) -> void:
+	cloud_drift += _wind * dt
 
 
 static func in_cloud(p: Vector3) -> bool:
 	for c: Array in clouds:
-		var d: Vector3 = p - c[0]
+		var d: Vector3 = p - cloud_drift - c[0]
 		d.y /= 0.62                   # 雲是扁的，和畫面同樣的比例
 		if d.length_squared() < c[1] * c[1]:
 			return true
@@ -111,7 +128,7 @@ static func island_height(i: int, x: float, z: float) -> float:
 		"mountain":
 			return lerpf(BASE.y, h, smoothstep(850.0, 2300.0, d))
 		"valley":                        # 東西向的谷地貫穿全島
-			return lerpf(BASE.y, h, maxf(smoothstep(350.0, 1700.0, absf(z)), smoothstep(3900.0, 5200.0, absf(x)))) if d < 7000.0 else h
+			return lerpf(BASE.y, h, maxf(smoothstep(350.0, 1700.0, absf(z)), smoothstep(6200.0, 8200.0, absf(x)))) if d < 10500.0 else h
 		"mesa":                          # 一層層的台地
 			var step := 170.0
 			var k := h / step

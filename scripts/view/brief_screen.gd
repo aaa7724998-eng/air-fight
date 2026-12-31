@@ -133,8 +133,8 @@ func _gui_input(ev: InputEvent) -> void:
 
 
 func _spot(x: float, z: float) -> Vector2:
-	var k := _map.size.y / 12500.0
-	return _map.get_center() + Vector2(x - Terrain.BASE.x, z - Terrain.BASE.z - 2900.0) * k
+	var k := _map.size.y / 17500.0
+	return _map.get_center() + Vector2(x - Terrain.BASE.x, z - Terrain.BASE.z - 3300.0) * k
 
 
 func _age(k: String) -> float:
@@ -193,7 +193,7 @@ func _draw_map() -> void:
 		for c: Array in Terrain.clouds:
 			var p := _spot(c[0].x, c[0].z)
 			if _map.grow(-20).has_point(p):
-				draw_circle(p, c[1] * _map.size.y / 12500.0, Color(0.8, 0.9, 1.0, 0.13 * sky))
+				draw_circle(p, c[1] * _map.size.y / 17500.0, Color(0.8, 0.9, 1.0, 0.13 * sky))
 	var base := Vector2(Terrain.BASE.x, Terrain.BASE.z)
 	var goal := _age("goal")
 	var air := _age("air")
@@ -216,7 +216,7 @@ func _draw_map() -> void:
 				continue
 			if kind == "SAM":
 				sam -= 1
-				draw_arc(p, 118.0 * air, 0, TAU, 48, Color(1.0, 0.35, 0.3, 0.55), 1.5)
+				draw_arc(p, 96.0 * air, 0, TAU, 48, Color(1.0, 0.35, 0.3, 0.55), 1.5)
 			else:
 				aaa -= 1
 				draw_arc(p, 46.0 * air, 0, TAU, 32, Color(1.0, 0.6, 0.3, 0.6), 1.5)
@@ -237,7 +237,7 @@ func _draw_map() -> void:
 				draw_circle(p, 3.0, Color(1.0, 0.4, 0.35, air))
 	var route := _age("route")
 	if route > 0.0:
-		var from := _spot(base.x, base.y + 8800.0)
+		var from := _spot(base.x, base.y + 11500.0)
 		from.y = minf(from.y, _map.end.y - 8.0)
 		var to := _spot(base.x, base.y + 700.0)
 		var bend := Vector2(_map.size.x * 0.16, 0)

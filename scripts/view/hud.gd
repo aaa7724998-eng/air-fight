@@ -21,7 +21,7 @@ const STRUCK := Color("ff2a1a")    ## 地圖紅燈：敵方重要目標被摧毀
 const PANEL := Color(0.02, 0.06, 0.1, 0.62)
 const CELL := Vector2(66, 62)
 const RADAR_R := 104.0
-const RADAR_RANGE := 6800.0
+const RADAR_RANGE := 9000.0
 
 var sim: BattleSim
 var view: BattleView

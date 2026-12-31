@@ -148,6 +148,7 @@ func _slaughter() -> void:
 	var dead := 0
 	for n: int in Campaign.BOSSES.keys() + [-22]:
 		var prey := 0
+		var mins := 0.0
 		for s in 2:
 			var m := Mission.new()
 			m.defend = true
@@ -162,11 +163,12 @@ func _slaughter() -> void:
 				m.shadows = [22]
 			var r := _run(m, [1, 0, 0, 0], s, 120.0)
 			prey += r[0].squads[1].members[0].prey
+			mins += r[0].time / 60.0
 			for f: Fighter in r[0].fighters:
 				dead += int(BattleSim.is_ace(f) and f.fate == Fighter.Fate.KIA)
 			r[0].dispose()
-		rows.append([n, prey / 2.0])
-	_check(rows.all(func(x: Array) -> bool: return x[1] >= 2.0) and dead == 0, "王牌兩分鐘內屠殺友軍：" + "、".join(rows.map(func(x: Array) -> String: return "%s %.1f 架" % ["SHADOW 22" if x[0] < 0 else Campaign.BOSSES[x[0]].nick, x[1]])) + "；王牌陣亡 %d" % dead)
+		rows.append([n, prey / mins])
+	_check(rows.all(func(x: Array) -> bool: return x[1] >= 1.2) and dead == 0, "王牌每分鐘屠殺友軍：" + "、".join(rows.map(func(x: Array) -> String: return "%s %.1f 架" % ["SHADOW 22" if x[0] < 0 else Campaign.BOSSES[x[0]].nick, x[1]])) + "；王牌陣亡 %d" % dead)
 	var c := Campaign.start(3, 1)
 	c.boss_down(2)
 	var out := c.boss_fit(2)

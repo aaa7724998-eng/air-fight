@@ -2,15 +2,15 @@ class_name BattleSim
 extends RefCounted
 ## 小隊對小隊的空戰模擬。不依賴場景樹，可以無畫面大量執行來調平衡。
 
-const ARENA := 11500.0
-const CEILING := 6500.0
+const ARENA := 17000.0
+const CEILING := 9500.0
 const TIME_LIMIT := 600.0
 const DEFEND_TIME := 240.0
 const ICBM_TIME := 420.0         ## 洲際飛彈倒數
 const REQUEST_TIME := 55.0
 ## 天氣對鎖定與防空射程的影響
 const SIGHT := {"clear": 1.0, "cloud": 1.0, "rain": 0.8, "storm": 0.62, "fog": 0.5, "snow": 0.7}
-const REARM_LINE := 7000.0       ## 飛回這條線以南就能補彈
+const REARM_LINE := 10500.0       ## 飛回這條線以南就能補彈
 const AFTER_TIME := 300.0        ## 目標達成後最多再打幾秒
 const FRONT_DAMAGE := 0.22       ## 每架沒被纏住的敵機每秒對防線的傷害
 
@@ -49,11 +49,11 @@ const GUN_DAMAGE := 4.0
 const HIT_RADIUS := 7.5
 const KIA_CHANCE := 0.08         ## 被擊落時來不及跳傘的機率；陣亡要少見才有份量
 const MISSILE_DAMAGE := 52.0     ## 滿血 100，兩發擊落
-const INGRESS := Vector3(5600, 1200, -2600)   ## 攻擊隊的側翼航點
+const INGRESS := Vector3(7600, 1300, -2600)   ## 攻擊隊的側翼航點
 const AGM_DAMAGE := 50.0
-const AGM_RANGE := 4200.0
+const AGM_RANGE := 5000.0
 const COVER_RANGE := 1100.0      ## 防空武器能掩護多遠的友軍
-const SAM_RANGE := 8500.0
+const SAM_RANGE := 9500.0
 const AAA_RANGE := 2800.0
 
 ## 空中支援：轟炸機編隊沿目標投彈；遠程飛彈從戰場外齊射敵機
@@ -368,10 +368,10 @@ func _regulars(team: int, count: int) -> void:
 
 ## 正規軍各守一個空域，沿著戰線一字排開，雙方在自己的空域交火
 func _sector(team: int, salt: int) -> Vector3:
-	var lanes := [-6200.0, 5600.0, -3000.0, 2700.0, 0.0]
+	var lanes := [-9600.0, 8900.0, -5000.0, 4600.0, 0.0]
 	var n := squads.filter(func(q: Squad) -> bool: return q.team == team and q.index >= REGULAR).size() - 1
 	var x: float = lanes[n % lanes.size()]
-	return Vector3(x + rng.randf_range(-400, 400), 1900.0 + 420.0 * (salt % 4), -300.0 + rng.randf_range(-1400, 1400) + (n / lanes.size()) * 2600.0)
+	return Vector3(x + rng.randf_range(-400, 400), 1800.0 + 1350.0 * (salt % 4), 400.0 + rng.randf_range(-2200, 2200) + (n / lanes.size()) * 3600.0)
 
 
 ## SHADOW：編號越小越強，22 能和 ACE 隊較量
@@ -499,8 +499,8 @@ func _spawn(sq: Squad, slot: int, lane: int, lanes: int) -> Fighter:
 	f.slot = slot
 	f.callsign = "%s%d" % [sq.name, slot + 1]
 	var mine := sq.team == 0
-	f.pos = Vector3((slot - 1.5) * 260.0 + (lane - (lanes - 1) * 0.5) * 1700.0,
-		2600.0 + rng.randf_range(-250, 250), (8600.0 if mine else -1500.0) + absf(slot - 1.5) * (120.0 if mine else -120.0))
+	f.pos = Vector3((slot - 1.5) * 260.0 + (lane - (lanes - 1) * 0.5) * 2600.0,
+		2800.0 + (lane % 3) * 1100.0 + rng.randf_range(-250, 250), (12000.0 if mine else -3200.0) + absf(slot - 1.5) * (120.0 if mine else -120.0))
 	f.basis = Basis.looking_at(Vector3(0, 0, -1.0 if mine else 1.0))
 	f.prev_pos = f.pos
 	f.prev_basis = f.basis
@@ -1008,7 +1008,7 @@ func _update_base(dt: float) -> void:
 				if pad:
 					f.pos = Vector3(pad.pos.x, 45.0, pad.pos.z) + Vector3((f.slot - 1.5) * 170.0, 420.0 + f.slot * 60.0, 250.0)
 				else:                 # 沒有機場，從戰場外飛來
-					f.pos = Vector3((f.slot - 1.5) * 260.0, 2600.0, -8000.0)
+					f.pos = Vector3((f.slot - 1.5) * 260.0, 3400.0, -11500.0)
 				f.prev_pos = f.pos
 				f.speed = 300.0
 				f.basis = Basis.looking_at(Vector3(0, 0.25 if pad else 0.0, 1).normalized())
@@ -1508,7 +1508,7 @@ func _update_waves(dt: float) -> void:
 				var x := rng.randf_range(-5000, 5000)
 				for f in sq.members:
 					f.fate = Fighter.Fate.FLYING
-					f.pos = Vector3(x + (f.slot - 1.5) * 240.0, 2600.0 + f.slot * 60.0, south * 10200.0)
+					f.pos = Vector3(x + (f.slot - 1.5) * 240.0, 2600.0 + f.slot * 60.0, south * 15000.0)
 					f.prev_pos = f.pos
 					f.basis = Basis.looking_at(Vector3(0, 0, -south))
 					f.track = f.fwd()
@@ -1557,7 +1557,7 @@ func _update_twist(dt: float) -> void:
 					var side := 1.0 if rng.randf() < 0.5 else -1.0
 					for f in sq.members:
 						f.fate = Fighter.Fate.FLYING
-						f.pos = Vector3(side * 6800.0, 2900.0 + f.slot * 60.0, (f.slot - 1.5) * 260.0)
+						f.pos = Vector3(side * 10000.0, 4200.0 + f.slot * 60.0, (f.slot - 1.5) * 260.0)
 						f.prev_pos = f.pos
 						f.basis = Basis.looking_at(Vector3(-side, 0, 0))
 						f.track = f.fwd()
@@ -1827,6 +1827,7 @@ func step(dt: float) -> void:
 	if result != Result.ONGOING:
 		return
 	time += dt
+	Terrain.drift_clouds(dt)
 	for sq in squads:
 		if sq.team == 0 and sq.index < REGULAR:
 			_lead(sq, dt)
@@ -1910,7 +1911,7 @@ func _decide(f: Fighter) -> void:
 		if old_threat == null:
 			_emit("tailed", f, {"target": f.threat})
 
-	if f.target == null or not f.target.flying() or rng.randf() < 0.06 or f.ward or (f.team == 1 and f.target.covered_t > 0.0):
+	if f.target == null or not f.target.flying() or rng.randf() < (0.3 if f.team == 1 and is_ace(f) else 0.06) or f.ward or (f.team == 1 and f.target.covered_t > 0.0):
 		var t := _pick_target(f)
 		if t != f.target:
 			f.target = t
@@ -1944,7 +1945,7 @@ func _decide(f: Fighter) -> void:
 		_emit("panic", f)
 		return
 	# 被咬住時，越好戰的人越可能硬撐著繼續攻擊
-	if f.threat and f.defend_t < -2.0 and rng.randf() > f.aggression * 0.75:
+	if f.threat and f.defend_t < -2.0 and not (f.threat.npc and is_ace(f)) and rng.randf() > f.aggression * 0.75:      # 王牌不理會雜兵
 		f.defend_t = rng.randf_range(2.5, 4.5)
 	# 看到曳光彈就做機動：打亂對方的提前量
 	if f.threat and f.threat.firing and f.panic_t <= 0.0 and rng.randf() < 0.35 + f.evasion * 0.6 - f.aggression * 0.2:
@@ -2053,13 +2054,13 @@ func _pick_target(f: Fighter) -> Fighter:
 				s *= 0.5   # 正咬著自己小隊的敵機不能放著不管
 			if f.team == 0 and f.squad.aim_squad and e.squad == f.squad.aim_squad:
 				s *= 0.2           # 玩家指定的敵機小隊
-			if f.npc and e.pos.distance_to(f.squad.post) > 5200.0 and e.target != f:
+			if f.npc and e.pos.distance_to(f.squad.post) > 6500.0 and e.target != f:
 				continue               # 正規軍守自己的空域，不會全場亂追
 			if e.npc != f.npc:                     # 正規軍找正規軍打，精英優先對付精英
 				if f.npc:
 					s *= 2.0
 				elif f.boss > 0 or f.shadow > 0:      # 敵方王牌專挑友軍下手，直到有人來對付他
-					s *= 0.8 if f.threat and not f.threat.npc else 0.12
+					s *= (0.8 if f.threat and not f.threat.npc else 0.12) * (1.0 + 1.6 * f.fwd().angle_to(to)) * (3.0 if to.length() < 700.0 and f.fwd().angle_to(to) > 0.9 else 1.0)      # 掠襲：打前面的，擦身而過就換下一個
 				else:
 					s *= 1.4
 			if e.state == Fighter.State.RETREAT:
@@ -2222,6 +2223,10 @@ func _steer(f: Fighter, dt: float) -> void:
 		want.y = minf(want.y, -0.35)                      # 快失速，機頭自然下沉
 	# 地面：算出改平需要多少高度，不夠就優先拉起
 	var turn := TURN_RATE * agility * _turn_factor(f.speed)
+	if f.npc:                         # 正規軍的老機體轉得鈍
+		turn *= 0.62
+	elif f.boss > 0 or f.shadow > 0 and f.shadow < 100:
+		turn *= 1.35
 	var ahead := maxf(ground, maxf(Terrain.height(f.pos + f.vel() * 1.5), Terrain.height(f.pos + f.vel() * 3.5)))
 	var dive_ang := maxf(0.0, -asin(clampf(fw.y, -1.0, 1.0)))
 	var need := f.speed / turn * (1.0 - cos(dive_ang)) * 1.35 + (95.0 + f.speed * 0.25 if f.inert else 230.0 + f.speed * 0.35)   # 慣性版願意貼著海面打
@@ -2270,9 +2275,9 @@ func _steer(f: Fighter, dt: float) -> void:
 
 func _near_cloud(f: Fighter) -> Vector3:
 	for c: Array in Terrain.clouds:
-		var to: Vector3 = c[0] - f.pos
-		if to.length_squared() < 7000000.0 and f.path().dot(to.normalized()) > -0.2:
-			return c[0]
+		var to: Vector3 = c[0] + Terrain.cloud_drift - f.pos
+		if to.length_squared() < 9000000.0 and f.path().dot(to.normalized()) > -0.2:
+			return c[0] + Terrain.cloud_drift
 	return Vector3.ZERO
 
 
