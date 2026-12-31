@@ -8,6 +8,9 @@ uniform vec3 paint_b : source_color = vec3(0.33, 0.37, 0.42);
 uniform vec3 belly : source_color = vec3(0.6, 0.63, 0.66);
 uniform float splinter = 0.0;     // 0 = 柔邊雲狀迷彩，1 = 硬邊折線迷彩
 uniform float gale = 0.0;         // 1 = ACE 隊：午夜藍灰霧面金屬，只有一條翡翠細線
+uniform float ash = 0.0;          // SHADOW：黑煙從機尾往前吞沒灰白機身；數值越大燻得越深
+uniform float ember = 0.0;        // 1 = SHADOW 22，編號改成暗紅
+uniform int number = 0;           // 機身編號，0 = 不畫
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 varying vec3 at;
 varying vec3 face;
@@ -22,6 +25,38 @@ float seam(float v, float every, float w) {
 	float d = abs(fract(v / every + 0.5) - 0.5) * every;
 	float px = max(fwidth(v), 0.0001);
 	return (1.0 - smoothstep(w, w + px, d)) * clamp(w * 2.5 / px, 0.0, 1.0);
+}
+
+float bar(vec2 p, vec2 c, vec2 h, float px) {
+	vec2 d = abs(p - c) - h;
+	return 1.0 - smoothstep(0.0, px, max(d.x, d.y));
+}
+
+// 方正的軍用字體，p 在 0~1 之間（y 向上），寬高比約 0.6
+float digit(int n, vec2 p, float px) {
+	const int SEGS[10] = int[10](119, 36, 93, 109, 46, 107, 123, 37, 127, 111);     // 上、左上、右上、中、左下、右下、下
+	int m = SEGS[n];
+	float v = 0.0;
+	if ((m & 1) > 0) v = max(v, bar(p, vec2(0.3, 0.93), vec2(0.3, 0.07), px));
+	if ((m & 2) > 0) v = max(v, bar(p, vec2(0.07, 0.72), vec2(0.07, 0.28), px));
+	if ((m & 4) > 0) v = max(v, bar(p, vec2(0.53, 0.72), vec2(0.07, 0.28), px));
+	if ((m & 8) > 0) v = max(v, bar(p, vec2(0.3, 0.5), vec2(0.3, 0.07), px));
+	if ((m & 16) > 0) v = max(v, bar(p, vec2(0.07, 0.28), vec2(0.07, 0.28), px));
+	if ((m & 32) > 0) v = max(v, bar(p, vec2(0.53, 0.28), vec2(0.07, 0.28), px));
+	if ((m & 64) > 0) v = max(v, bar(p, vec2(0.3, 0.07), vec2(0.3, 0.07), px));
+	return v;
+}
+
+// 以 p 為中心寫出整個編號，字高 1
+float digits(int n, vec2 p) {
+	float px = max(fwidth(p.y), 0.001);
+	int count = n > 99 ? 3 : 2;
+	float x = p.x + float(count) * 0.4 - 0.1;
+	int slot = int(floor(x / 0.8));
+	if (slot < 0 || slot >= count || abs(p.y) > 0.5 + px) return 0.0;
+	int k = count - 1 - slot;
+	int d = k == 2 ? n / 100 : (k == 1 ? (n / 10) % 10 : n % 10);
+	return digit(d, vec2(x - float(slot) * 0.8, p.y + 0.5), px);
 }
 
 void fragment() {
@@ -62,9 +97,24 @@ void fragment() {
 		float line = 1.0 - smoothstep(0.026, 0.026 + px, abs(at.z - 3.0 + 0.62 * abs(at.x)));
 		col = mix(col, vec3(0.05, 0.42, 0.32), line * step(0.3, face.y) * step(kind, 1.1) * step(0.8, kind) * 0.9);
 	}
+	if (ash > 0.0 && !metal) {
+		float wisp = texture(noise, vec2((at.x + at.y * 0.7) * 0.11, at.z * 0.035)).r - 0.5;
+		float edge_dark = smoothstep(3.6, 6.4, abs(at.x)) * 0.5;       // 翼端也燻黑
+		float soot = smoothstep(1.5, 7.5, at.z + wisp * 6.0 + ash * 1.6 + edge_dark * 2.5);
+		col = mix(col, vec3(0.022, 0.021, 0.022), soot * 0.93);
+		rough = 0.68;
+		metallic = 0.05;
+		float mark = 0.0;
+		if (flat_top && face.y > 0.2) {
+			mark = digits(number, vec2(abs(at.x) - 2.7, 1.6 - at.z) / 1.15 * vec2(sign(at.x), 1.0));
+		} else if (!flat_top && at.z > 4.0) {
+			mark = digits(number, vec2(-sign(face.x) * (at.z - 6.0), at.y - 1.35) / 0.8);
+		}
+		col = mix(col, mix(vec3(0.05), vec3(0.42, 0.41, 0.38), smoothstep(0.3, 0.5, soot)) * mix(vec3(1.0), vec3(0.85, 0.09, 0.07), ember * step(0.3, soot)) + vec3(0.22, 0.0, 0.0) * ember * step(soot, 0.3), mark * 0.9);
+	}
 	// 翼面識別標誌：圓環內的三角
 	vec2 m = vec2(abs(at.x) - 3.75, at.z - 1.95);
-	if (flat_top && splinter < 0.5 && gale < 0.5) {
+	if (flat_top && splinter < 0.5 && gale < 0.5 && ash == 0.0) {
 		float r = length(m);
 		float px = max(fwidth(r), 0.001);
 		float ring = 1.0 - smoothstep(0.045, 0.045 + px, abs(r - 0.5));

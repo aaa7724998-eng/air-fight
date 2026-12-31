@@ -7,6 +7,8 @@ const ACCENTS := [Color("4fb3ff"), Color("ffd34f"), Color("ff5a4a"), Color("6fe0
 
 const JADE := Color(0.45, 0.95, 0.78, 0.42)      ## ACE 隊的氣流
 
+const SMOKE := Color(0.2, 0.18, 0.18, 0.42)       ## SHADOW 22 的氣流
+
 var sim: BattleSim
 var sfx: Sfx
 var cam := Camera3D.new()
@@ -43,6 +45,10 @@ static func accent(f: Fighter) -> Color:
 	return ACCENTS[i] if i >= 0 else Color("ff6b5a")
 
 
+static func _air(f: Fighter) -> Color:
+	return SMOKE if f.drift else JADE
+
+
 func setup(battle: BattleSim, sound: Sfx) -> void:
 	sim = battle
 	sfx = sound
@@ -70,7 +76,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	for f in sim.fighters:
 		var enemy := f.team == 1
 		var mi := MeshInstance3D.new()
-		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind)
+		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind, f.shadow, f.drift)
 		mi.scale = Vector3.ONE * PLANE_SCALE
 		var burner := Node3D.new()
 		burner.name = "Burner"
@@ -107,8 +113,8 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		add_child(pivot)
 		_planes[f] = pivot
 		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
-		if f.wind:      # 翼尖是翡翠色長尾，另有四條只在側滑時出現的氣流
-			_trails[f] = [_ribbon(1.8, JADE, 3.2, 3.0), _ribbon(1.8, JADE, 3.2, 3.0)]
+		if f.wind or f.drift:      # 翼尖是有色長尾，另有四條只在側滑時出現的氣流
+			_trails[f] = [_ribbon(1.8, _air(f), 3.2, 3.0), _ribbon(1.8, _air(f), 3.2, 3.0)]
 			for i in 4:
 				_trails[f].append(_ribbon(4.0, Color(0.93, 1.0, 0.98, 0.0), 0.9, 16.0))
 			for r: Ribbon in _trails[f]:
@@ -287,6 +293,8 @@ func handle(e: Dictionary) -> void:
 				sfx.play_at("launch", e.pos, cam.global_position, 0.0)
 			if e.who == rig.subject and e.who.team == 0:
 				sfx.play("alarm", -12.0)
+		"clash":
+			_clash(e.who, e.target)
 		"stunt":
 			_gust(e.who)
 		"boom":
@@ -432,9 +440,9 @@ func render(dt: float, real: float, a: float) -> void:
 			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind) * PLANE_SCALE
 			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
-			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind else 0.22), dt * 1.5)
+			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind or f.drift else 0.22), dt * 1.5)
 			_trails[f][i].advance(node.transform * tip, dt, eye)
-		if f.wind:
+		if f.wind or f.drift:
 			_slip_air(f, node.transform, dt, eye)
 		if f.hp / f.max_hp <= 0.35 and _smoke[f] == null:
 			_smoke[f] = _ribbon(4.0, Color(0.12, 0.12, 0.12, 0.7), 2.4, 16.0)
@@ -471,26 +479,45 @@ func _slip_air(f: Fighter, at: Transform3D, dt: float, eye: Vector3) -> void:
 func _gust(f: Fighter) -> void:
 	var dir := f.path()
 	var side := dir.cross(Vector3.UP if absf(dir.y) < 0.95 else Vector3.RIGHT).normalized()
-	var tint := Color(JADE, 1.0).lerp(Color.WHITE, 0.55) if f.wind else Color.WHITE
-	for i in 2 if f.wind else 1:
-		var mi := MeshInstance3D.new()
-		mi.mesh = _ring
-		var m := _glow(tint, 1.0)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.vertex_color_use_as_albedo = true
-		m.cull_mode = BaseMaterial3D.CULL_DISABLED
-		mi.material_override = m
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.basis = Basis(side, dir.cross(side), dir)
-		mi.position = f.pos
-		mi.scale = Vector3.ONE * 0.01
-		add_child(mi)
-		_fx.append({"kind": "ring", "node": mi, "mat": m, "pos": f.pos, "vel": f.vel() * (0.35 + 0.3 * i), "t": 0.0,
-			"life": 0.8 + 0.3 * i, "size": 62.0 - 18.0 * i})
+	var tint := Color(_air(f), 1.0).lerp(Color.WHITE, 0.55 if f.wind else 0.1) if f.wind or f.drift else Color.WHITE
+	for i in 2 if f.wind or f.drift else 1:
+		_add_ring(f.pos, Basis(side, dir.cross(side), dir), f.vel() * (0.35 + 0.3 * i), tint, 62.0 - 18.0 * i, 0.8 + 0.3 * i)
 	for i in 9:
 		var a := TAU * i / 9.0
 		var out := side * cos(a) + dir.cross(side) * sin(a)
 		_add_ball(f.pos + out * 9.0, f.vel() * 0.5 + out * 42.0, Color(0.93, 0.98, 1.0), 22.0, 0.7, 1.0, false)
+
+
+## 被逼退的瞬間：兩機之間一閃，扁平的衝擊環朝 ACE 的方向推開，火花四濺
+func _clash(f: Fighter, by: Fighter) -> void:
+	var push := (f.pos - by.pos).normalized()
+	var at := f.pos - push * 12.0
+	var side := push.cross(Vector3.UP if absf(push.y) < 0.95 else Vector3.RIGHT).normalized()
+	_add_ring(at, Basis(side, push.cross(side), push), f.vel() * 0.8 + push * 60.0, Color(1.0, 0.93, 0.85), 58.0, 0.45, 0.9)
+	_add_ball(at, f.vel() * 0.8, Color(1.0, 0.95, 0.88), 60.0, 0.22, 1.6, false)
+	for i in 6:
+		var a := TAU * i / 6.0 + randf()
+		var out := (side * cos(a) + push.cross(side) * sin(a)) * 120.0 + push * randf_range(20, 90)
+		_fx.append({"kind": "debris", "pos": at, "vel": f.vel() * 0.8 + out, "t": 0.0, "life": 0.45,
+			"trail": _ribbon(1.6, Color(1.0, 0.8, 0.5, 0.9), 0.3)})
+	if f == rig.subject or by == rig.subject:
+		rig.shake(1.2)
+
+
+func _add_ring(at: Vector3, facing: Basis, v: Vector3, tint: Color, size: float, life: float, peak := 0.45) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = _ring
+	var m := _glow(tint, 1.0)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.basis = facing
+	mi.position = at
+	mi.scale = Vector3.ONE * 0.01
+	add_child(mi)
+	_fx.append({"kind": "ring", "node": mi, "mat": m, "pos": at, "vel": v, "t": 0.0, "life": life, "size": size, "peak": peak})
 
 
 ## 圓環網格，內外緣透明；半徑 1
@@ -569,7 +596,7 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			e.mat.albedo_color.a = 1.0 - k * k
 			e.node.scale = Vector3.ONE * e.size * randf_range(0.8, 1.3)
 		elif e.kind == "ring":
-			e.mat.albedo_color.a = (1.0 - k) * (1.0 - k) * 0.45
+			e.mat.albedo_color.a = (1.0 - k) * (1.0 - k) * e.peak
 			e.node.scale = Vector3.ONE * e.size * (0.12 + 0.88 * sqrt(k))
 		elif e.kind == "ball":
 			if e.fire:      # 火球由亮橘冷卻成黑煙

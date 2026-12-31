@@ -18,7 +18,7 @@ static func wingtip(enemy: bool, wind := false) -> Vector3:
 	return Vector3(5.6, 0.05, -0.6) if wind else Vector3(5.8 if enemy else 6.2, 0, 3.4)
 
 
-static func build(enemy: bool, accent: Color, wind := false) -> ArrayMesh:
+static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false) -> ArrayMesh:
 	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -41,6 +41,10 @@ static func build(enemy: bool, accent: Color, wind := false) -> ArrayMesh:
 			_wing(st, Vector3(s * 0.62, 0.2, -5.0), Vector3(s * 2.9, 0.32, -3.7), Vector3(s * 2.9, 0.32, -3.1), Vector3(s * 0.7, 0.2, -3.1), 0.1, 0.04, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.9)
 			_wing(st, Vector3(s * 1.2, -0.5, 5.0), Vector3(s * 1.8, -1.5, 6.5), Vector3(s * 1.8, -1.5, 7.1), Vector3(s * 1.2, -0.5, 6.8), 0.1, 0.04, PAINT, PAINT, 1.0)
+		elif shadow:   # SHADOW：鑽石翼、沒有前翼、大幅外傾的 V 形尾
+			_wing(st, Vector3(s * 0.62, 0.1, -4.4), Vector3(s * 1.6, 0.03, -1.9), Vector3(s * 1.6, 0.03, 0.5), Vector3(s * 0.7, 0.1, 0.5), 0.1, 0.1, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.0, 0, -2.5), Vector3(s * 5.8, -0.05, 2.3), Vector3(s * 5.8, -0.05, 3.3), Vector3(s * 1.0, 0, 5.2), 0.32, 0.07, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.1, 0.25, 3.8), Vector3(s * 2.9, 2.6, 6.5), Vector3(s * 2.9, 2.6, 7.6), Vector3(s * 1.1, 0.25, 7.6), 0.17, 0.05, PAINT, PAINT, 1.0)
 		elif enemy:      # 前翼加大三角翼，剪影和我方分得開
 			_wing(st, Vector3(s * 1.0, 0, -2.4), Vector3(s * 5.8, -0.05, 4.4), Vector3(s * 5.8, -0.05, 5.5), Vector3(s * 1.0, 0, 5.6), 0.3, 0.07, PAINT, mark, 0.88)
 			_wing(st, Vector3(s * 0.62, 0.22, -4.9), Vector3(s * 2.6, 0.3, -3.5), Vector3(s * 2.6, 0.3, -3.0), Vector3(s * 0.7, 0.22, -3.2), 0.1, 0.04, PAINT, PAINT, 1.0)
@@ -52,11 +56,11 @@ static func build(enemy: bool, accent: Color, wind := false) -> ArrayMesh:
 			_wing(st, Vector3(s * 1.1, 0.25, 2.9), Vector3(s * 1.85, 3.0, 5.7), Vector3(s * 1.85, 3.0, 6.9), Vector3(s * 1.1, 0.25, 6.4), 0.17, 0.05, PAINT, mark, 0.6)
 	st.generate_normals()
 	var mesh := st.commit()
-	mesh.surface_set_material(0, _paint(enemy, wind))
+	mesh.surface_set_material(0, _paint(enemy, wind, shadow, top))
 	return mesh
 
 
-static func _paint(enemy: bool, wind: bool) -> ShaderMaterial:
+static func _paint(enemy: bool, wind: bool, shadow: int, top: bool) -> ShaderMaterial:
 	if _noise == null:
 		var n := FastNoiseLite.new()
 		n.frequency = 0.016
@@ -74,6 +78,13 @@ static func _paint(enemy: bool, wind: bool) -> ShaderMaterial:
 		mat.set_shader_parameter("paint_b", Color(0.23, 0.265, 0.315))
 		mat.set_shader_parameter("belly", Color(0.34, 0.375, 0.42))
 		mat.set_shader_parameter("gale", 1.0)
+	elif shadow:
+		mat.set_shader_parameter("paint_a", Color(0.74, 0.725, 0.69))
+		mat.set_shader_parameter("paint_b", Color(0.69, 0.675, 0.64))
+		mat.set_shader_parameter("belly", Color(0.56, 0.55, 0.53))
+		mat.set_shader_parameter("ash", 2.0 if top else 0.3)
+		mat.set_shader_parameter("ember", 1.0 if top else 0.0)
+		mat.set_shader_parameter("number", shadow)
 	elif enemy:
 		mat.set_shader_parameter("paint_a", Color(0.36, 0.33, 0.28))
 		mat.set_shader_parameter("paint_b", Color(0.19, 0.19, 0.18))
