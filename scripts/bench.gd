@@ -19,6 +19,7 @@ const FIGHTS := [
 	["大空戰", 22, [1, 2, 3, 1], 4, Theater.Kind.AIRFIELD],
 	["平原推進", 2, [1, 2, 0, 2], 2, Theater.Kind.PUSH],
 	["襲擊港口", 1, [1, 2, 0, 2], 2, Theater.Kind.PORT],
+	["夜間雷雨", 17, [1, 2, 0, 2], 2, Theater.Kind.AIRFIELD],      # 不計入總分，才能和舊版比較
 ]
 ## 靜止畫面上逐項關閉，和全開比較。量的時候放大解析度，把圖形晶片逼到最高時脈；負擔太輕它會自己降速，數字就不準
 const LOAD := 1.7
@@ -28,6 +29,7 @@ var sim: BattleSim
 var view: BattleView
 var hud: Hud
 var world: World
+var weather: Weather
 var sfx := Sfx.new()
 var results: Array[Dictionary] = []
 var probes: Array[float] = []       ## 每項的耗時（毫秒）
@@ -95,8 +97,16 @@ func _load(d: Array) -> void:
 		Terrain.prepare(m.place)
 		if world:
 			world.free()
+		Terrain.make_clouds(m.place, "storm" if d[0] == "夜間雷雨" else "clear")
+		if weather:
+			weather.free()
 		world = World.new(m.climate)
 		add_child(world)
+		weather = Weather.new(world)
+		add_child(weather)
+		if d[0] == "夜間雷雨":
+			weather.set_weather("storm", 1.0, true)
+			weather.set_night(1.0, true)
 	if view:
 		view.free()
 		hud.free()
@@ -106,6 +116,7 @@ func _load(d: Array) -> void:
 	view = BattleView.new()
 	add_child(view)
 	view.setup(sim, sfx)
+	view.night = 1.0 if d[0] == "夜間雷雨" else 0.0
 	hud = Hud.new()
 	_ui.add_child(hud)
 	_ui.move_child(hud, 0)
@@ -287,16 +298,16 @@ static func _mean(list: PackedFloat32Array) -> float:
 ## 幾何平均，避免單一輕鬆的關卡把總分拉高
 func total() -> int:
 	var s := 0.0
-	for r in results:
+	for r in results.slice(0, 4):
 		s += log(maxf(r.score, 1.0))
-	return int(round(exp(s / maxi(1, results.size()))))
+	return int(round(exp(s / maxi(1, mini(4, results.size())))))
 
 
 # ---------------------------------------------------------------- 介面
 
 func _home() -> void:
 	var v := _open("空戰指揮官　跑分")
-	_label(v, "自動跑四個戰場，再逐項檢查畫面效果，不到兩分鐘。", 24, Color.WHITE)
+	_label(v, "自動跑五個戰場，再逐項檢查畫面效果，約兩分鐘。", 24, Color.WHITE)
 	_label(v, "測試前請關掉省電模式，中途不要切到別的 App。按返回鍵可以停止。", 21, Color(1, 1, 1, 0.7))
 	_row(v, [["開始跑分", _begin], ["耐久測試 5 分鐘", _begin_soak]])
 
