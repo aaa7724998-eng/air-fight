@@ -6,10 +6,12 @@ for l in sys.stdin:
 if not rows: sys.exit("no rows")
 avg = lambda rs, k: sum(r[k] for r in rs) / max(len(rs), 1)
 def show(name, rs):
-    if rs: print("%-12s n=%-3d win %3.0f%% (predicted %3.0f%%) | %3.0fs | lost %.1f (predicted %.1f) kia %.2f | targets left %.1f" % (name, len(rs), 100*avg(rs,"win"), 100*avg(rs,"p"), avg(rs,"time"), avg(rs,"lost"), avg(rs,"pl"), avg(rs,"kia"), avg(rs,"left")))
+    if rs: print("%-12s n=%-3d win %3.0f%% (predicted %3.0f%%) | %3.0fs | lost %.1f (predicted %.1f) kia %.2f | targets left %.1f" % (name, len(rs), 100*avg(rs,"win"), 100*avg(rs,"p"), avg(rs,"time"), avg(rs,"lost"), avg(rs,"pl"), avg(rs,"kia"), avg(rs,"left")) + " | front %.0f" % avg(rs,"front"))
 show("all", rows)
 for lv in range(3): show("level %d" % lv, [r for r in rows if r["level"] == lv])
 for lo, hi in [(0,.25),(.25,.5),(.5,.75),(.75,1.01)]: show("p %.2f-%.2f" % (lo,hi), [r for r in rows if lo <= r["p"] < hi])
+for n in range(5):
+    for solo in (1, 0): show("aces %d%s" % (n, " solo" if solo else " mix"), [r for r in rows if r["aces"] == n and r["solo"] == solo])
 print("ms/step %.2f  bad %d  timeouts %d" % (avg(rows,"ms"), sum(r["bad"] for r in rows), sum(r["res"] == 3 for r in rows)))
 keys = sorted({k for r in rows for k in r["ev"]})
 print("events", {k: round(sum(r["ev"].get(k,0) for r in rows)/len(rows),1) for k in keys})

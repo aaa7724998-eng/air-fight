@@ -6,6 +6,7 @@ const INTRO := [
 	"沉穩可靠。隊長從不抗命，會把隊員一個個帶回來。",
 	"火力兇猛。隊長不愛護航也不愛撤退，可能抗命。",
 	"面面俱到。隊長顧人，什麼任務都能扛。",
+	"不會被擊落，像風一樣無視重力，飛彈邊打邊補。",
 ]
 const ROLES := [["牽制敵機", Squad.Order.AIR], ["攻擊機場", Squad.Order.STRIKE], ["護航", Squad.Order.ESCORT], ["留守", Squad.Order.NONE]]
 
@@ -22,7 +23,7 @@ var target := -1               ## 正在進攻的省份
 var map: MapScreen
 var _world: World
 var _land := ""                ## 目前的地形，換戰場才重建
-var roles: Array = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.NONE]
+var roles: Array = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.NONE, Squad.Order.AIR]
 var _ui := CanvasLayer.new()
 var _panel: Control
 var _acc := 0.0
@@ -204,6 +205,11 @@ func _row(parent: Node) -> HBoxContainer:
 	return h
 
 
+## 作戰計劃要列出的小隊：疾風隊排第一，還沒招募的不列
+func _lineup() -> Array:
+	return [3, 0, 1, 2].filter(func(i: int) -> bool: return campaign == null or campaign.hired[i] == 1)
+
+
 ## 作戰計劃：看敵情、分配任務、決定打不打
 func _show_briefing() -> void:
 	var v := _open_panel(0.72)
@@ -211,14 +217,14 @@ func _show_briefing() -> void:
 	_label(v, ("防衛計劃：守住%s" if mission.defend else "作戰計劃：攻擊%s機場") % mission.base_name, 44)
 	var tier: String = Mission.TIERS[mission.tier][0]
 	if mission.defend:
-		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住" % [mission.foe, mission.cap, tier, mission.pilots(),
+		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住，防線歸零就失守" % [mission.foe, mission.cap, tier, mission.pilots(),
 			BattleSim.DEFEND_TIME], 24, Color(0.8, 0.88, 0.94))
 	else:
 		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
 			mission.pilots(), mission.sam, mission.aaa], 24, Color(0.8, 0.88, 0.94))
 	if mission.reserve > 0:
 		_label(v, "增援會陸續從機場起飛，炸掉跑道就能阻止", 21, Color(1, 1, 1, 0.6))
-	for i in roles.size():
+	for i in _lineup():
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
 		h.add_theme_constant_override("separation", 10)
@@ -230,9 +236,9 @@ func _show_briefing() -> void:
 		var names := _row(col)
 		names.alignment = BoxContainer.ALIGNMENT_BEGIN
 		names.add_theme_constant_override("separation", 14)
-		for p: Dictionary in BattleSim.ROSTER[i]:
+		for p: Dictionary in BattleSim.ROSTER[i].slice(0, mission.aces if i == BattleSim.ACE_SQUAD else 4):
 			_label(names, p.nick, 23, BattleView.ACCENTS[["vet", "rookie", "ace", "care"].find(p.persona)])
-		_label(names, "戰力 %d" % Mission.squad_power(i, mission.gears[i]), 21, Color(1, 1, 1, 0.6))
+		_label(names, "戰力 %d" % mission.squad_power(i), 21, Color(1, 1, 1, 0.6))
 		var short := campaign != null and not campaign.available(i)
 		_label(col, "缺 %d 架飛機，補滿前不能出擊。" % campaign.lost[i] if short else INTRO[i], 20, Hud.FOE if short else Color(1, 1, 1, 0.75), 500)
 		for d: Array in ROLES:
@@ -325,21 +331,21 @@ func _show_map(c: Campaign) -> void:
 func _plan(m: Mission) -> void:
 	mission = m
 	mission.gears = campaign.gears()
-	for i in 3:
+	for i in roles.size():
 		if not campaign.available(i):
 			roles[i] = Squad.Order.NONE
 		elif m.defend and roles[i] != Squad.Order.NONE:
 			roles[i] = Squad.Order.AIR
-	if roles.count(Squad.Order.NONE) == 3:
-		for i in 3:
-			if campaign.available(i):
-				roles[i] = Squad.Order.AIR
+	if roles.count(Squad.Order.NONE) == roles.size():
+		roles[BattleSim.ACE_SQUAD] = Squad.Order.AIR
+	if not m.defend and Squad.Order.STRIKE not in roles:
+		roles[BattleSim.ACE_SQUAD] = Squad.Order.STRIKE      # 總得有人去打機場
 	_show_briefing()
 
 
 ## 把戰果記進戰役：領土轉移、損失，然後其他國家行動
 func _settle(won: bool) -> void:
-	var losses := [0, 0, 0]
+	var losses := [0, 0, 0, 0]
 	var downed := 0
 	for f in sim.fighters:
 		if f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]:
@@ -370,7 +376,7 @@ func _show_result() -> void:
 	if sim.result == BattleSim.Result.DRAW:
 		title = "燃料耗盡，任務失敗"
 	elif sim.result == BattleSim.Result.LOSE:
-		title = "全隊撤離，任務失敗" if count.call(Fighter.Fate.WITHDRAWN) > 0 else "攻擊隊全數被擊落，任務失敗"
+		title = "防線崩潰，任務失敗" if mission.defend and sim.front <= 0.0 else "全隊撤離，任務失敗" if count.call(Fighter.Fate.WITHDRAWN) > 0 else "攻擊隊全數被擊落，任務失敗"
 	_label(v, title, 50)
 	var downed := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]).size()
 	_label(v, "擊落敵機 %d" % downed if mission.defend else "摧毀設施 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))

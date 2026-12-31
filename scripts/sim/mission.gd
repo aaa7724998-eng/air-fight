@@ -16,7 +16,11 @@ var defend := false       ## 防衛戰：沒有機場可打，把來犯的敵機
 var foe := ""             ## 敵國名稱
 var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶
 var place := -1           ## 世界地圖上的省份，決定戰場地形
-var gears: Array = [1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
+var gears: Array = [1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
+var aces := 4             ## 疾風隊目前有幾個人
+
+
+const ACE_POWER := 450.0
 
 
 static func generate(rng: RandomNumberGenerator, level: int) -> Mission:
@@ -50,17 +54,24 @@ func ground_power() -> float:
 	return sam * 60.0 + aaa * 25.0
 
 
-static func squad_power(index: int, gear_value := 1.0) -> float:
+func squad_power(index: int) -> float:
 	var s := 0.0
+	if index == BattleSim.ACE_SQUAD:
+		return ACE_POWER * aces
 	for p: Dictionary in BattleSim.ROSTER[index]:
-		s += power(p.skill, p.evasion, gear_value)
+		s += power(p.skill, p.evasion, gears[index])
 	return s
 
 
 ## 預估成功率。係數由 tests/run_campaign.sh 的大量模擬擬合而來
 func predict(roles: Array) -> float:
 	if defend:
-		return clampf(_logit(HOLD, features(roles).slice(0, 1)), 0.02, 0.98)
+		var hold := clampf(_logit(HOLD, features(roles).slice(0, 1)), 0.02, 0.98)
+		if with_aces(roles):      # 疾風隊不會輸，只怕人手太少、顧不到整條防線
+			hold = maxf(hold, clampf(1.5 - 0.32 * cap / aces, 0.1, 0.98) if cap > aces * 2 else 0.95)
+		return hold
+	if with_aces(roles):
+		return 0.98
 	if Squad.Order.STRIKE not in roles:
 		return 0.02           # 沒人帶對地飛彈，只能靠機砲掃射
 	return clampf(_logit(FIT, features(roles)), 0.02, 0.98)
@@ -68,10 +79,14 @@ func predict(roles: Array) -> float:
 
 ## 預估損失幾架（被擊落，含跳傘獲救）
 func predict_loss(roles: Array) -> float:
-	var going := roles.filter(func(o: int) -> bool: return o != Squad.Order.NONE).size()
+	var going := roles.slice(0, BattleSim.ACE_SQUAD).filter(func(o: int) -> bool: return o != Squad.Order.NONE).size()      # 疾風隊不會有損失
 	if defend:
 		return _logit(HOLD_LOSS, features(roles).slice(0, 1)) * going * 4.0
 	return _logit(LOSS, features(roles)) * going * 4.0
+
+
+func with_aces(roles: Array) -> bool:
+	return roles.size() > BattleSim.ACE_SQUAD and roles[BattleSim.ACE_SQUAD] != Squad.Order.NONE and aces > 0
 
 
 static func _logit(w: Array, x: Array[float]) -> float:
@@ -93,7 +108,7 @@ func features(roles: Array) -> Array[float]:
 	var mine := 1.0
 	for i in roles.size():
 		if roles[i] != Squad.Order.NONE:
-			mine += squad_power(i, gears[i])
+			mine += squad_power(i)
 	var strike := float(roles.count(Squad.Order.STRIKE))
 	var air := float(roles.count(Squad.Order.AIR))
 	var escort := float(roles.count(Squad.Order.ESCORT))
@@ -108,7 +123,7 @@ func our_power(roles: Array) -> int:
 	var s := 0.0
 	for i in roles.size():
 		if roles[i] != Squad.Order.NONE:
-			s += squad_power(i, gears[i])
+			s += squad_power(i)
 	return roundi(s)
 
 

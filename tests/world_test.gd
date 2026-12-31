@@ -29,6 +29,7 @@ func _init() -> void:
 							best_p = p
 							best = i
 				for q in 3:
+					c.hire(q)
 					if c.funds > 250 and c.can_upgrade(q):
 						c.upgrade(q)
 				if best < 0:
@@ -46,7 +47,7 @@ func _init() -> void:
 					var m := c.defend_mission()
 					m.gears = c.gears()
 					var r := _roles(c, true)
-					if r.count(0) == 3:
+					if r.count(0) == 4:
 						c.defend_by_ground()
 					else:
 						c.finish_defence(c.rng.randf() < m.predict(r), _losses(m.predict_loss(r), r))
@@ -63,7 +64,7 @@ func _init() -> void:
 			if s == 0:
 				c.save()
 				var d := Campaign.load_save()
-				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat)
+				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat or d.wins != c.wins or d.hired != c.hired)
 				Campaign.erase()
 		print("%s 稱霸 %d%% 亡國 %d%% 平均 %d 週，第 10 週 %.1f 省，每場戰役 %.0f 戰、整備 %.0f 週、被攻 %.0f 次，最大敵國 %d 省" % [Campaign.NATIONS[nation].short,
 			100 * win / n, 100 * dead / n, turns / n, at10 / float(n), fights / float(n), skipped / float(n), threats / float(n), dominant])
@@ -73,22 +74,24 @@ func _init() -> void:
 
 func _roles(c: Campaign, defend: bool) -> Array:
 	var want: Array = [1, 1, 1] if defend else [1, 3, 2]
-	var ready := range(3).filter(func(i: int) -> bool: return c.available(i))
-	var out := [0, 0, 0]
+	var ready := range(Campaign.SQUADS).filter(func(i: int) -> bool: return c.available(i))
+	var out := [0, 0, 0, 0]
 	if defend:
 		for i: int in ready:
 			out[i] = 1
-	elif ready.size() == 3:
-		out = want
-	elif ready.size() == 2:
-		out[ready[0]] = 1
-		out[ready[1]] = 2
+	else:
+		out[BattleSim.ACE_SQUAD] = 2
+		for i: int in ready:
+			if i != BattleSim.ACE_SQUAD:
+				out[i] = want[i]
 	return out
 
 
 func _losses(total: float, roles: Array) -> Array:
 	var going := range(3).filter(func(i: int) -> bool: return roles[i] != 0)
-	var out := [0, 0, 0]
+	var out := [0, 0, 0, 0]
+	if going.is_empty():
+		return out
 	for k in roundi(total):
 		out[going[k % going.size()]] = mini(4, out[going[k % going.size()]] + 1)
 	return out

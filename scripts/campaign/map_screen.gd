@@ -314,14 +314,28 @@ func _state_panel(v: VBoxContainer) -> void:
 		_finale(v, own)
 		return
 	_rule(v)
-	for i in 3:
+	var full := c.aces() == 4
+	_label(v, "疾風隊　%d/4　不死王牌" % c.aces() if full else "疾風隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
+	if not full:
+		_label(v, "疾風隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
+	for i in (3 if full or c.hired.count(1) > 1 else 0):
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
 		v.add_child(h)
 		var text := "%s　%s" % [BattleSim.ALLY_FLIGHTS[i], Campaign.GEAR_NAMES[c.gear[i]]]
 		var l := _label(h, text if c.available(i) else "%s　缺 %d 架" % [BattleSim.ALLY_FLIGHTS[i], c.lost[i]], 21, Color.WHITE if c.available(i) else Hud.FOE)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if c.gear[i] < Campaign.GEAR_COST.size():
+		if c.hired[i] == 0:
+			l.text = "%s　待招募" % BattleSim.ALLY_FLIGHTS[i]
+			l.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
+			var hire := _button(h, "招募 %d" % c.hire_cost(), BLUE, func() -> void:
+				if c.hire(i):
+					c.save()
+					_rebuild(), 44.0)
+			hire.size_flags_horizontal = Control.SIZE_SHRINK_END
+			hire.custom_minimum_size.x = 124
+			hire.disabled = not c.can_hire(i)
+		elif c.gear[i] < Campaign.GEAR_COST.size():
 			var b := _button(h, "升級 %d" % Campaign.GEAR_COST[c.gear[i]], Color("8a6a1e"), func() -> void:
 				if c.upgrade(i):
 					c.save()

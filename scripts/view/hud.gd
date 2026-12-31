@@ -316,6 +316,7 @@ func _draw_markers() -> void:
 		var p := view.cam.unproject_position(pos)
 		if not screen.has_point(p):
 			continue
+		var covered: bool = _rows.values().any(func(r: Rect2) -> bool: return r.grow(24).has_point(p))
 		var dist := view.cam.global_position.distance_to(pos)
 		var s := clampf(9000.0 / dist, 11.0, 44.0)
 		if f != subject:
@@ -331,7 +332,7 @@ func _draw_markers() -> void:
 			# 遠處只留重要目標的名字，避免疊成一團
 			if dist < 2200.0 or subject.target == f or subject.threat == f:
 				_text(p + Vector2(-90, -s - 10), f.callsign, 19, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
-		if f.team == 0:
+		if f.team == 0 and not covered:      # 編隊列底下不畫字，免得疊成一團
 			for call in _calls:
 				if call.who == f:
 					var y := 80.0 if f == subject else s + 34.0
@@ -530,7 +531,7 @@ func _draw_strips() -> void:
 			draw_rect(r.grow(5), Color(ALLY, 0.16))
 			draw_rect(r.grow(5), Color.WHITE, false, 2.5)
 			c = Color.WHITE
-		_text(r.position + Vector2(2, 19), "%s %d/4" % [q.name, q.active().size()], 21, c)
+		_text(r.position + Vector2(2, 19), "%s %d/%d" % [q.name, q.active().size(), q.members.size()], 21, c)
 		_text(r.position + Vector2(100, 19), _order_text(q), 19, WARN if q.order == Squad.Order.STRIKE or q.team == 1 else Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 102)
 	for f: Fighter in _cells:
 		var r: Rect2 = _cells[f]
@@ -603,7 +604,7 @@ func _draw_top() -> void:
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel and sim.mission.defend:
-		_text(Vector2(size.x * 0.5 - 300, 80), "防衛%s　來犯敵機剩 %d 架" % [sim.mission.base_name, sim.team_flying(1).size()], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
+		_text(Vector2(size.x * 0.5 - 300, 80), "防衛%s　防線 %d%%　來犯敵機剩 %d 架" % [sim.mission.base_name, ceili(sim.front), sim.team_flying(1).size()], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel:
 		var total := sim.base_total()
 		_text(Vector2(size.x * 0.5 - 300, 80), "%s機場　已摧毀 %d/%d　%s" % [sim.mission.base_name, total - sim.base_left(), total,

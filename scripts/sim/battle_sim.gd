@@ -6,6 +6,7 @@ const ARENA := 8300.0
 const CEILING := 5500.0
 const TIME_LIMIT := 300.0
 const DEFEND_TIME := 150.0
+const FRONT_DAMAGE := 0.22       ## 每架沒被纏住的敵機每秒對防線的傷害
 
 # 飛行模型（公尺、秒）。改這幾個數字就能調整能量感
 const GRAVITY := 17.0          ## 位能與動能互換的比例，比現實的 9.8 誇張
@@ -46,7 +47,14 @@ const AAA_RANGE := 1500.0
 
 enum Result { ONGOING, WIN, LOSE, DRAW }
 
-const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹"]
+const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹", "疾風"]
+const ACE_SQUAD := 3
+# 疾風隊的飛行：機頭想指哪就指哪，航跡隨後跟上，不受重力、不掉速
+const WIND_NOSE := 5.0          ## 機頭轉速（弧度/秒）
+const WIND_TURN := 2.4          ## 航跡轉速
+const WIND_THRUST := 260.0
+const WIND_TOP := 700.0
+const WIND_REARM := 5.0         ## 幾秒補一發飛彈
 const ENEMY_FLIGHTS := ["赤蠍", "黑蟒", "灰狼", "血隼"]
 ## 每個小隊的 1~4 號機。nick 是隊友之間私下叫的綽號
 const ROSTER := [[
@@ -76,6 +84,15 @@ const ROSTER := [[
 		"composure": 0.9, "aggression": 0.5, "obedience": 1.0},
 	{"nick": "豆花", "persona": "rookie", "tag": "菜鳥", "skill": 0.42, "evasion": 0.45,
 		"composure": 0.3, "aggression": 0.45, "obedience": 1.0},
+], [
+	{"nick": "燕子", "persona": "ace", "tag": "王牌", "skill": 0.95, "evasion": 0.95,
+		"composure": 1.0, "aggression": 0.95, "obedience": 1.0},
+	{"nick": "雨傘", "persona": "care", "tag": "守護者", "skill": 0.9, "evasion": 0.95,
+		"composure": 1.0, "aggression": 0.6, "obedience": 1.0},
+	{"nick": "節拍", "persona": "vet", "tag": "獵手", "skill": 0.92, "evasion": 0.95,
+		"composure": 1.0, "aggression": 0.8, "obedience": 1.0},
+	{"nick": "紙鶴", "persona": "vet", "tag": "神射手", "skill": 0.95, "evasion": 0.95,
+		"composure": 1.0, "aggression": 0.7, "obedience": 1.0},
 ]]
 
 var rng := RandomNumberGenerator.new()
@@ -89,6 +106,7 @@ var grounds: Array[Ground] = []
 var is_duel := false
 var new_chase := true          ## 新版追擊：搶對方尾後，不再反覆對衝
 var armed := true              ## 測試場可關掉武器，只看飛行
+var front := 100.0             ## 防衛戰的防線；沒被纏住的敵機會一直打它，歸零就失守
 var done := false              ## 機場已摧毀，正在返航
 var done_t := 0.0
 var result := Result.ONGOING
@@ -106,13 +124,14 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 		if roles[g] == Squad.Order.NONE:
 			continue
 		var sq := _squad(0, g, ALLY_FLIGHTS[g])
-		for i in 4:
+		for i in (mission.aces if g == ACE_SQUAD else 4):
 			var f := _spawn(sq, i, lane, going)
 			for k: String in ROSTER[g][i]:
 				f.set(k, ROSTER[g][i][k])
 			f.gear = mission.gears[g]
 			f.skill = clampf(f.skill * f.gear, 0.1, 0.95)
 			f.evasion = clampf(f.evasion * f.gear, 0.1, 0.95)
+			f.wind = g == ACE_SQUAD
 		lane += 1
 		_loadout(sq, roles[g])
 	for g in mission.cap + mission.reserve:
@@ -185,6 +204,10 @@ func _squad(team: int, index: int, title: String) -> Squad:
 func _loadout(sq: Squad, order: int) -> void:
 	sq.order = order as Squad.Order
 	for f in sq.members:
+		if f.wind:                    # 兩種飛彈都帶，邊打邊補
+			f.agm = 6
+			f.missiles = 8
+			continue
 		f.agm = 4 if order == Squad.Order.STRIKE else 0
 		f.missiles = 2 if order == Squad.Order.STRIKE else 6
 		if order in [Squad.Order.STRIKE, Squad.Order.ESCORT]:   # 牽制隊先接敵，攻擊隊晚一步從側翼進場
@@ -359,7 +382,7 @@ func _lead(sq: Squad, dt: float) -> void:
 	if sq.think > 0.0 or ldr.panic_t > 0.0:   # 隊長慌了，全隊就沒人指揮
 		return
 	sq.think = 1.0
-	if sq.order == Squad.Order.STRIKE and sq.agm() == 0 and not sq.strafe and not _agm_in_air(sq):
+	if sq.order == Squad.Order.STRIKE and sq.agm() == 0 and not sq.strafe and not sq.members[0].wind and not _agm_in_air(sq):
 		_emit("no_agm", ldr)
 		sq.order = Squad.Order.AIR            # 掛載用完，自動轉為空戰
 	elif sq.order in [Squad.Order.AIR, Squad.Order.ESCORT] and team_flying(1).is_empty() and base_left() > 0 and striker_squad(sq) == null:
@@ -383,7 +406,7 @@ func _lead(sq: Squad, dt: float) -> void:
 	if sq.order == Squad.Order.ESCORT and strikers:
 		pool = strikers.fighting() + mine
 	for v: Fighter in pool:
-		if v.threat == null or v.covered_t > 0.0:
+		if v.wind or v.threat == null or v.covered_t > 0.0:
 			continue
 		if rng.randf() > ldr.composure * (1.0 - ldr.aggression * 0.4):
 			continue
@@ -553,6 +576,8 @@ func _update_fighter(f: Fighter, dt: float) -> void:
 	if f.think <= 0.0:
 		f.think = 0.25
 		_decide(f)
+	if f.wind:
+		_wind(f, dt)
 	_steer(f, dt)
 	_weapons(f, dt)
 
@@ -576,6 +601,15 @@ func _decide(f: Fighter) -> void:
 			f.lock = 0.0
 
 	if f.state == Fighter.State.RETREAT:
+		return
+	if f.wind:                        # 沒有什麼好怕的，永遠在進攻
+		f.aim_err = Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.002
+		if f.squad.order == Squad.Order.STRIKE and grounds.any(func(g: Ground) -> bool: return g.alive()):
+			f.state = Fighter.State.STRIKE
+			if f.goal == null or not f.goal.alive() or f.egress_t > 0.0 or _agm_on(f.goal) * AGM_DAMAGE >= f.goal.hp:
+				f.goal = _pick_ground(f)
+		else:
+			f.state = Fighter.State.COVER if f.ward else Fighter.State.ATTACK
 		return
 	if incoming(f) and incoming(f).pos.distance_to(f.pos) < 2300.0:
 		f.state = Fighter.State.EVADE
@@ -839,6 +873,9 @@ func _steer(f: Fighter, dt: float) -> void:
 	# 進入機砲距離時收緊瞄準，否則機頭會一直落後提前點
 	var aiming: bool = f.state in [Fighter.State.ATTACK, Fighter.State.COVER] and f.target != null \
 		and f.target.pos.distance_to(f.pos) < 1300.0
+	if f.wind:
+		_fly_wind(f, want.normalized(), throttle, dt)
+		return
 	if f.inert:
 		_fly(f, want.normalized(), turn, throttle, room, dt)
 		return
@@ -1016,6 +1053,63 @@ func _fly(f: Fighter, want: Vector3, turn: float, throttle: float, room: float, 
 	f.turn_accel = f.turn_accel.lerp((f.vel() - old_vel) / dt, 1.0 - exp(-2.2 * dt))
 	f.pos += f.vel() * dt
 	f.pos.y = maxf(f.pos.y, Terrain.height(f.pos) + 40.0)
+
+
+## 疾風隊的飛行：機頭先瞬間轉過去，機身側著或倒著滑行，再像風一樣改變航向
+func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
+	var old_vel := f.vel()
+	var nose := f.fwd()
+	var ang := nose.angle_to(want)
+	if ang > 1.9 and f.stunt_cd <= 0.0:
+		f.stunt_cd = 6.0
+		_emit("stunt", f)
+	var b := f.basis
+	if ang > 0.0005:
+		var axis := nose.cross(want)
+		axis = b.x if axis.length() < 0.001 else axis.normalized()
+		b = b.rotated(axis, minf(ang, WIND_NOSE * clampf(ang / 0.25, 0.04, 1.0) * dt))
+	nose = -b.z
+	# 滾轉：機背朝轉彎方向傾，直飛時回到水平
+	var bank := want - f.track * f.track.dot(want)
+	var up := Vector3.UP + bank * 3.0
+	up -= nose * up.dot(nose)
+	var roll := b.y.signed_angle_to(up, nose) if up.length() > 0.15 else 0.0
+	f.roll_v = move_toward(f.roll_v, clampf(roll * 7.0, -ROLL_RATE, ROLL_RATE), 40.0 * dt)
+	f.basis = b.rotated(nose, f.roll_v * dt).orthonormalized()
+	var off := f.track.angle_to(want)
+	if off > 0.0005:
+		var axis := f.track.cross(want)
+		axis = f.basis.x if axis.length() < 0.001 else axis.normalized()
+		f.track = f.track.rotated(axis, minf(off, WIND_TURN * clampf(off / 0.15, 0.05, 1.0) * dt)).normalized()
+	f.throttle = move_toward(f.throttle, throttle, 4.0 * dt)
+	var goal := remap(clampf(f.throttle, -1.0, 1.0), -1.0, 1.0, 120.0, WIND_TOP)
+	if off > 1.2:
+		goal = minf(goal, 200.0)                      # 掉頭時先煞住，免得繞大圈
+	var now := move_toward(f.speed, goal, WIND_THRUST * dt)
+	f.accel = lerpf(f.accel, (now - f.speed) / dt, 1.0 - exp(-4.0 * dt))
+	f.speed = now
+	f.turn_accel = f.turn_accel.lerp((f.vel() - old_vel) / dt, 1.0 - exp(-2.2 * dt))
+	f.pos += f.vel() * dt
+	f.pos.y = maxf(f.pos.y, Terrain.height(f.pos) + 40.0)
+
+
+## 疾風隊邊飛邊補飛彈；飛彈逼近時側閃讓它落空
+func _wind(f: Fighter, dt: float) -> void:
+	f.stunt_cd -= dt
+	f.stress = 0.0
+	f.rearm_t += dt
+	if f.rearm_t > WIND_REARM:
+		f.rearm_t = 0.0
+		f.missiles = mini(f.missiles + 1, 8)
+		f.agm = mini(f.agm + 1, 6)
+	for m in missiles:
+		if m.target == f and m.pos.distance_to(f.pos) < 260.0:
+			m.target = null
+			m.life = minf(m.life, 1.2)
+			var side := m.dir.cross(Vector3.UP).normalized() * (1.0 if rng.randf() < 0.5 else -1.0)
+			f.track = (f.track * 0.5 + side).normalized()
+			f.roll_v = ROLL_RATE * 2.0 * signf(side.dot(f.basis.x))
+			_emit("evaded", f)
 
 
 ## 過失速機動直接控制機頭，航跡靠慣性繼續往前
@@ -1202,7 +1296,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 		var ordered := 1.0
 		# 飛彈鎖定
 		if d < MISSILE_RANGE and d > 600.0 and ang < 0.45:
-			f.lock += dt * (0.4 + f.skill) * ordered
+			f.lock += dt * (1.6 if f.wind else 1.0) * (0.4 + f.skill) * ordered
 			if f.lock > 1.8 and f.missiles > 0 and f.missile_cd <= 0.0:
 				_launch(f, t)
 		else:
@@ -1323,7 +1417,7 @@ func _update_bullets(dt: float) -> void:
 
 func _launch(f: Fighter, t: Fighter) -> void:
 	f.missiles -= 1
-	f.missile_cd = 7.0
+	f.missile_cd = 3.0 if f.wind else 7.0
 	f.lock = 0.0
 	var m := Missile.new()
 	_mid += 1
@@ -1383,7 +1477,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 
 
 func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
-	if not t.flying():
+	if not t.flying() or t.wind:
 		return
 	var before := t.hp
 	t.hp -= amount
@@ -1406,7 +1500,7 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 		by.kills += 1
 	_emit("down", t, {"target": by, "pos": t.pos})
 	if by:
-		if by.flying() and by.threat == null and rng.randf() < 0.35:
+		if by.flying() and not by.wind and by.threat == null and rng.randf() < 0.35:
 			_begin_move(by, Fighter.Move.BARREL)     # 勝利翻滾
 		_emit("kill" if by.kills == 1 else "kill_multi", by, {"target": t})
 		_rescue(t, by)
@@ -1451,7 +1545,14 @@ func _check_end() -> void:
 			result = Result.LOSE if team_flying(0).is_empty() else Result.WIN
 	elif mission.defend:
 		# 打到剩四分之一以下，或撐過時限，來犯的敵機就撤退
-		if team_flying(0).is_empty():
+		var loose := 0
+		for e in team_flying(1):      # 有人盯著、而且靠得夠近，才算纏住
+			if not fighters.any(func(a: Fighter) -> bool:
+					return a.team == 0 and a.flying() and a.target == e and a.pos.distance_to(e.pos) < 2600.0):
+				loose += 1
+		if time > 20.0:
+			front = maxf(0.0, front - loose * FRONT_DAMAGE / 60.0)
+		if team_flying(0).is_empty() or front <= 0.0:
 			result = Result.LOSE
 		elif team_flying(1).size() * 4 <= mission.cap * 4 or time > DEFEND_TIME:
 			result = Result.WIN

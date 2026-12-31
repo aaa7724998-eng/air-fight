@@ -147,6 +147,11 @@ func _world() -> void:
 	_skip(12.0)
 	await _frames(3)
 	await _shot("w_defend")
+	main.view.rig.set_follow(main.sim.fighters[0])
+	for i in 4:                     # 疾風隊纏鬥
+		_skip(1.5)
+		await _frames(20)
+		await _shot("w_ace_%d" % i)
 	_skip(150.0)
 	_check(main.sim.result != BattleSim.Result.ONGOING, "防衛戰會結束")
 	main._end_t = 20.0
@@ -167,7 +172,7 @@ func _world() -> void:
 		await _shot("w_climate_%d" % Campaign.info(i).climate)
 	main._show_map(c)
 	# 稱霸與滅亡畫面
-	for i in 21:
+	for i in Campaign.HEGEMONY + 1:
 		c.owner[i] = 1
 	map.open(c)
 	await _frames(6)
@@ -186,6 +191,7 @@ func _run(scenario: String) -> void:
 	await _frames(3)
 	if scenario == "orders":
 		await _shot("1_briefing")
+		main.roles[BattleSim.ACE_SQUAD] = Squad.Order.NONE
 		var before: float = main.mission.predict(main.roles)
 		await _tap(_role(2, Squad.Order.ESCORT))
 		await _frames(2)
@@ -205,7 +211,7 @@ func _run(scenario: String) -> void:
 		await _frames(2)
 		await _shot("1_plan")
 	elif scenario != "full":
-		main.roles = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.ESCORT if scenario == "crowd" else Squad.Order.NONE]
+		main.roles = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.ESCORT if scenario == "crowd" else Squad.Order.NONE, Squad.Order.NONE]
 	await _press("執行計劃")
 	await _frames(3)
 	_check(main.hud.visible, "出擊後顯示介面")

@@ -9,7 +9,8 @@ func _init() -> void:
 		rng.seed = s
 		var m := Mission.generate(rng, s % 3)
 		# 涵蓋戰役裡會出現的情況：機體升級、大量駐軍、防衛戰
-		m.gears = [Campaign.GEARS[rng.randi() % 4], Campaign.GEARS[rng.randi() % 4], Campaign.GEARS[rng.randi() % 4]]
+		m.gears = [Campaign.GEARS[rng.randi() % 4], Campaign.GEARS[rng.randi() % 4], Campaign.GEARS[rng.randi() % 4], 1.0]
+		m.aces = 1 + rng.randi() % 4
 		if s % 4 == 3:
 			m.reserve += 1
 		m.defend = OS.get_environment("DEFEND") == "1"
@@ -28,6 +29,12 @@ func _init() -> void:
 					break
 			while not m.defend and Squad.Order.STRIKE not in roles:
 				roles = [rng.randi() % 4, rng.randi() % 4, rng.randi() % 4]
+		if a.size() <= 2:
+			# 三分之一只有疾風隊，三分之一混編，三分之一沒有疾風隊
+			if s / 3 % 3 == 0:
+				roles = [0, 0, 0, 1 if m.defend else 2]
+			else:
+				roles.append(0 if s / 3 % 3 == 1 else (1 if m.defend else 1 + rng.randi() % 2))
 		var sim := BattleSim.new(s, m, roles)
 		var ev := {}
 		var t0 := Time.get_ticks_usec()
@@ -45,7 +52,7 @@ func _init() -> void:
 			if f.team == 0:
 				kia += int(f.fate == Fighter.Fate.KIA)
 				lost += int(f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED])
-		print(JSON.stringify({"seed": s, "level": s % 3, "roles": roles, "x": m.features(roles).slice(0, 1 if m.defend else 5), "p": m.predict(roles), "pl": m.predict_loss(roles), "win": int(sim.result == 1),
+		print(JSON.stringify({"seed": s, "aces": m.aces if roles.size() > 3 and roles[3] != 0 else 0, "solo": int(roles.slice(0, 3).count(0) == 3), "front": sim.front, "level": s % 3, "roles": roles, "x": m.features(roles).slice(0, 1 if m.defend else 5), "p": m.predict(roles), "pl": m.predict_loss(roles), "win": int(sim.result == 1),
 			"res": sim.result, "time": sim.time, "lost": lost, "kia": kia, "n": sim.team_flying(0).size(), "left": sim.base_left(), "ev": ev, "bad": bad,
 			"ms": (Time.get_ticks_usec() - t0) / 1000.0 / steps}))
 		sim.dispose()

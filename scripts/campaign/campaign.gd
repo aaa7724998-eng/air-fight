@@ -19,12 +19,15 @@ const NATIONS := [
 	{"name": "拉岡群島同盟", "short": "拉岡", "color": Color("a86ad8"), "skill": 0.54, "tier": 0, "bold": 0.2, "funds": 200, "hard": "困難",
 		"desc": "海盜與傭兵組成的群島，國小民窮。每一架飛機都很珍貴。"},
 ]
-const HEGEMONY := 20            ## 擁有這麼多省份就算稱霸
+const HEGEMONY := 28            ## 擁有這麼多省份就算稱霸
 const REINFORCE := 0.09         ## 各國每週依產值增加的駐軍
 const PLANE_COST := 30          ## 補一架飛機
 const GEARS := [1.0, 1.08, 1.16, 1.25]
 const GEAR_NAMES := ["標準型", "改良型", "強化型", "王牌型"]
 const GEAR_COST := [250, 500, 900]
+const SQUADS := 4               ## 三支可招募的小隊，加上疾風隊（BattleSim.ACE_SQUAD）
+const HIRE_COST := [200, 350, 500]
+const ACE_WINS := [0, 2, 4, 6]  ## 累積打贏這麼多場，疾風隊的第幾人歸隊
 const GROUND_ODDS := 0.35       ## 不出擊、交給守軍時守住的機率
 
 var nation := 0
@@ -33,8 +36,10 @@ var funds := 0
 var owner: Array[int] = []
 var garrison: Array[int] = []   ## 駐守的戰機小隊數
 var pool: Array[float] = []     ## 各國累積中的增援
-var gear: Array[int] = [0, 0, 0]
-var lost: Array[int] = [0, 0, 0]          ## 各小隊還沒補的飛機
+var gear: Array[int] = [0, 0, 0, 0]
+var hired: Array[int] = [0, 0, 0, 1]
+var wins := 0                   ## 進攻和防守打贏的場數
+var lost: Array[int] = [0, 0, 0, 0]          ## 各小隊還沒補的飛機
 var threat := {}                ## 等待玩家處理的進攻：{"to", "from", "squads"}
 var news: Array[String] = []
 var crowned := false            ## 已宣布稱霸，之後可以繼續打
@@ -96,15 +101,29 @@ func gear_value(squad: int) -> float:
 
 
 func gears() -> Array:
-	return range(3).map(gear_value)
+	return range(SQUADS).map(gear_value)
 
 
 func available(squad: int) -> bool:
-	return lost[squad] == 0
+	return hired[squad] == 1 and lost[squad] == 0
+
+
+## 疾風隊目前的人數
+func aces() -> int:
+	return ACE_WINS.filter(func(w: int) -> bool: return wins >= w).size()
+
+
+## 疾風隊到齊後才開始招募
+func can_hire(squad: int) -> bool:
+	return hired[squad] == 0 and aces() == 4 and funds >= hire_cost()
+
+
+func hire_cost() -> int:
+	return HIRE_COST[mini(hired.count(1) - 1, HIRE_COST.size() - 1)]
 
 
 func can_upgrade(squad: int) -> bool:
-	return gear[squad] < GEAR_COST.size() and funds >= GEAR_COST[gear[squad]]
+	return squad != BattleSim.ACE_SQUAD and hired[squad] == 1 and gear[squad] < GEAR_COST.size() and funds >= GEAR_COST[gear[squad]]
 
 
 func alive() -> bool:
@@ -118,6 +137,7 @@ func attack_mission(i: int) -> Mission:
 	var m := Mission.new()
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([i, 77])
+	m.aces = aces()
 	m.base_name = p.name
 	m.climate = p.climate
 	m.place = i
@@ -136,6 +156,7 @@ func attack_mission(i: int) -> Mission:
 func defend_mission() -> Mission:
 	var m := Mission.new()
 	m.defend = true
+	m.aces = aces()
 	m.place = threat.to
 	m.base_name = info(threat.to).name
 	m.climate = info(threat.to).climate
@@ -156,6 +177,23 @@ func _skill(n: int) -> float:
 
 # ---------------------------------------------------------------- 玩家行動
 
+func hire(squad: int) -> bool:
+	if not can_hire(squad):
+		return false
+	funds -= hire_cost()
+	hired[squad] = 1
+	return true
+
+
+func _win() -> void:
+	var before := aces()
+	wins += 1
+	if aces() > before:
+		news.append("%s歸隊，疾風隊現在有 %d 人。" % [BattleSim.ROSTER[BattleSim.ACE_SQUAD][before].nick, aces()])
+		if aces() == 4:
+			news.append("疾風隊到齊，各地飛官慕名而來，可以招募小隊了。")
+
+
 func upgrade(squad: int) -> bool:
 	if not can_upgrade(squad):
 		return false
@@ -169,17 +207,20 @@ func finish_attack(i: int, won: bool, downed: int, losses: Array) -> void:
 	_take_losses(losses)
 	if won:
 		_transfer(i, nation, true)
+		_win()
 	else:
 		garrison[i] = maxi(1, garrison[i] - downed / 4)
 		news.append("進攻%s失敗。" % info(i).name)
 
 
-func finish_defence(held: bool, losses: Array) -> void:
+func finish_defence(held: bool, losses: Array, fought := true) -> void:
 	_take_losses(losses)
 	var from: int = threat.from
 	if held:
 		news.append("%s守住了。" % info(threat.to).name)
 		garrison[from] = maxi(1, garrison[from] - 1)
+		if fought:
+			_win()
 	else:
 		_transfer(threat.to, owner[from], true)
 	threat = {}
@@ -188,12 +229,12 @@ func finish_defence(held: bool, losses: Array) -> void:
 ## 不出擊，交給地面守軍
 func defend_by_ground() -> bool:
 	var held := rng.randf() < GROUND_ODDS
-	finish_defence(held, [0, 0, 0])
+	finish_defence(held, [0, 0, 0, 0], false)
 	return held
 
 
 func _take_losses(losses: Array) -> void:
-	for i in 3:
+	for i in SQUADS:
 		lost[i] += losses[i]
 
 
@@ -207,7 +248,7 @@ func end_turn() -> void:
 	turn += 1
 	news.clear()
 	funds += income(nation)
-	for i in 3:
+	for i in SQUADS:
 		while lost[i] > 0 and funds >= PLANE_COST:
 			lost[i] -= 1
 			funds -= PLANE_COST
@@ -237,9 +278,10 @@ func _reinforce(n: int) -> void:
 
 
 func _act(n: int) -> void:
-	if rng.randf() > NATIONS[n].bold + 0.15:
+	var fear := provinces(nation).size() / float(HEGEMONY)      # 玩家越強，各國越急著聯手反攻
+	if rng.randf() > NATIONS[n].bold + 0.15 + fear * 0.35:
 		return
-	var spare := not threat.is_empty() or turn <= 3 or rng.randf() < 0.4      # 這次不打玩家，免得每週都要防守
+	var spare := not threat.is_empty() or turn <= 3 or rng.randf() < 0.4 - fear * 0.35      # 這次不打玩家，免得每週都要防守
 	var best := {}
 	var best_s := 0.0
 	for a: int in provinces(n):
@@ -248,7 +290,7 @@ func _act(n: int) -> void:
 		for b: int in info(a).near:
 			if owner[b] == n or owner[b] == nation and spare:
 				continue
-			var s := float(info(b).value) + (garrison[a] - _defence(b)) * 1.5 + rng.randf() * 4.0
+			var s := float(info(b).value) + (garrison[a] - _defence(b)) * 1.5 + rng.randf() * 4.0 + (fear * 4.0 if owner[b] == nation else 0.0)
 			if s > best_s:
 				best_s = s
 				best = {"from": a, "to": b, "squads": garrison[a]}
@@ -256,7 +298,7 @@ func _act(n: int) -> void:
 		return
 	var to: int = best.to
 	if owner[to] == nation:
-		best.squads = clampi(garrison[best.from], 1, 3)
+		best.squads = clampi(garrison[best.from] + int(fear > 0.5), 1, 4)
 		threat = best
 		return
 	var odds := clampf(0.4 + 0.17 * (garrison[best.from] - garrison[to]) + (NATIONS[n].skill - NATIONS[owner[to]].skill) * 1.5
@@ -296,7 +338,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 1, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
 			"pool": pool, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
@@ -314,7 +356,7 @@ static func load_save() -> Campaign:
 	if not has_save():
 		return null
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
-	if not d is Dictionary or d.get("version") != 1 or d.owner.size() != WorldData.PROVINCES.size():
+	if not d is Dictionary or int(d.get("version", 0)) not in [1, 2] or d.owner.size() != WorldData.PROVINCES.size():
 		return null
 	var c := Campaign.new()
 	c.nation = int(d.nation)
@@ -331,6 +373,15 @@ static func load_save() -> Campaign:
 		c.threat[k] = int(d.threat[k])
 	for s: String in d.news:
 		c.news.append(s)
+	if int(d.version) == 1:          # 舊存檔：原本三支小隊都留著，再加入疾風隊
+		c.hired = [1, 1, 1, 1]
+		c.gear.append(0)
+		c.lost.append(0)
+		c.wins = ACE_WINS[-1]
+	else:
+		for i in SQUADS:
+			c.hired[i] = int(d.hired[i])
+		c.wins = int(d.wins)
 	c.crowned = d.crowned
 	c.rng.state = int(d.rng)
 	return c
