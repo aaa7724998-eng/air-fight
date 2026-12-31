@@ -508,7 +508,7 @@ func _warm_up() -> void:
 	_parachute(Vector3.ZERO)
 	_fx.pop_back().node.reparent(_warm_node, false)
 	_new_missile().reparent(_warm_node, false)
-	for mesh: Mesh in [UnitMesh.mesh("BOMBER"), _inside, _canopy]:
+	for mesh: Mesh in [_inside, _canopy] + ["BOMBER", "BOMBER_ALLY", "AIRSHIP", "TRANSPORT", "TROOPS", "ROTOR", "HELI"].map(UnitMesh.mesh):      # 中途才進場的單位也先建好
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		_warm_node.add_child(mi)
@@ -635,7 +635,9 @@ func _move_sites(dt: float) -> void:
 		if g.kind not in UnitMesh.KINDS:
 			continue
 		var big := g.kind == "AIRSHIP" or g.kind == "BOMBER"
-		if g.gone or g.hp <= 0.0 and g.place == "air" and not big:
+		if g.gone and g.kind == "HELI" and g.team == 0:
+			_touch_down(g, n, dt)
+		elif g.gone or g.hp <= 0.0 and g.place == "air" and not big:
 			n.hide()
 		elif big and g.hp <= 0.0:
 			_going_down(g, n, dt)
@@ -653,13 +655,34 @@ func _move_sites(dt: float) -> void:
 
 ## 受損冒煙：血量低於六成開始，越低越濃，從固定的幾個破口冒出來
 func _ship_smoke(g: Ground, n: Node3D, dt: float) -> void:
-	var hurt := 1.0 - g.hp / (BattleSim.AIRSHIP_HP * (1.0 + 0.35 * (sim.mission.airship - 1)))
+	if not n.has_meta("full"):
+		n.set_meta("full", g.hp if g.team else BattleSim.AIRSHIP_HP * (1.0 + 0.35 * (sim.mission.airship - 1)))
+	var hurt := 1.0 - g.hp / float(n.get_meta("full"))
 	if hurt < 0.4 or randf() > dt * 9.0 * hurt:
 		return
 	var hole: Vector3 = [Vector3(18, 13, 20), Vector3(-56, 9, 70), Vector3(-12, 13, -60), Vector3(56, 9, -66)][randi() % clampi(int(hurt * 5.0) - 1, 1, 4)]
 	_add_ball(n.transform * hole, Vector3(randf_range(-6, 6), 26, 0) - g.heading * 30.0, Color(0.1, 0.095, 0.09), randf_range(38, 60), 3.6, 1.0, false)
 	if randf() < 0.4:
 		_add_ball(n.transform * hole, Vector3.UP * 10.0, Color(1.0, 0.55, 0.14), randf_range(12, 20), 0.5, 1.7, false, true)
+
+
+## 空降部隊抵達：直升機降到地面，士兵下機散開
+func _touch_down(g: Ground, n: Node3D, dt: float) -> void:
+	if n.has_node("Troops"):
+		return
+	var floor := maxf(Terrain.height(n.position), 0.0) - 0.8
+	n.position.y = move_toward(n.position.y, floor, dt * clampf((n.position.y - floor) * 0.6, 5.0, 45.0))
+	n.position += g.heading * dt * clampf((n.position.y - floor) * 0.12, 0.0, 14.0)
+	UnitMesh.animate(n, g, _clock)
+	if n.position.y - floor < 26.0 and dt > 0.0 and randf() < dt * 14.0:      # 旋翼吹起的塵土
+		var out := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+		_add_ball(Vector3(n.position.x, floor + 4.0, n.position.z) + out * 16.0, out * 26.0 + Vector3.UP * 3.0, Color(0.42, 0.37, 0.28), randf_range(16, 28), 1.6, 1.0, false)
+	if n.position.y - floor < 0.05:
+		var troops := MeshInstance3D.new()
+		troops.mesh = UnitMesh.mesh("TROOPS")
+		troops.position.y = 0.8
+		troops.name = "Troops"
+		n.add_child(troops)
 
 
 ## 轟炸機拖著黑煙墜落；蒼穹號是受損脫離，掉頭緩緩下降離開
@@ -674,6 +697,16 @@ func _going_down(g: Ground, n: Node3D, dt: float) -> void:
 		n.rotation.z += dt * 0.5
 		if n.position.y < maxf(Terrain.height(n.position), 0.0):
 			_explode(n.position, 2.0)
+			n.hide()
+	elif g.team == 1:      # 敵方空中戰艦斷電下墜，沿途爆炸
+		n.position += (g.heading * 40.0 + Vector3.DOWN * minf(t * 11.0, 120.0)) * dt
+		n.rotation.x = maxf(n.rotation.x - dt * 0.035, -0.45)
+		n.rotation.z += dt * 0.045
+		if randf() < dt * 1.3:
+			_explode(n.transform * Vector3(randf_range(-50, 50), 0, randf_range(-70, 90)), randf_range(0.8, 1.6))
+		if n.position.y < maxf(Terrain.height(n.position), 0.0) - 25.0:
+			for i in 4:
+				_explode(n.position + Vector3(0, 30, (i - 1.5) * 50.0), 2.2)
 			n.hide()
 	else:
 		n.position += (Vector3(0, -9, 0) + Vector3.BACK * minf(t * 6.0, 70.0)) * dt

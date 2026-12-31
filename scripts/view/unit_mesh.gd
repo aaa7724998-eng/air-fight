@@ -28,21 +28,25 @@ static func material() -> ShaderMaterial:
 
 
 static func build(parent: Node3D, g: Ground) -> void:
-	var id := "DESTROYER" if g.kind == "BATTLESHIP" else g.kind      # 戰艦先用放大的驅逐艦，等正式模型
-	var mi := _part(parent, id + ("_ALLY" if g.team == 0 else ""))
-	if g.kind == "BATTLESHIP":
-		mi.scale = Vector3.ONE * 1.7
+	var lift := g.kind == "HELI" and g.team == 0      # 我方的直升機是空降部隊
+	var mi := _part(parent, "TRANSPORT" if lift else g.kind + ("_ALLY" if g.team == 0 else ""))
 	if g.place == "air" and g.kind != "AIRSHIP":
 		mi.position.y = 6.0
 		mi.scale = Vector3.ONE * 1.4
-	if g.kind == "HELI":
+	if lift:      # 前後兩具旋翼，後面那具較高
+		for spot: Vector3 in [Vector3(0, 5.4, -9.6), Vector3(0, 7.9, 9.8)]:
+			var rotor := _part(parent, "ROTOR")
+			rotor.position = Vector3(0, 6, 0) + spot * 1.4
+			rotor.scale = Vector3(1.1, 1.4, 1.1)
+			rotor.name = "Rotor" if spot.z < 0.0 else "Rotor2"
+	elif g.kind == "HELI":
 		var rotor := _part(parent, "ROTOR")
 		rotor.position = Vector3(0, 6.0 + 4.9 * 1.4, -1.5 * 1.4)
 		rotor.scale = Vector3.ONE * 1.4
 		rotor.name = "Rotor"
 	if g.kind == "SILO":
 		_part(parent, "ICBM").name = "Icbm"
-	if g.kind == "AIRSHIP":
+	if g.kind == "AIRSHIP" and g.team == 0:
 		for spot: Vector3 in FANS:
 			var fan := _part(parent, "FAN")
 			fan.position = spot
@@ -52,6 +56,8 @@ static func build(parent: Node3D, g: Ground) -> void:
 static func animate(n: Node3D, g: Ground, clock: float) -> void:
 	if g.kind == "HELI":
 		n.get_node("Rotor").rotation.y = clock * 30.0
+		if n.has_node("Rotor2"):
+			n.get_node("Rotor2").rotation.y = -clock * 30.0
 	elif g.kind == "AIRSHIP":
 		for part in n.get_children():
 			if part.name.begins_with("Fan"):
@@ -81,14 +87,17 @@ static func mesh(id: String) -> ArrayMesh:
 			"RAILGUN": _railgun(st)
 			"SILO": _silo(st)
 			"ICBM": _lathe(st, Vector3.ZERO, [[2.0, 3.6], [6.0, 4.6], [30.0, 4.6], [31.0, 3.9], [40.0, 3.9], [46.0, 2.2], [50.0, 0.05]], WHITE, 14)
-			"CARRIER": _carrier(st)
-			"DESTROYER": _destroyer(st)
+			"CARRIER": _carrier(st, id.ends_with("_ALLY"))
+			"DESTROYER": _destroyer(st, id.ends_with("_ALLY"))
+			"BATTLESHIP": _battleship(st, id.ends_with("_ALLY"))
+			"TRANSPORT": _transport(st)
+			"TROOPS": _troops(st)
 			"CARGO": _cargo(st)
 			"LANDER": _lander(st)
 			"HELI": _heli(st)
 			"ROTOR": _rotor(st)
 			"DRONE": _drone(st)
-			"AIRSHIP": _airship(st)
+			"AIRSHIP": _airship(st) if id.ends_with("_ALLY") else _dreadnought(st)
 			"BOMBER": _bomber(st)
 			"AWACS": _awacs(st)
 			"DISH": _dish(st)
@@ -344,9 +353,23 @@ static func _silo(st: SurfaceTool) -> void:
 
 # ---------------------------------------------------------------- 海上
 
-static func _carrier(st: SurfaceTool) -> void:
-	var deck := Color(0.2, 0.21, 0.22)
-	_hull(st, [[-152, 9, 0.6], [-120, 17, 9], [-70, 21, 17], [60, 22, 19], [130, 21, 18], [148, 20, 16]], 15.0, NAVY.darkened(0.12), deck)
+## 艦艇配色：我方淺藍灰、藍色識別帶；敵方暗褐灰、暗紅甲板
+const SHIP_ALLY := [Color(0.53, 0.6, 0.66), Color(0.31, 0.38, 0.45), Color(0.15, 0.42, 0.68)]
+const SHIP_FOE := [Color(0.35, 0.335, 0.325), Color(0.33, 0.185, 0.15), Color(0.5, 0.11, 0.08)]
+
+
+## 兩舷艦艏的識別帶
+static func _ship_band(st: SurfaceTool, col: Color, z: float, half: float, height: float, width: float) -> void:
+	for s: float in [-1.0, 1.0]:
+		_box(st, Vector3(0.5, height, width), Vector3(s * half, height * 0.5 + 2.4, z), col)
+
+
+static func _carrier(st: SurfaceTool, ally: bool) -> void:
+	var tone: Array = SHIP_ALLY if ally else SHIP_FOE
+	var hull: Color = tone[0]
+	var deck: Color = Color(0.22, 0.26, 0.3) if ally else Color(0.21, 0.17, 0.155)
+	_ship_band(st, tone[2], -30, 21.6, 9.0, 24)
+	_hull(st, [[-152, 9, 0.6], [-120, 17, 9], [-70, 21, 17], [60, 22, 19], [130, 21, 18], [148, 20, 16]], 15.0, hull.darkened(0.12), deck)
 	# 飛行甲板：左舷外張的斜角甲板
 	st.set_smooth_group(-1)
 	var edge := [Vector2(-13, -155), Vector2(13, -155), Vector2(24, -95), Vector2(33, -60), Vector2(34, 95), Vector2(26, 120), Vector2(24, 154),
@@ -356,8 +379,8 @@ static func _carrier(st: SurfaceTool) -> void:
 		var a := Vector3(edge[i].x, 20, edge[i].y)
 		var b := Vector3(edge[(i + 1) % edge.size()].x, 20, edge[(i + 1) % edge.size()].y)
 		PlaneMeshBuilder._tri(st, mid, a, b, deck)
-		PlaneMeshBuilder._quad(st, a, a - Vector3.UP * 3.0, b - Vector3.UP * 3.0, b, NAVY.darkened(0.2))
-		PlaneMeshBuilder._quad(st, a - Vector3.UP * 3.0, Vector3(a.x * 0.55, 10, a.z * 0.97), Vector3(b.x * 0.55, 10, b.z * 0.97), b - Vector3.UP * 3.0, NAVY.darkened(0.3))
+		PlaneMeshBuilder._quad(st, a, a - Vector3.UP * 3.0, b - Vector3.UP * 3.0, b, hull.darkened(0.2))
+		PlaneMeshBuilder._quad(st, a - Vector3.UP * 3.0, Vector3(a.x * 0.55, 10, a.z * 0.97), Vector3(b.x * 0.55, 10, b.z * 0.97), b - Vector3.UP * 3.0, hull.darkened(0.3))
 	for i in 11:      # 降落區中線與彈射軌
 		_strip(st, Vector3(lerpf(2.0, -27.0, i / 11.0), 20.15, lerpf(140, -28, i / 11.0)), 9.0, 0.9, 0.17, WHITE)
 	_strip(st, Vector3(-3, 20.15, 56), 176.0, 0.5, 0.17, Color(0.6, 0.5, 0.15), -10.0)
@@ -367,13 +390,13 @@ static func _carrier(st: SurfaceTool) -> void:
 	for z: float in [-46.0, 62.0]:
 		_strip(st, Vector3(28, 20.12, z), 24.0, 13.0, 0.0, deck.lightened(0.09))      # 升降機
 	# 艦島
-	_wedge(st, Vector2(11, 44), Vector2(9, 36), 13, Vector3(27, 20, 12), NAVY)
-	_wedge(st, Vector2(12, 20), Vector2(10, 16), 9, Vector3(26.5, 33, 2), NAVY.lightened(0.04))
+	_wedge(st, Vector2(11, 44), Vector2(9, 36), 13, Vector3(27, 20, 12), hull)
+	_wedge(st, Vector2(12, 20), Vector2(10, 16), 9, Vector3(26.5, 33, 2), hull.lightened(0.04))
 	_box(st, Vector3(12.4, 1.8, 17), Vector3(26.4, 39, 1), GLASS)
-	_wedge(st, Vector2(7, 9), Vector2(5, 7), 7, Vector3(27, 33, 21), NAVY.darkened(0.15))
-	_rod(st, Vector3(26.5, 42, 5), Vector3(26.5, 66, 6), 0.8, NAVY, 6)
-	_box(st, Vector3(9, 0.6, 0.6), Vector3(26.5, 56, 5.6), NAVY)
-	_box(st, Vector3(8, 4.4, 0.8), Vector3(26.5, 47, 1.5), NAVY.lightened(0.15), 8.0)
+	_wedge(st, Vector2(7, 9), Vector2(5, 7), 7, Vector3(27, 33, 21), hull.darkened(0.15))
+	_rod(st, Vector3(26.5, 42, 5), Vector3(26.5, 66, 6), 0.8, hull, 6)
+	_box(st, Vector3(9, 0.6, 0.6), Vector3(26.5, 56, 5.6), hull)
+	_box(st, Vector3(8, 4.4, 0.8), Vector3(26.5, 47, 1.5), hull.lightened(0.15), 8.0)
 	_lathe(st, Vector3(27, 40, 22), [[0.0, 1.6], [2.0, 2.4], [4.6, 0.2]], WHITE, 10)
 	for p: Vector3 in [Vector3(25, 0, -72), Vector3(26, 0, -34), Vector3(27, 0, -22), Vector3(29, 0, 84), Vector3(20, 0, 102), Vector3(-16, 0, 134), Vector3(18, 0, 138)]:
 		_parked(st, Vector3(p.x, 21.2, p.z))
@@ -398,9 +421,11 @@ static func _parked(st: SurfaceTool, at: Vector3) -> void:
 		PlaneMeshBuilder._tri(st, at + Vector3(s, 0.4, 4), at + Vector3(s * 1.8, 3.4, 7.4), at + Vector3(s, 0.4, 7.6), c.darkened(0.2))
 
 
-static func _destroyer(st: SurfaceTool) -> void:
-	var c := NAVY.lightened(0.05)
-	_hull(st, [[-76, 1.2, 0.3], [-58, 7, 3], [-34, 10, 8], [40, 10.5, 9.5], [75, 9, 8]], 8.5, c.darkened(0.08), Color(0.27, 0.29, 0.3), 5.0)
+static func _destroyer(st: SurfaceTool, ally: bool) -> void:
+	var tone: Array = SHIP_ALLY if ally else SHIP_FOE
+	var c: Color = tone[0]
+	_ship_band(st, tone[2], -26, 10.4, 5.0, 9)
+	_hull(st, [[-76, 1.2, 0.3], [-58, 7, 3], [-34, 10, 8], [40, 10.5, 9.5], [75, 9, 8]], 8.5, c.darkened(0.08), tone[1], 5.0)
 	_wedge(st, Vector2(17, 40), Vector2(13, 32), 9, Vector3(0, 8, -6), c, 1.0)
 	_wedge(st, Vector2(15, 17), Vector2(11, 11), 8, Vector3(0, 17, -14), c.lightened(0.04), 0.8)
 	_box(st, Vector3(12.4, 1.5, 0.8), Vector3(0, 22, -20.4), GLASS, -18.0)
@@ -421,6 +446,52 @@ static func _destroyer(st: SurfaceTool) -> void:
 		_box(st, Vector3(1.8, 0.3, 1.8), Vector3((i % 4 - 1.5) * 2.4, 10.2, -36 + (i / 4) * 2.6), DARK)
 	for s: float in [-1.0, 1.0]:
 		_box(st, Vector3(1.8, 1.8, 7), Vector3(s * 6, 11, 21), c.darkened(0.2))
+
+
+## 戰艦，長約 260 公尺：三座三聯裝主砲、層疊高塔、兩舷副砲
+static func _battleship(st: SurfaceTool, ally: bool) -> void:
+	var tone: Array = SHIP_ALLY if ally else SHIP_FOE
+	var c: Color = tone[0]
+	_hull(st, [[-132, 1.6, 0.4], [-104, 9, 4], [-66, 15.5, 12], [-10, 18, 16.5], [66, 17.5, 16], [112, 13, 11.5], [130, 8, 7]], 11.0, c.darkened(0.08), tone[1], 7.0)
+	_ship_band(st, tone[2], -52, 16.6, 6.5, 14)
+	_box(st, Vector3(37, 3.4, 116), Vector3(0, 4.6, 12), c.darkened(0.2))      # 舷側裝甲帶
+	_wedge(st, Vector2(26, 92), Vector2(21, 82), 6, Vector3(0, 11, 14), c)
+	_wedge(st, Vector2(15, 24), Vector2(15, 24), 5.5, Vector3(0, 11, -44), c.darkened(0.06))
+	_big_turret(st, Vector3(0, 12.2, -73), -1.0, c)
+	_big_turret(st, Vector3(0, 17.0, -45), -1.0, c)
+	_big_turret(st, Vector3(0, 11.6, 83), 1.0, c)
+	# 前塔
+	_wedge(st, Vector2(17, 24), Vector2(13, 18), 11, Vector3(0, 17, -14), c.lightened(0.03), 1.0)
+	_wedge(st, Vector2(12, 15), Vector2(9, 11), 10, Vector3(0, 28, -13), c, 0.6)
+	_wedge(st, Vector2(8, 9), Vector2(6, 7), 9, Vector3(0, 38, -12), c.lightened(0.05), 0.4)
+	for row: Array in [[14.0, 24.5, -23.2, -20.0], [10.0, 34.6, -19.0, -14.0], [6.6, 43.6, -15.6, -8.0]]:
+		_box(st, Vector3(row[0], 1.5, 0.8), Vector3(0, row[1], row[2]), GLASS, row[3])
+	_box(st, Vector3(15, 1.8, 2.4), Vector3(0, 48, -11.6), c.darkened(0.15))      # 測距儀
+	_rod(st, Vector3(0, 47, -9), Vector3(0, 64, -8), 0.6, c.darkened(0.2), 6)
+	_box(st, Vector3(10, 0.6, 0.7), Vector3(0, 57, -8.4), c.darkened(0.2))
+	# 煙囪與後艦橋
+	_wedge(st, Vector2(11, 15), Vector2(8, 11), 19, Vector3(0, 17, 14), c.darkened(0.12), 2.0)
+	_box(st, Vector3(6.6, 0.8, 9), Vector3(0, 36, 16), DARK)
+	_wedge(st, Vector2(13, 15), Vector2(9, 11), 14, Vector3(0, 17, 41), c)
+	_box(st, Vector3(10, 1.6, 2.0), Vector3(0, 32, 41), c.darkened(0.15))
+	for s: float in [-1.0, 1.0]:
+		for i in 4:      # 副砲
+			var at := Vector3(s * 14.6, 14.0, -14.0 + i * 19.0)
+			_wedge(st, Vector2(6.5, 7.5), Vector2(4.8, 5.4), 4, at, c.lightened(0.05))
+			for k: float in [-1.0, 1.0]:
+				_rod(st, at + Vector3(s * 2.0, 2.4, k), at + Vector3(s * 9.5, 5.4, k - 1.2), 0.36, DARK, 6)
+		_box(st, Vector3(2.4, 2.4, 9), Vector3(s * 9.5, 19, 26), c.darkened(0.25))
+	_strip(st, Vector3(0, 11.2, 113), 13.0, 0.8, 0.0, WHITE)
+	_strip(st, Vector3(0, 11.2, 113), 0.8, 11.0, 0.0, WHITE)
+
+
+## 三聯裝主砲塔，side = -1 朝艦艏
+static func _big_turret(st: SurfaceTool, at: Vector3, side: float, c: Color) -> void:
+	_lathe(st, at, [[-1.6, 7.4], [0.6, 7.4]], c.darkened(0.25), 16)
+	_wedge(st, Vector2(15, 17), Vector2(11.5, 11.5), 5.4, at + Vector3(0, 0.6, -side * 1.5), c.lightened(0.05), -side * 1.6)
+	for x: float in [-3.6, 0.0, 3.6]:
+		_rod(st, at + Vector3(x, 3.4, side * 5.0), at + Vector3(x, 6.4, side * 27.0), 0.72, DARK, 8)
+		_rod(st, at + Vector3(x, 3.4, side * 5.0), at + Vector3(x, 4.4, side * 12.0), 1.1, c.darkened(0.3), 8)
 
 
 static func _cargo(st: SurfaceTool) -> void:
@@ -607,3 +678,63 @@ static func _fan(st: SurfaceTool) -> void:
 		var d := Vector3(cos(TAU * i / 7.0), 0, sin(TAU * i / 7.0))
 		var w := Vector3(-d.z, 0.35, d.x) * 1.5
 		PlaneMeshBuilder._quad(st, d * 1.4 - w * 0.5, d * 10.4 - w, d * 10.4 + w, d * 1.4 + w * 0.5, NAVY.darkened(0.45))
+
+
+## 空降運輸直升機：前後雙旋翼、方正貨艙、尾門
+static func _transport(st: SurfaceTool) -> void:
+	var c := Color(0.36, 0.42, 0.45)
+	PlaneMeshBuilder._loft(st, 0.0, 0.0, [[-15.0, 0.6, 0.4, 0.9, 2.2], [-14.0, 1.7, 1.2, 2.0, 2.6], [-11.0, 2.4, 2.5, 2.5, 3.6], [7.5, 2.4, 2.6, 2.5, 4.2], [11.5, 2.2, 2.7, 0.6, 3.2], [14.5, 1.2, 2.6, -0.9, 2.6]], c, 16)
+	_box(st, Vector3(3.2, 1.5, 0.5), Vector3(0, 1.0, -13.7), GLASS, 32.0)
+	_wedge(st, Vector2(3.0, 5.5), Vector2(1.9, 3.0), 2.8, Vector3(0, 2.2, -9.6), c.darkened(0.1))
+	_wedge(st, Vector2(2.6, 7.5), Vector2(1.7, 3.6), 5.4, Vector3(0, 2.2, 9.8), c.darkened(0.1), 0.6)
+	_box(st, Vector3(3.9, 0.35, 6.0), Vector3(0, -1.5, 11.0), c.darkened(0.3), -26.0)      # 尾門
+	for s: float in [-1.0, 1.0]:
+		PlaneMeshBuilder._loft(st, s * 2.8, -1.7, [[-7.0, 0.1, 0.1, 0.1, 2.0], [-6.0, 0.9, 0.8, 0.8, 2.4], [7.0, 0.9, 0.8, 0.8, 2.4], [8.0, 0.1, 0.1, 0.1, 2.0]], c.darkened(0.12), 10)
+		PlaneMeshBuilder._loft(st, s * 2.2, 3.9, [[5.8, 0.75, 0.75, 0.75, 2.0], [10.2, 0.6, 0.6, 0.6, 2.0], [10.25, 0.1, 0.1, 0.1, 2.0]], DARK.lightened(0.1), 10)
+		for z: float in [-6.5, 6.0]:
+			_wheel(st, Vector3(s * 2.9, -3.1, z), 0.9, 0.8)
+		for i in 5:
+			_box(st, Vector3(0.12, 0.8, 0.8), Vector3(s * 2.42, 0.6, -7.4 + i * 3.2), GLASS)
+		_box(st, Vector3(0.14, 1.3, 3.0), Vector3(s * 2.45, 0.2, 9.0), Color(0.2, 0.5, 0.78))      # 我方識別塊
+
+
+## 下機後散開警戒的士兵
+static func _troops(st: SurfaceTool) -> void:
+	var c := Color(0.27, 0.32, 0.24)
+	for i in 12:
+		var a := TAU * i / 12.0 + 0.2
+		var at := Vector3(cos(a) * (15.0 + (i % 3) * 4.0), 0, sin(a) * (19.0 + (i % 2) * 5.0))
+		_wedge(st, Vector2(1.0, 0.8), Vector2(1.3, 0.8), 2.4, at, c)
+		_lathe(st, at + Vector3.UP * 2.4, [[0.0, 0.35], [0.4, 0.5], [0.9, 0.3]], c.darkened(0.2), 6)
+		_rod(st, at + Vector3(0, 1.7, 0), at + Vector3(cos(a) * 1.8, 1.9, sin(a) * 1.8), 0.13, DARK, 4)
+
+
+## 敵方空中戰艦：菱形截面的刀狀艦身、分叉艦艏、大三角翼、橘紅升力口。和圓潤的蒼穹號完全相反
+static func _dreadnought(st: SurfaceTool) -> void:
+	var c := Color(0.235, 0.22, 0.225)
+	var red := Color(0.46, 0.1, 0.075)
+	var glow := Color(1.0, 0.4, 0.1, 0.5)
+	PlaneMeshBuilder._loft(st, 0.0, 0.0, [[-104.0, 5.0, 3.0, 5.0, 1.2], [-70.0, 17.0, 10.0, 15.0, 1.15], [-10.0, 25.0, 15.0, 23.0, 1.15], [60.0, 23.0, 14.0, 19.0, 1.15], [108.0, 13.0, 8.0, 9.0, 1.2], [122.0, 9.0, 6.0, 6.0, 1.3]], c, 24)
+	_box(st, Vector3(13, 6, 0.8), Vector3(0, 0, 122.2), glow)
+	for s: float in [-1.0, 1.0]:
+		PlaneMeshBuilder._loft(st, s * 13.0, -1.0, [[-150.0, 0.2, 0.2, 0.2, 1.2], [-128.0, 3.0, 3.5, 5.0, 1.15], [-96.0, 6.0, 6.0, 9.0, 1.15], [-62.0, 6.0, 5.0, 7.0, 1.2]], c.lightened(0.05), 14)      # 分叉艦艏
+		PlaneMeshBuilder._wing(st, Vector3(s * 16, 0, -34), Vector3(s * 88, -13, 66), Vector3(s * 88, -13, 82), Vector3(s * 16, 0, 78), 13.0, 3.0, c, red, 0.93)
+		PlaneMeshBuilder._wing(st, Vector3(s * 14, 5, 62), Vector3(s * 31, 40, 102), Vector3(s * 31, 40, 112), Vector3(s * 14, 5, 106), 3.4, 1.0, c, red, 0.8)
+		for i in 3:      # 翼下升力口
+			var x := 30.0 + i * 17.0
+			var y := -10.2 - i * 2.3
+			_wedge(st, Vector2(12, 20), Vector2(14, 26), 5, Vector3(s * x, y - 1.0, 40 + i * 9.0), c.darkened(0.3))
+			_box(st, Vector3(8.5, 0.5, 15), Vector3(s * x, y - 1.2, 40 + i * 9.0), glow)
+			_lathe(st, Vector3(s * x, y + 12.6 - i * 0.6, 34 + i * 10.0), [[-5.0, 4.4], [1.0, 4.2], [3.0, 2.6]], c.darkened(0.3), 10)      # 翼面砲塔
+			_rod(st, Vector3(s * x, y + 14.0 - i * 0.6, 32 + i * 10.0), Vector3(s * x, y + 18.0 - i * 0.6, 19 + i * 10.0), 0.6, DARK, 6)
+		_box(st, Vector3(0.7, 2.0, 92), Vector3(s * 23.6, 0.2, 12), red)      # 腰線
+	# 層疊尖塔
+	_wedge(st, Vector2(17, 46), Vector2(11, 32), 12, Vector3(0, 11, 38), c.lightened(0.05), 3.0)
+	_wedge(st, Vector2(10, 22), Vector2(6, 13), 14, Vector3(0, 23, 42), c, 3.0)
+	_wedge(st, Vector2(5, 9), Vector2(1.2, 2.0), 20, Vector3(0, 37, 47), c.darkened(0.1), 3.0)
+	_box(st, Vector3(7.4, 1.3, 0.8), Vector3(0, 33.4, 34.2), glow, -18.0)
+	# 艦底龍骨長砲
+	_wedge(st, Vector2(7, 62), Vector2(12, 84), 9, Vector3(0, -30, -6), c.darkened(0.2))
+	for x: float in [-1.7, 1.7]:
+		_box(st, Vector3(1.4, 3.2, 86), Vector3(x, -27, -74), DARK)
+	_box(st, Vector3(1.6, 1.6, 78), Vector3(0, -27, -70), glow)

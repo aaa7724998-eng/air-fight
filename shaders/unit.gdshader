@@ -23,4 +23,7 @@ void fragment() {
 	ROUGHNESS = glass ? 0.12 : 0.78 + 0.2 * (blotch - 0.5);
 	METALLIC = glass ? 0.6 : 0.08;
 	SPECULAR = 0.4;
+	if (COLOR.a < 0.6) {      // 頂點色 alpha 0.5 = 自發光（噴口、升力口）
+		EMISSION = pow(COLOR.rgb, vec3(2.2)) * 2.6;
+	}
 }
