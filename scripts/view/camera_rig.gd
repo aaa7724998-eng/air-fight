@@ -28,6 +28,13 @@ var _side := 1.0
 var _spot := Vector3.ZERO       ## 固定機位或墜毀點
 var _missile: Missile
 var _miss_t := 0.0
+var why := ""                   ## 特技鏡頭：這個動作是為了什麼
+var outcome := ""               ## 做完之後的結果
+var cause_at := Vector3.ZERO    ## 起因（咬尾的敵機或飛彈）現在的位置
+var _cause: Fighter
+var _cause_m: Missile
+var _cut_side := Vector3.RIGHT
+var _last_stunt := -99.0
 var _dt := 0.0
 var _drag := Vector2.ZERO
 var _drag_idle := 0.0
@@ -93,9 +100,24 @@ func handle(e: Dictionary) -> void:
 			if mode == Mode.DIRECTOR:
 				_missile = e.missile
 				_begin(Shot.MISSILE)
-		"stunt":              # 花式機動從側面看，機頭和航跡分開才看得出來
-			if e.who == subject and mode == Mode.DIRECTOR and shot not in [Shot.WRECK, Shot.MISSILE] and _shot_t > 2.5:
+		"stunt", "maneuver":  # 把起因和動作拍在同一個畫面
+			var good: bool = e.type == "stunt" or randf() < 0.5
+			var mine: bool = e.who.team == 0 or BattleSim.is_ace(e.who)
+			if mode == Mode.DIRECTOR and good and mine and e.who.why != "" and shot not in [Shot.WRECK, Shot.STUNT] and _shot_t > 2.0 \
+					and sim.time - _last_stunt > (6.0 if e.type == "stunt" else 14.0) and (follow == null or e.who == follow):
+				_last_stunt = sim.time
+				subject = e.who
+				_cause = e.who.why_foe
+				_cause_m = e.who.why_missile
 				_begin(Shot.STUNT)
+				why = e.who.why
+				outcome = ""
+				cause_at = _cause_m.pos if _cause_m else _cause.pos
+				# 從兩者連線的側面拍；鏡位一開始就定好，途中不換邊，才看得懂誰在追誰
+				var line := cause_at.direction_to(subject.pos)
+				_cut_side = line.cross(Vector3.UP).normalized() * _side
+				if _cut_side.length() < 0.5:
+					_cut_side = Vector3.RIGHT
 		"kill", "kill_multi":
 			if mode == Mode.DIRECTOR and follow == null and e.who.team == 0 and shot != Shot.WRECK \
 					and _shot_t > 2.0 and not subject.in_danger():
@@ -190,7 +212,7 @@ func _missile_missed() -> bool:
 func _should_cut() -> bool:
 	match shot:
 		Shot.WRECK: return _shot_t > 2.6
-		Shot.STUNT: return not subject.flying() or _shot_t > 1.2 and subject.move < Fighter.Move.COBRA and _shot_t > _orbit + 1.0
+		Shot.STUNT: return not subject.flying() or _shot_t > 7.0 or _shot_t > 1.8 and subject.move == Fighter.Move.NONE and _shot_t > _orbit + 1.6
 		Shot.MISSILE when _missile_missed():      # 沒打中就不用再看，留一瞬間看它擦身而過
 			_miss_t += _dt
 			return _miss_t > 0.3
@@ -235,23 +257,7 @@ func update(dt: float, real: float, a: float) -> void:
 			_look(Vector3(dir.x, -0.12, dir.z).normalized(), 3.0 * dt)
 			_follow_cam(p, 72.0, 2.0, 56.0, real)
 		Shot.STUNT:
-			if subject.move >= Fighter.Move.COBRA:
-				_orbit = _shot_t
-			# 兩機同框：從對手的反方向看過去，主角在前景、對手在後，才看得懂這一招是要做什麼
-			var foe := subject.threat if subject.threat else subject.target
-			if foe and foe.flying() and foe.pos.distance_to(subject.pos) < 2500.0:
-				var q := view.pose(foe, a)
-				var to := p.direction_to(q)
-				var side := to.cross(Vector3.UP).normalized() * _side
-				var from := p - to * 95.0 + side * 70.0 + Vector3.UP * 32.0
-				_look(from.direction_to(p.lerp(q, 0.35)), 5.0 * dt)
-				_place(from, _axis, 62.0, real)
-			else:
-				var line := subject.move_ref
-				var out := line.cross(Vector3.UP)
-				out = Vector3.RIGHT if out.length() < 0.1 else out.normalized()
-				_look((-out * _side + line * 0.35 + Vector3.DOWN * 0.1).normalized(), 3.0 * dt)
-				_follow_cam(p, 130.0, 8.0, 58.0, real)
+			_stunt_shot(p, dt, real, a)
 		Shot.REAR:
 			# 從主角前方往回看：主角在前景，咬尾的敵機在後面
 			var to := -subject.fwd()
@@ -278,6 +284,43 @@ func update(dt: float, real: float, a: float) -> void:
 			_shoulder = lerpf(_shoulder, 1.0 if duel else 0.0, 1.0 - exp(-3.0 * real))
 			_follow_cam(p, 60.0 + clampf(subject.speed - 300.0, 0.0, 250.0) * 0.09 + _shoulder * 16.0, 13.0 + _shoulder * 8.0,
 				56.0 + clampf((subject.speed - 250.0) / 300.0, 0.0, 1.0) * 18.0, real)
+
+
+## 起因和主角同框：近的時候從側面拍全景，遠的時候主角在前景、起因在後方
+func _stunt_shot(p: Vector3, dt: float, real: float, a: float) -> void:
+	if subject.move != Fighter.Move.NONE:
+		_orbit = _shot_t
+	if _cause_m and not _cause_m.dead:
+		cause_at = view.missile_pos(_cause_m, a)
+	elif _cause and _cause.flying():
+		cause_at = view.pose(_cause, a)
+	if outcome == "":
+		if _cause_m and (_cause_m.dead or _cause_m.target != subject):
+			outcome = "甩開了！" if subject.hp > 0.0 else ""
+		elif _cause and not _cause.flying():
+			outcome = "擊落！"
+		elif _cause and _shot_t > 1.0 and subject.fwd().dot(p.direction_to(cause_at)) > 0.75 and _cause.fwd().dot(cause_at.direction_to(p)) < 0.2:
+			outcome = "攻守互換，換他被咬住"
+	var gap := p.distance_to(cause_at)
+	if gap < 750.0:
+		var mid := p.lerp(cause_at, 0.42)
+		var from := mid + _cut_side * clampf(gap * 0.95, 95.0, 640.0) + Vector3.UP * (24.0 + gap * 0.16)
+		from.y = maxf(from.y, Terrain.height(from) + 20.0)
+		_look(from.direction_to(mid), 5.0 * real)
+		_place(from, _axis, 58.0, real)
+	else:                             # 太遠：越過主角的肩膀看向起因
+		var to := p.direction_to(cause_at)
+		var from := p - to * 85.0 + _cut_side * 40.0 + Vector3.UP * 24.0
+		from.y = maxf(from.y, Terrain.height(from) + 20.0)
+		_look(from.direction_to(p.lerp(cause_at, 0.3)), 5.0 * real)
+		_place(from, _axis, 50.0, real)
+
+
+## 特技鏡頭前兩秒放慢，讓人看清楚來龍去脈
+func pace() -> float:
+	if shot != Shot.STUNT or mode != Mode.DIRECTOR:
+		return 1.0
+	return lerpf(0.4, 1.0, smoothstep(1.0, 2.2, _shot_t))
 
 
 func _look(dir: Vector3, k: float) -> void:

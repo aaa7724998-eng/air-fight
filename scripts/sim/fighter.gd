@@ -111,6 +111,7 @@ var aim_err := Vector3.ZERO     ## 瞄準誤差（弧度），技術越差越大
 var firing := false
 
 var kills := 0
+var prey := 0            ## 擊落的正規軍數，給王牌屠殺戰績用
 var saves := 0
 var saved_by: Fighter
 

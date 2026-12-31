@@ -530,6 +530,7 @@ func dispose() -> void:
 		sq.guard_ground = null
 		sq.guard_squad = null
 		sq.focus = null
+		sq.avoid = null
 		sq.mark = null
 		sq.members.clear()
 		sq.led_by = null
@@ -1697,32 +1698,58 @@ func _command_enemy(dt: float) -> void:
 	for sq in free:
 		if sq not in fresh:
 			_set_plan(sq, Squad.Plan.REGROUP)
+	var aces: Squad                   # 玩家最強的一隊：能避就避，派人牽制
+	var weak: Squad                   # 其他隊伍裡最弱的，集中火力先打掉
+	for q in squads:
+		if q.team == 0 and q.index < REGULAR and q.leader():
+			if q.index == ACE_SQUAD:
+				aces = q
+			elif weak == null or _worth(q) < _worth(weak):
+				weak = q
+	for sq in free:                   # 只剩一架又帶傷，而且還有別隊在打：叫他回去
+		var last := sq.fighting()
+		if last.size() == 1 and free.size() > 1 and last[0].hp < last[0].max_hp * 0.5 and not is_ace(last[0]):
+			_set_plan(sq, Squad.Plan.PULL_OUT)
+			for f in last:
+				f.state = Fighter.State.RETREAT
 	var big: Ground
 	for g in grounds:
 		if g.team == 0 and g.alive() and (g.kind == "BOMBER" or g.kind == "AIRSHIP" and big == null):
 			big = g
 	if big and not fresh.is_empty() and (fresh.size() > 1 or big.kind == "BOMBER"):
-		_set_plan(fresh.pop_back(), Squad.Plan.BIG_GAME, null, big)
+		_set_plan(fresh.pop_back(), Squad.Plan.BIG_GAME, null, big, aces)
+	var hit: Ground                   # 哪個據點正被攻擊，就派人去掩護
+	for f in team_flying(0):
+		if f.goal and f.goal.alive() and f.goal.asset and f.state == Fighter.State.STRIKE and f.pos.distance_to(f.goal.pos) < 7000.0:
+			hit = f.goal
+	if hit and not fresh.is_empty():
+		_set_plan(fresh.pop_front(), Squad.Plan.SCREEN, null, hit)
 	var strikers := striker_squad()
 	if strikers and not fresh.is_empty():
-		_set_plan(fresh.pop_front(), Squad.Plan.INTERCEPT, strikers)
+		_set_plan(fresh.pop_front(), Squad.Plan.INTERCEPT, strikers, null, aces if strikers != aces else null)
+	if aces and weak and fresh.size() > 1:
+		_set_plan(fresh.pop_front(), Squad.Plan.PIN, aces)
 	if fresh.size() > 1 and not mission.defend:
-		_set_plan(fresh.pop_back(), Squad.Plan.GUARD)
-	var weak: Squad                   # 挑最弱的下手，不死的 ACE 放最後
-	for q in squads:
-		if q.team == 0 and q.index < REGULAR and q.leader():
-			if weak == null or _worth(q) < _worth(weak):
-				weak = q
+		if time < 45.0:
+			_set_plan(fresh.pop_back(), Squad.Plan.STANDBY)
+		else:
+			_set_plan(fresh.pop_back(), Squad.Plan.GUARD)
 	for sq: Squad in fresh:
-		_set_plan(sq, Squad.Plan.HUNT if weak else Squad.Plan.FREE, weak)
+		if weak:
+			_set_plan(sq, Squad.Plan.HUNT, weak, null, aces)
+		elif aces:
+			_set_plan(sq, Squad.Plan.HUNT, aces)
+		else:
+			_set_plan(sq, Squad.Plan.FREE)
 
 
 func _worth(q: Squad) -> float:
 	return (1000.0 if q.index == ACE_SQUAD else 0.0) + q.fighting().size() * 100.0
 
 
-func _set_plan(sq: Squad, plan: Squad.Plan, focus: Squad = null, mark: Ground = null) -> void:
-	var changed := sq.plan != plan or sq.focus != focus and plan == Squad.Plan.HUNT
+func _set_plan(sq: Squad, plan: Squad.Plan, focus: Squad = null, mark: Ground = null, avoid: Squad = null) -> void:
+	var changed := sq.plan != plan or sq.focus != focus and plan in [Squad.Plan.HUNT, Squad.Plan.PIN] or sq.mark != mark and plan == Squad.Plan.SCREEN
+	sq.avoid = avoid if avoid != focus else null
 	sq.plan = plan
 	sq.focus = focus
 	sq.mark = mark
@@ -1730,7 +1757,7 @@ func _set_plan(sq: Squad, plan: Squad.Plan, focus: Squad = null, mark: Ground = 
 		for f in sq.members:
 			f.think = 0.0
 			f.target = null
-		_emit("enemy_plan", null, {"squad": sq, "plan": plan, "group": focus.name if focus else ""})
+		_emit("enemy_plan", null, {"squad": sq, "plan": plan, "group": focus.name if focus else (mark.name if mark else ""), "avoid": sq.avoid.name if sq.avoid else ""})
 
 
 ## 目標達成，全隊返航
@@ -1858,6 +1885,11 @@ func _update_fighter(f: Fighter, dt: float) -> void:
 	if f.think <= 0.0:
 		f.think = 0.6 if f.npc else 0.25
 		_decide(f)
+	if f.team == 1 and is_ace(f):     # 王牌的僚機一直送彈藥上來，不會打光
+		f.rearm_t += dt
+		if f.rearm_t > 9.0 and f.missiles < 8:
+			f.rearm_t = 0.0
+			f.missiles += 1
 	if f.wind:
 		_wind(f, dt)
 	elif f.drift:
@@ -1993,6 +2025,10 @@ func _pick_target(f: Fighter) -> Fighter:
 			if f.team == 1 and not f.npc:
 				if f.squad.focus and e.squad == f.squad.focus:
 					s *= 0.3       # 指揮官指定的對象
+				if f.squad.avoid and e.squad == f.squad.avoid and f.threat != e:
+					s *= 3.5       # 指揮官交代不要去惹的對手
+				if f.squad.plan == Squad.Plan.SCREEN and f.squad.mark and e.goal == f.squad.mark:
+					s *= 0.25      # 正在打那個據點的人
 			if f.team == 1:
 				if e.target == f and to.length() < 3500.0:
 					s *= 0.3       # 有人纏著我，沒空去管別人：這就是牽制
@@ -2020,7 +2056,12 @@ func _pick_target(f: Fighter) -> Fighter:
 			if f.npc and e.pos.distance_to(f.squad.post) > 5200.0 and e.target != f:
 				continue               # 正規軍守自己的空域，不會全場亂追
 			if e.npc != f.npc:                     # 正規軍找正規軍打，精英優先對付精英
-				s *= 2.0 if f.npc else 1.4
+				if f.npc:
+					s *= 2.0
+				elif f.boss > 0 or f.shadow > 0:      # 敵方王牌專挑友軍下手，直到有人來對付他
+					s *= 0.8 if f.threat and not f.threat.npc else 0.12
+				else:
+					s *= 1.4
 			if e.state == Fighter.State.RETREAT:
 				s *= 3.0   # 脫離中的敵人通常不值得追
 		if s < best_s:
@@ -2092,6 +2133,13 @@ func _steer(f: Fighter, dt: float) -> void:
 					f.jink = f.basis.x * (1.0 if rng.randf() < 0.5 else -1.0)
 		_ when f.team == 1 and f.squad.plan == Squad.Plan.BIG_GAME and f.squad.mark and f.squad.mark.alive() and f.squad.mark.pos.distance_to(f.pos) > 700.0:
 			want = f.squad.mark.pos - f.pos          # 直撲轟炸機或空中戰艦
+		_ when f.team == 1 and f.squad.plan == Squad.Plan.PIN and f.threat == null and f.target and f.target.squad == f.squad.focus and f.target.pos.distance_to(f.pos) < 2300.0 and f.target.target != f:
+			var away := f.target.pos.direction_to(f.pos)      # 牽制：保持距離繞著打，不靠近纏鬥
+			want = away * 0.7 + away.cross(Vector3.UP).normalized() * (1.0 if f.slot % 2 == 0 else -1.0)
+		_ when f.team == 1 and f.squad.plan == Squad.Plan.SCREEN and f.squad.mark and f.threat == null and (f.target == null or f.target.pos.distance_to(f.squad.mark.pos) > 5000.0) and f.pos.distance_to(f.squad.mark.pos) > 2400.0:
+			want = f.squad.mark.pos + Vector3.UP * 1700.0 - f.pos
+		_ when f.team == 1 and f.squad.plan == Squad.Plan.STANDBY and f.threat == null and (f.target == null or f.target.pos.distance_to(f.pos) > 5500.0) and f.pos.distance_to(Terrain.BASE + Vector3(0, 3000, -2600)) > 1200.0:
+			want = Terrain.BASE + Vector3(0, 3000, -2600) - f.pos
 		_ when f.team == 1 and f.squad.plan == Squad.Plan.REGROUP and f.threat == null and f.pos.distance_to(Terrain.BASE + Vector3.UP * 2600.0) > 1800.0:
 			want = Terrain.BASE + Vector3.UP * 2600.0 - f.pos
 		_ when f.team == 1 and f.squad.plan == Squad.Plan.GUARD and f.threat == null and Vector2(f.pos.x - Terrain.BASE.x, f.pos.z - Terrain.BASE.z).length() > 3400.0:
@@ -2509,7 +2557,7 @@ func _drift(f: Fighter, dt: float) -> void:
 			_slip(f, m)
 
 
-## ACE 不會被擊落，但會被 SHADOW 22 逼退：一時轉不動，也開不了火
+## ACE 會被 SHADOW 22 逼退：一時轉不動，也開不了火
 func _stagger(f: Fighter, by: Fighter) -> void:
 	if f.stagger_t > -5.0:            # 逼退後有幾秒緩衝，不會被連續壓制
 		return
@@ -2734,7 +2782,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 		if t.hidden_t > 0.0:              # 躲在雲裡，很難鎖定
 			reach *= 0.35
 		if d < reach and d > 600.0 and ang < 0.45:
-			f.lock += dt * (2.6 if f.prime else (1.6 if f.wind else 1.0)) * (0.4 + f.skill) * ordered * (1.35 if f.team == 1 and has_asset("COMMAND") else 1.0)
+			f.lock += dt * (2.6 if f.prime else (1.6 if f.wind else 1.0)) * (0.4 + f.skill) * ordered * (1.35 if f.team == 1 and has_asset("COMMAND") else 1.0) * (2.2 if t.npc and is_ace(f) else 1.0)
 			if f.lock > 1.8 and f.missiles > 0 and f.missile_cd <= 0.0:
 				_launch(f, t)
 		else:
@@ -2757,6 +2805,8 @@ func _weapons(f: Fighter, dt: float) -> void:
 		f.flare_cd = 2.2
 		_emit("flare", f)
 		for k in missiles:
+			if f.npc and k.owner and is_ace(k.owner):      # 熱焰彈騙不過王牌的飛彈
+				continue
 			if k.target == f and rng.randf() < 1.0 - (1.0 - f.evasion * 0.35) * _shelter(f):
 				k.target = null
 				k.life = minf(k.life, 1.5)
@@ -2877,7 +2927,7 @@ func _update_bullets(dt: float) -> void:
 
 func _launch(f: Fighter, t: Fighter) -> void:
 	f.missiles -= 1
-	f.missile_cd = 1.6 if f.prime else 3.0 if f.wind else (4.5 if f.drift else 7.0)
+	f.missile_cd = 1.6 if f.prime else 3.0 if f.wind else (2.6 if t.npc and is_ace(f) else (4.5 if f.drift else 7.0))
 	f.lock = 0.0
 	var m := Missile.new()
 	_mid += 1
@@ -2955,9 +3005,18 @@ func _update_missile(m: Missile, dt: float) -> void:
 		salvo_hits += int(m.salvo and not struck.flying())
 
 
+## 王牌：ACE 隊、各國王牌、SHADOW。被擊落也一定生還
+static func is_ace(f: Fighter) -> bool:
+	return f.wind or f.boss > 0 or f.shadow > 0
+
+
 func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 	if not t.flying():
 		return
+	if t.npc and by and is_ace(by):      # 王牌對正規軍是一面倒的屠殺
+		amount *= 2.2
+	elif t.boss > 0 or t.shadow > 0 and t.shadow < 100:      # 雜兵傷不了王牌，要精英才壓得住
+		amount *= 0.2 if by == null or by.npc else 0.65
 	if t.wind:
 		if by and by.drift and rng.randf() < (0.02 if t.prime else 0.15):
 			_stagger(t, by)
@@ -2984,7 +3043,7 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 		return
 	t.hp = 0.0
 	t.threat = null
-	t.fate = Fighter.Fate.KIA if not t.wind and rng.randf() < KIA_CHANCE else Fighter.Fate.EJECTED
+	t.fate = Fighter.Fate.KIA if not is_ace(t) and rng.randf() < KIA_CHANCE else Fighter.Fate.EJECTED
 	if by:
 		by.kills += 1
 	_emit("down", t, {"target": by, "pos": t.pos})
@@ -2994,6 +3053,10 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 	if t.team == 1:
 		_reward(4 if t.npc else (250 if t.drift else (150 if t.boss else (40 if t.shadow else 12))), t.pos)
 	if t.npc:
+		if by and is_ace(by):
+			by.prey += 1
+			if by.team == 1 and by.prey % 3 == 0:
+				_emit("slaughter", by, {"count": by.prey})
 		return
 	if t.team == 0:
 		_emit("eject" if t.fate == Fighter.Fate.EJECTED else "kia", t)

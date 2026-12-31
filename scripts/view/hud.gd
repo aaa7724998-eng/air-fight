@@ -1,8 +1,8 @@
 class_name Hud
 extends Control
 ## 戰鬥介面，全部自繪。
-## 為了容納更多飛機：每個小隊只佔一列四格，細節只顯示「目前鏡頭主角」，
-## 位置資訊交給雷達。下令只有兩步：點小隊、點任務。
+## 原則：能用畫面看懂的就不寫字。我方名字一律藍色、敵方一律紅色。
+## 左上只有選隊的小標籤；下令只有兩步：點小隊、點指令。
 
 signal command_given(cmd: int, squad: Squad, aim: Object)
 signal request_answered(squad: Squad)
@@ -16,6 +16,8 @@ const ALLY := Color("7fd4ff")
 const FOE := Color("ff6b5a")
 const WARN := Color("ffc44d")
 const GOOD := Color("66e08a")
+const LOSS := Color("2f9bff")      ## 地圖藍燈：我方傷亡
+const STRUCK := Color("ff2a1a")    ## 地圖紅燈：敵方重要目標被摧毀
 const PANEL := Color(0.02, 0.06, 0.1, 0.62)
 const CELL := Vector2(66, 62)
 const RADAR_R := 104.0
@@ -34,7 +36,7 @@ var alpha := 0.0
 ## 突發狀況的標題
 const TWISTS := {"ambush": ["伏兵！側翼出現一隊敵機", FOE], "shadow": ["SHADOW 突襲！", FOE], "flak": ["隱藏防空現身！", FOE],
 	"airship": ["敵方空中戰艦進入戰區！", FOE], "allies": ["友軍來援：補給飛彈，支援 +2", GOOD], "jam": ["通訊遭干擾，40 秒內無法呼叫支援", WARN]}
-var _gains: Array[Dictionary] = []      ## 飄起的獎金數字
+var _flashes: Array[Dictionary] = []
 var _banner := ""
 var _banner_t := 0.0
 var _banner_c := Color.WHITE
@@ -42,7 +44,6 @@ var toast := ""
 var _toast_t := 0.0
 var _font: Font
 var _log: Array[Dictionary] = []
-var _calls: Array[Dictionary] = []   ## 飛機旁的 FOX 2 / GUNS 字樣
 var _line_t := 0.0
 var _fps_low := 999.0          ## 這場的最低幀率
 var _t := 0.0
@@ -80,22 +81,39 @@ func say(who: String, nick: String, persona: String, text: String, duration: flo
 	_line_t = duration + 1.5
 
 
+## 地圖閃燈：我方傷亡亮藍燈，敵方重要目標被打掉亮紅燈
+func _flash(at: Vector3, c: Color, big: bool) -> void:
+	_flashes.append({"pos": at, "c": c, "big": big, "t": 0.0})
+	if _flashes.size() > 24:
+		_flashes.pop_front()
+
+
+func _draw_flashes(place: Callable) -> void:
+	for f in _flashes:
+		var p: Vector2 = place.call(f.pos)
+		var beat := fmod(f.t, 0.7) / 0.7
+		var a: float = 1.0 - f.t / 3.5
+		var full := 34.0 if f.big else 18.0
+		draw_circle(p, 5.0 + full * 0.4 * (1.0 - beat), Color(f.c, 0.85 * a * (1.0 - beat)))
+		draw_arc(p, 4.0 + full * beat, 0, TAU, 28, Color(f.c, a), 4.0 if f.big else 2.5)
+
+
 func handle(e: Dictionary) -> void:
 	match e.type:
-		"launch": _call(e.who, "FOX 2", 1.6)
-		"guns": _call(e.who, "GUNS", 1.0)
-		"kill", "kill_multi": _call(e.who, "SPLASH", 2.0)
-		"rifle": _call(e.who, "RIFLE", 1.6)
-		"flare": _call(e.who, "FLARE", 1.2)
-		"evaded": _call(e.who, "閃過", 1.4)
-		"rail_charge": _call(e.who, "軌道砲鎖定！", 3.0)
+		"down":
+			if e.who.team == 0:
+				_flash(e.pos, LOSS, not e.who.npc)
+		"ground_down":
+			if e.ground.team == 0:
+				_flash(e.pos, LOSS, false)
+			elif e.ground.key and not e.ground.asset:
+				_flash(e.pos, STRUCK, false)
+		"asset_down":
+			_flash(e.pos, STRUCK, true)
+	match e.type:
+		"rail_charge": show_toast("軌道砲鎖定%s！改變方向！" % e.who.nick)
 		"salvo_end": show_toast("飛彈齊射擊落 %d 架" % e.kills if e.kills > 0 else "飛彈齊射沒有擊落敵機")
-		"intercept":
-			if e.who and e.who.flying():
-				_call(e.who, "飛彈被攔截", 1.6)
-		"driven_off": _call(e.who, "防空火網，拉開！", 1.8)
 		"bomber_down": show_toast("一架轟炸機被擊落！")
-		"reward": _gains.append({"text": "+%d" % e.amount, "pos": e.pos, "t": 1.8})
 		"phase": show_banner(e.text, GOOD)
 		"bad_intel": show_banner("簡報有誤！實際敵情和情報不符", FOE)
 		"twist": show_banner(TWISTS[e.kind][0], TWISTS[e.kind][1])
@@ -105,14 +123,12 @@ func handle(e: Dictionary) -> void:
 		"wave": show_banner("%s%s的%s趕到戰場！" % [e.nation, e.from, "友軍" if e.team == 0 else "敵軍增援"], GOOD if e.team == 0 else FOE)
 		"front_call": show_banner("%s戰線同時告急！要不要分兵？" % e.name, FOE)
 		"diverted": show_toast("已派隊馳援%s" % e.name)
-		"cloud_escape": _call(e.who, "鑽進雲裡", 1.6)
+		"slaughter": show_banner("%s 已擊落友軍 %d 架！" % [e.who.callsign, e.count], FOE)
+		"asset_down": show_banner("%s　%s" % [Ground.TYPES[e.kind][0] + "摧毀", "還剩 %d 個重點目標" % e.left if e.left > 0 else "重點目標全數清除，全力打主要目標！"], GOOD)
+		"shielded":
+			if e.told:
+				show_toast("飛彈被反飛彈系統攔下！先摧毀它")
 		"tired": show_toast("SHADOW 22 露出破綻！")
-		"clash": _call(e.who, "被逼退", 2.2)
-
-
-func _call(f: Fighter, text: String, life: float) -> void:
-	_calls = _calls.filter(func(c: Dictionary) -> bool: return c.who != f)
-	_calls.append({"who": f, "text": text, "t": life})
 
 
 ## 戰局轉折用的大字，停留較久
@@ -134,13 +150,10 @@ func tick(real: float, a: float) -> void:
 		_fps_low = minf(_fps_low, Engine.get_frames_per_second())
 	_toast_t -= real
 	_banner_t -= real
-	for g in _gains:
-		g.t -= real
-	_gains = _gains.filter(func(g: Dictionary) -> bool: return g.t > 0.0)
+	for f in _flashes:
+		f.t += real
+	_flashes = _flashes.filter(func(f: Dictionary) -> bool: return f.t < 3.5)
 	_line_t -= real
-	for c in _calls:
-		c.t -= real
-	_calls = _calls.filter(func(c: Dictionary) -> bool: return c.t > 0.0)
 	confirm_t -= real
 	if sel.leader() == null:       # 選中的小隊沒人了，自動換下一隊
 		for q in sim.squads:
@@ -173,6 +186,11 @@ func _layout() -> void:
 	var rows: Array[int] = [0, 0]
 	for q in sim.squads:
 		if q.index >= BattleSim.REGULAR or q.hidden:
+			continue
+		if not duel:
+			if q.team == 0:
+				_rows[q] = Rect2(m.x + rows[0] * 112.0, 18.0, 104, 46)
+				rows[0] += 1
 			continue
 		var x := m.x if q.team == 0 else size.x - m.y - 4 * (CELL.x + 4) + 4
 		var y := (18.0 if q.team == 0 else 96.0) + rows[q.team] * 94.0
@@ -247,15 +265,18 @@ func _tap_ui(p: Vector2) -> bool:
 			if sim.can_support(i):
 				support_requested.emit(i)
 			else:
-				show_toast("支援已用完" if sim.support <= 0 else ("支援準備中，還要 %d 秒" % ceili(sim.support_cd) if sim.support_cd > 0.0 else "現在沒有目標"))
+				show_toast("干擾車還在，叫不到支援" if sim.has_asset("JAMMER") else "支援已用完" if sim.support <= 0 else ("支援準備中，還要 %d 秒" % ceili(sim.support_cd) if sim.support_cd > 0.0 else "現在沒有目標"))
 			return true
 	for f: Fighter in _cells:
 		if _cells[f].grow(2).has_point(p):
 			_pick(f)
 			return true
 	for q: Squad in _rows:         # 點隊名只選隊，不動鏡頭
-		if _rows[q].grow(2).has_point(p):
-			_pick_squad(q)
+		if _rows[q].grow(3).has_point(p):
+			if q == sel and not duel:        # 再點一次：鏡頭輪流跟著隊員
+				_follow_next(q)
+			else:
+				_pick_squad(q)
 			return true
 	if big_map():
 		if _map.has_point(p):
@@ -357,6 +378,14 @@ func _command(i: int) -> void:
 	aim = null
 
 
+func _follow_next(q: Squad) -> void:
+	var crew := q.active()
+	if crew.is_empty():
+		return
+	map_open = false
+	follow_requested.emit(crew[(crew.find(view.rig.follow) + 1) % crew.size()])
+
+
 func _pick_squad(q: Squad) -> void:
 	if q.team == 0 and q.leader():
 		sel = q
@@ -394,14 +423,18 @@ func _draw() -> void:
 		_draw_markers()
 		if view.rig.in_cockpit():
 			_pilot.draw()
-		else:
+		elif view.rig.mode == CameraRig.Mode.CHASE or duel:
 			_draw_flight_data()
 		_draw_radar()
 	else:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.05, 0.1, 0.45))
 		_draw_map()
-	_draw_strips()
-	_draw_detail()
+	if duel:
+		_draw_strips()
+		_draw_detail()
+	else:
+		_draw_squads()
+		_draw_caption()
 	_draw_top()
 	if duel:
 		_draw_duel()
@@ -414,55 +447,32 @@ func _draw_markers() -> void:
 	var screen := Rect2(Vector2.ZERO, size).grow(-30)
 	var subject := view.rig.subject
 	for f in sim.fighters:
-		if not f.flying():
+		if not f.flying() or f == subject:
 			continue
-		if f.npc:                      # 正規軍只畫一個小點，把畫面留給精英
-			var at := view.pose(f, alpha)
-			if not view.cam.is_position_behind(at):
-				var dot := view.cam.unproject_position(at)
-				if screen.has_point(dot) and f != subject.target:
-					draw_circle(dot, 3.5, Color(FOE if f.team == 1 else ALLY, 0.7))
-			if f != subject.target:
-				continue
-		var c := FOE if f.team == 1 else ALLY
 		var pos := view.pose(f, alpha)
 		if view.cam.is_position_behind(pos):
 			continue
 		var p := view.cam.unproject_position(pos)
 		if not screen.has_point(p):
 			continue
-		var covered: bool = _rows.values().any(func(r: Rect2) -> bool: return r.grow(24).has_point(p))
-		var dist := view.cam.global_position.distance_to(pos)
-		var s := clampf(9000.0 / dist, 11.0, 44.0)
-		if f != subject:
-			if f.team == 1:
-				draw_rect(Rect2(p - Vector2.ONE * s, Vector2.ONE * s * 2), c, false, 2.0)
-				if subject.target == f:
-					_text(p + Vector2(s + 8, 8), "%.1f" % (subject.pos.distance_to(pos) / 1000.0), 19, Color(c, 0.9))
-					if subject.lock > 0.3:
-						var k := clampf(subject.lock / 1.8, 0.0, 1.0)
-						draw_arc(p, s + 24.0 * (1.0 - k) + 6.0, _t * 3.0, _t * 3.0 + TAU * k, 24, WARN, 3.0)
-			else:
-				draw_polyline([p + Vector2(-s * 0.6, -s), p + Vector2(0, -s * 0.5), p + Vector2(s * 0.6, -s)], c, 2.0)
-			# 遠處只留重要目標的名字，避免疊成一團
-			if dist < 2200.0 or subject.target == f or subject.threat == f:
-				_text(p + Vector2(-90, -s - 10), f.callsign, 19, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
-		if f.team == 0 and not covered:      # 編隊列底下不畫字，免得疊成一團
-			for call in _calls:
-				if call.who == f:
-					var y := 80.0 if f == subject else s + 34.0
-					_text(p + Vector2(-100, y), call.text, 26 if f == subject else 21, Color(WARN, minf(1.0, call.t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 200)
-	for g in _gains:
-		var at: Vector3 = g.pos
-		if not view.cam.is_position_behind(at):
-			var p := view.cam.unproject_position(at)
-			if screen.has_point(p):
-				_text(p + Vector2(-50, -30.0 * (1.8 - g.t)), g.text, 24, Color(1.0, 0.85, 0.35, minf(1.0, g.t)), HORIZONTAL_ALIGNMENT_CENTER, 100)
+		var c := FOE if f.team == 1 else ALLY
+		if subject.target == f:           # 只有主角正在打的那架有鎖定框
+			var s := clampf(9000.0 / view.cam.global_position.distance_to(pos), 11.0, 44.0)
+			draw_rect(Rect2(p - Vector2.ONE * s, Vector2.ONE * s * 2), c, false, 2.0)
+			if subject.lock > 0.3:
+				var k := clampf(subject.lock / 1.8, 0.0, 1.0)
+				draw_arc(p, s + 24.0 * (1.0 - k) + 6.0, _t * 3.0, _t * 3.0 + TAU * k, 24, FOE, 3.0)
+		elif f.npc:
+			draw_circle(p, 3.0, Color(c, 0.6))
+		else:
+			draw_colored_polygon([p + Vector2(-6, -22), p + Vector2(6, -22), p + Vector2(0, -14)], Color(c, 0.9))
+		if BattleSim.is_ace(f) and (f.team == 1 or subject.threat == null) or subject.threat == f or duel:      # 只標王牌和正在威脅主角的人
+			_text(p + Vector2(-90, -30), f.callsign if f.team == 1 else f.nick, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
 	for b: Ground in sim.bombers():       # 轟炸機：顯示耐久，提醒要護送
 		if not view.cam.is_position_behind(b.pos):
 			var p := view.cam.unproject_position(b.pos)
 			if screen.has_point(p):
-				_text(p + Vector2(-60, -24), "轟炸機 %d%%" % ceili(b.hp / 1.8), 17, ALLY if b.hp > 75.0 else FOE, HORIZONTAL_ALIGNMENT_CENTER, 120)
+				_text(p + Vector2(-60, -24), "轟炸機 %d%%" % ceili(b.hp / 1.8), 17, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 120)
 	for f: Fighter in sim.salvo_marks:    # 飛彈齊射鎖定的敵機
 		if f.flying() and not view.cam.is_position_behind(f.pos):
 			var p := view.cam.unproject_position(view.pose(f, alpha))
@@ -490,9 +500,11 @@ func _draw_markers() -> void:
 		var p := view.cam.unproject_position(g.pos)
 		if screen.has_point(p):
 			var goal := subject.goal == g and subject.state == Fighter.State.STRIKE
-			var c := ALLY if g.team == 0 else (WARN if g.key else FOE)
-			_diamond(p, 14.0 if goal else 9.0, Color(c, 1.0 if goal else 0.75))
-			if goal or view.cam.global_position.distance_to(g.pos) < 3000.0 and not named.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 100.0 and absf(q.y - p.y) < 26.0):
+			var c := ALLY if g.team == 0 else FOE
+			if not goal and not g.key and not g.asset:
+				continue                      # 一般單位自己看得到，不加標記
+			_diamond(p, 15.0 + 3.0 * sin(_t * 5.0) if g.asset else (14.0 if goal else 8.0), Color(c, 1.0 if goal or g.asset else 0.6))
+			if (goal or g.asset) and not named.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 100.0 and absf(q.y - p.y) < 26.0):
 				named.append(p)
 				_text(p + Vector2(-90, -18), g.name, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
 	for m in sim.missiles:
@@ -570,7 +582,10 @@ func _draw_radar() -> void:
 	for g in sim.grounds:
 		var d := rot * ((Vector2(g.pos.x, g.pos.z) - centre) * k)
 		if g.alive() and d.length() < RADAR_R - 6.0:
-			_diamond(_radar + d, 4.5, ALLY if g.team == 0 else (WARN if g.key else FOE))
+			if g.asset:                   # 重點目標：大而實心
+				draw_circle(_radar + d, 6.5, FOE)
+			elif g.key or g.team == 0:
+				_diamond(_radar + d, 4.0, ALLY if g.team == 0 else FOE)
 	for f in sim.fighters:
 		if not f.flying():
 			continue
@@ -581,6 +596,9 @@ func _draw_radar() -> void:
 		var c := Color.WHITE if f == view.rig.subject else (ALLY if f.team == 0 else FOE)
 		var dir := (rot * Vector2(f.fwd().x, f.fwd().z)).normalized()
 		_arrow(_radar + d, dir, 5.0 if f.npc else 6.0 if edge else 9.0, Color(c, 0.6 if edge else 1.0))
+	_draw_flashes(func(at: Vector3) -> Vector2:
+		var d := rot * ((Vector2(at.x, at.z) - centre) * k)
+		return _radar + (d if d.length() < RADAR_R - 6.0 else d.normalized() * (RADAR_R - 6.0)))
 
 
 func _map_point(p: Vector3) -> Vector2:
@@ -607,10 +625,14 @@ func _draw_map() -> void:
 		var y := _map.get_center().y + (i * 1000.0 - _map_mid.y) * k
 		draw_line(Vector2(_map.position.x, y), Vector2(_map.end.x, y), Color(1, 1, 1, 0.08))
 	for g in sim.grounds:
-		_diamond(_map_point(g.pos), 9.0 if g.key else 6.0, (ALLY if g.team == 0 else (WARN if g.key else FOE)) if g.alive() else Color(0.5, 0.5, 0.5, 0.6))
+		_diamond(_map_point(g.pos), 9.0 if g.key else 5.0, (ALLY if g.team == 0 else FOE) if g.alive() else Color(0.5, 0.5, 0.5, 0.6))
+		if g.asset and g.alive():
+			var at := _map_point(g.pos)
+			draw_circle(at, 11.0, Color(FOE, 0.55))
+			_text(at + Vector2(-90, -16), g.name, 18, FOE, HORIZONTAL_ALIGNMENT_CENTER, 180)
 	var base := _map_point(Terrain.BASE)
 	if not duel and not sim.mission.defend:
-		_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s%s" % [sim.mission.base_name, sim.mission.word()], 22, WARN, HORIZONTAL_ALIGNMENT_CENTER, 240)
+		_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s%s" % [sim.mission.base_name, sim.mission.word()], 22, FOE, HORIZONTAL_ALIGNMENT_CENTER, 240)
 	# 誰在追誰：先畫線，圖示蓋在上面
 	for f in sim.fighters:
 		if f.flying() and f.target and f.target.flying() and f.state != Fighter.State.RETREAT:
@@ -628,11 +650,46 @@ func _draw_map() -> void:
 			continue
 		# 隊長標隊名，其他人只標編號，飛機多也不會糊成一團
 		var chief := f == f.squad.leader()
-		_text(p + Vector2(17, -8), f.squad.name if chief else str(f.shadow if f.shadow else f.slot + 1), 22 if chief else 17,
-			WARN if chief and f.squad == sel else (FOE if f.team == 0 and f.in_danger() else Color.WHITE))
+		if chief:
+			_text(p + Vector2(17, -8), f.squad.name, 22, c)
+	_draw_flashes(func(at: Vector3) -> Vector2: return _map_point(at))
 
 
 # ---------------------------------------------------------------- 編隊列
+
+## 只用來選隊：隊名和選取框。有隊員被咬時框會閃紅
+func _draw_squads() -> void:
+	for q: Squad in _rows:
+		var r: Rect2 = _rows[q]
+		var alive := q.leader() != null
+		var hot := alive and q.active().any(func(f: Fighter) -> bool: return f.in_danger())
+		draw_rect(r, Color(0.02, 0.12, 0.22, 0.75) if q == sel else Color(0.02, 0.06, 0.1, 0.45))
+		if q == sel:
+			draw_rect(r, ALLY, false, 3.0)
+		if hot:
+			draw_rect(Rect2(r.position + Vector2(0, r.size.y - 5), Vector2(r.size.x, 5)), Color(FOE, 0.4 + 0.6 * absf(sin(_t * 6.0))))
+		_text(r.position + Vector2(0, 31), q.name, 23, Color(ALLY, 1.0 if alive else 0.3), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+
+
+## 特技鏡頭的字幕：誰、為了什麼做這個動作；並標出起因
+func _draw_caption() -> void:
+	var rig := view.rig
+	if big_map() or rig.shot != CameraRig.Shot.STUNT or rig.why == "":
+		return
+	var a := clampf(rig._shot_t * 4.0, 0.0, 1.0)
+	var y := size.y * 0.68
+	_text(Vector2(size.x * 0.5 - 400, y), rig.subject.nick, 26, Color(ALLY if rig.subject.team == 0 else FOE, a), HORIZONTAL_ALIGNMENT_CENTER, 800)
+	_text(Vector2(size.x * 0.5 - 400, y + 38), rig.why if rig.outcome == "" else rig.outcome, 32, Color(1, 1, 1, a), HORIZONTAL_ALIGNMENT_CENTER, 800)
+	var from: Vector3 = view.pose(rig.subject, alpha)
+	if view.cam.is_position_behind(rig.cause_at) or view.cam.is_position_behind(from):
+		return
+	var p := view.cam.unproject_position(rig.cause_at)
+	var q := view.cam.unproject_position(from)
+	if not Rect2(Vector2.ZERO, size).grow(200).has_point(p):
+		return
+	draw_dashed_line(p, q, Color(FOE, 0.55 * a), 2.5, 10.0)
+	draw_arc(p, 30.0 + 4.0 * sin(_t * 9.0), 0, TAU, 32, Color(FOE, a), 3.0)
+
 
 func _hp_color(f: Fighter) -> Color:
 	var k := f.hp / f.max_hp
@@ -759,6 +816,9 @@ func _draw_detail() -> void:
 
 func _progress() -> String:
 	var total := sim.base_total()
+	var assets := sim.asset_list().filter(func(g: Ground) -> bool: return g.alive())
+	if not sim.done and not assets.is_empty():      # 先講該先打什麼
+		return "先摧毀　" + "、".join(assets.map(func(g: Ground) -> String: return g.name))
 	if sim.mission.kind == Theater.Kind.EVAC:
 		return "掩護撤退　%d/5 輛已脫身" % sim.arrived
 	if sim.phase == 1:
@@ -788,7 +848,6 @@ func _draw_progress() -> void:
 		var reached := k >= float(m[0]) - 0.005
 		draw_rect(Rect2(x - 1.5, r.position.y - 4, 3, 17), Color.WHITE if reached else Color(1, 1, 1, 0.5))
 		_text(Vector2(x - 50, r.position.y + 29), m[1], 15, Color(1, 1, 1, 0.95 if reached else 0.55), HORIZONTAL_ALIGNMENT_CENTER, 100)
-	_text(Vector2(r.end.x + 12, r.position.y + 11), "獎金 %d" % sim.bounty, 17, Color(1.0, 0.85, 0.35))
 	if _banner_t > 0.0:
 		var a := minf(1.0, _banner_t)
 		draw_rect(Rect2(size.x * 0.5 - 330, 134, 660, 46), Color(0, 0.03, 0.06, 0.55 * a))
@@ -798,7 +857,8 @@ func _draw_progress() -> void:
 func _draw_top() -> void:
 	var left := maxi(0, ceili(BattleSim.AFTER_TIME - sim.done_t if sim.done else sim.time_limit() - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
-	_text(Vector2(size.x * 0.5 + 78, 42), "%d 幀%s" % [Engine.get_frames_per_second(), "　最低 %d" % _fps_low if _fps_low < 999.0 else ""], 17, Color(1, 1, 1, 0.6))
+	if duel:
+		_text(Vector2(size.x * 0.5 + 78, 42), "%d 幀%s" % [Engine.get_frames_per_second(), "　最低 %d" % _fps_low if _fps_low < 999.0 else ""], 17, Color(1, 1, 1, 0.6))
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel and sim.mission.defend and sim.mission.kind != Theater.Kind.EVAC:
@@ -886,14 +946,9 @@ func _draw_request() -> void:
 				_text(p + Vector2(-60, -34), "求援" if at == q.unit else "威脅", 17, GOOD if at == q.unit else FOE, HORIZONTAL_ALIGNMENT_CENTER, 120)
 
 
+## 我方一律藍色，敵方一律紅色
 static func persona_color(p: String) -> Color:
-	match p:
-		"vet": return BattleView.ACCENTS[0]
-		"rookie": return BattleView.ACCENTS[1]
-		"ace": return Color("ff8a7a")
-		"care": return BattleView.ACCENTS[3]
-		"enemy": return FOE
-	return Color.WHITE
+	return FOE if p == "enemy" else ALLY
 
 
 func _draw_radio() -> void:

@@ -4,11 +4,13 @@ extends SceneTree
 var bad := 0
 
 
+## 可指定只跑一項： evac | boss | sky | link | slaughter
 func _init() -> void:
-	_evac()
-	_boss()
-	_sky()
-	_link()
+	var a := OS.get_cmdline_user_args()
+	var only := a[0] if a.size() > 0 else ""
+	for t: Array in [["evac", _evac], ["boss", _boss], ["sky", _sky], ["link", _link], ["slaughter", _slaughter]]:
+		if only in ["", t[0]]:
+			t[1].call()
 	quit(1 if bad else 0)
 
 
@@ -54,7 +56,7 @@ func _boss() -> void:
 	for n: int in Campaign.BOSSES:
 		var fell := 0
 		var hurt := 0.0
-		for s in 3:
+		for s in 5:
 			var m := Mission.new()
 			m.defend = true
 			m.kind = Theater.Kind.AIR_RAID
@@ -66,7 +68,7 @@ func _boss() -> void:
 			fell += int(not top.flying())
 			hurt += 4 - r[0].team_flying(0).size()
 			r[0].dispose()
-		rows.append([n, fell, hurt / 3.0])
+		rows.append([n, fell, hurt / 5.0])
 	var ace := 0
 	for n: int in Campaign.BOSSES:
 		var m := Mission.new()
@@ -86,7 +88,7 @@ func _sky() -> void:
 	for w: String in ["clear", "storm", "fog"]:
 		var sum := 0.0
 		var hide := 0
-		for s in 4:
+		for s in 6:
 			var m := Mission.new()
 			m.defend = true
 			m.kind = Theater.Kind.AIR_RAID
@@ -101,7 +103,7 @@ func _sky() -> void:
 				for e in sim.drain():
 					if e.type == "launch" and not opened:
 						opened = true
-						sum += e.who.pos.distance_to(e.target.pos) / 4.0
+						sum += e.who.pos.distance_to(e.target.pos) / 6.0
 					hide += int(e.type == "cloud_escape")
 			sim.dispose()
 		first[w] = [sum, hide]
@@ -138,3 +140,38 @@ func _link() -> void:
 	_check(gone and sim.diverted and sim.squads[0].order == Squad.Order.WITHDRAW, "另一條戰線告急，可以分兵")
 	_check(spread > 5000.0, "正規軍分散在 %.1f 公里寬的戰線上交火" % (spread / 1000.0))
 	sim.dispose()
+
+
+## 敵方王牌要在友軍裡大開殺戒，但所有王牌被打下來都活著
+func _slaughter() -> void:
+	var rows := []
+	var dead := 0
+	for n: int in Campaign.BOSSES.keys() + [-22]:
+		var prey := 0
+		for s in 2:
+			var m := Mission.new()
+			m.defend = true
+			m.kind = Theater.Kind.AIR_RAID
+			m.cap = 2
+			m.reserve = 0
+			m.allies = 12
+			m.foes = 8
+			if n > 0 or n == 0:
+				m.boss = n
+			else:
+				m.shadows = [22]
+			var r := _run(m, [1, 0, 0, 0], s, 120.0)
+			prey += r[0].squads[1].members[0].prey
+			for f: Fighter in r[0].fighters:
+				dead += int(BattleSim.is_ace(f) and f.fate == Fighter.Fate.KIA)
+			r[0].dispose()
+		rows.append([n, prey / 2.0])
+	_check(rows.all(func(x: Array) -> bool: return x[1] >= 2.0) and dead == 0, "王牌兩分鐘內屠殺友軍：" + "、".join(rows.map(func(x: Array) -> String: return "%s %.1f 架" % ["SHADOW 22" if x[0] < 0 else Campaign.BOSSES[x[0]].nick, x[1]])) + "；王牌陣亡 %d" % dead)
+	var c := Campaign.start(3, 1)
+	c.boss_down(2)
+	var out := c.boss_fit(2)
+	c.clock += 24.0 * 9
+	var back := c.boss_fit(2)
+	for i: int in c.provinces(2):
+		c.take(i, 3, true)
+	_check(not out and back and not c.bosses.has(2), "王牌被擊落要養傷、之後會回來；國家滅亡才消失")

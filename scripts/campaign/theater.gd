@@ -188,7 +188,7 @@ static func layout(m: Mission) -> Array:
 			add.call("HELI", -300.0, 400.0)
 			add.call("HELI", 300.0, 500.0)
 		Kind.PUSH:
-			for i in m.tanks:
+			for i in m.tanks + 2:
 				add.call("TANK", (i % 5 - 2) * 130.0, 2550.0 + (i / 5) * 120.0, false, 0, Vector2((i % 5 - 2) * 130.0, -350.0))
 			# 三道防線，由外到內；縱隊要一道一道突破
 			for i in 5:

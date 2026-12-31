@@ -25,7 +25,7 @@ const LINES := {
 	"ace": ["又是那架會收翅膀的戰機，目擊者說牠像燕子", "記者三度求訪 ACE 隊長，只得到一個字：「是。」", "ACE 副隊長受訪：「我只是負責把人帶回來」", "敵軍飛行員證詞：「牠轉彎的時候，風好像停了」"],
 	"shadow": ["SHADOW 的黑影掠過邊境，雷達站全體沉默", "傳說中的 SHADOW 22 再度升空", "軍事專家：SHADOW 的編號不是番號，是排名"],
 	"boss": ["{a}王牌「{p}」擊落數再添一筆", "{a}全國為「{p}」製作紀念郵票", "敵我都脫帽：「{p}」昨日單機掩護友軍撤退"],
-	"boss_down": ["{a}王牌「{p}」遭擊落，舉國默哀", "一個時代結束：「{p}」墜落"],
+	"boss_down": ["{a}王牌「{p}」遭擊落，跳傘獲救", "「{p}」墜落！本人在病床上說：下次不會了"],
 	"rumor": ["線人稱{a}正往{p}附近集結兵力", "旅客目擊大批{a}運兵列車開往{p}方向", "截獲的電報多次提到「{p}」，發信者疑似{a}"],
 	"home": ["麵包價格上漲，主婦排隊到街角", "少年謊報年齡從軍，被奶奶當場帶回", "工廠女工一天縫出三百具降落傘", "電影院停電，觀眾點蠟燭把歌唱完", "動物園的老象拒絕進防空洞", "郵差連續四十天穿越砲擊區送信", "退伍老兵在車站免費幫士兵擦鞋", "小學生寫給飛行員的信塞滿三個郵袋",
 		"燈火管制第一百天，天文迷說從沒看過這麼多星星", "汽水工廠改產燃料桶，飛官抗議", "邊境小鎮的足球賽因空襲中斷，比分二比二", "港口老漁夫：「魚也知道在打仗，都往南邊跑了」"],
@@ -75,7 +75,7 @@ static func daily(c: Campaign) -> void:
 	if r < 0.4:
 		post(c, "home", "home")
 	elif r < 0.55:
-		post(c, "ace", "ace" if c.rng.randf() < 0.65 or c.shadows.is_empty() else "shadow")
+		post(c, "ace", "ace" if c.rng.randf() < 0.65 or c.shadows_fit().is_empty() else "shadow")
 	elif r < 0.68 and not c.bosses.is_empty():
 		var n: int = c.bosses[c.rng.randi() % c.bosses.size()]
 		post(c, "ace", "boss", n, -1, Campaign.BOSSES[n].nick)

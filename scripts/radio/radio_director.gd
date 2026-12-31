@@ -30,6 +30,7 @@ var _last_said := {}      ## 事件+人 -> 時間
 var _recent: Array[String] = []
 var _next_chatter := 14.0
 var _next_taunt := 13.0    ## 下次敵人在公頻喊話的時間
+var _next_muse := 3.0
 var _next_war := 18.0      ## 下次地面、艦隊或友軍插話的時間
 var _last_plan := -20.0
 var _next_ask := 9.0       ## 下次有人向沉默隊長問話的時間
@@ -122,6 +123,11 @@ func update(dt: float) -> void:
 	if clock > _next_war and sim.result == BattleSim.Result.ONGOING:
 		_next_war = clock + randf_range(13.0, 20.0)
 		_side_talk()
+	if clock > _next_muse and sim.result == BattleSim.Result.ONGOING and not sim.done and not sim.is_duel:
+		_next_muse = clock + randf_range(24.0, 36.0)
+		var ours := sim.team_flying(0).size()
+		var foes := sim.team_flying(1).size()
+		_muse("start" if clock < 12.0 else ("losing" if foes * 2 < ours else ("winning" if ours * 2 < foes else "calm")), "", 3)
 	if clock > _next_taunt and sim.result == BattleSim.Result.ONGOING and not sim.done:
 		_next_taunt = clock + randf_range(20.0, 30.0)
 		_taunt()
@@ -188,12 +194,19 @@ func _echo(text: String, prio: int, delay: float) -> void:
 func _war(type: String, e: Dictionary) -> void:
 	match type:
 		"enemy_plan":
-			if clock - _last_plan < 9.0 or not WarLines.COMMAND.has(e.plan) or clock < 8.0:
+			var urgent: bool = e.plan in [Squad.Plan.PULL_OUT, Squad.Plan.SCREEN, Squad.Plan.PIN, Squad.Plan.STANDBY]
+			if clock - _last_plan < (4.5 if urgent else 7.5) or not WarLines.COMMAND.has(e.plan) or clock < 5.0:
 				return
 			_last_plan = clock
 			var fill := func(l: String) -> String:
 				return l.replace("{s}", e.squad.name).replace("{g}", e.group if e.group != "" else "他們").replace("{p}", sim.mission.base_name)
-			_push("敵軍指揮官", "", "enemy", fill.call(_fresh(WarLines.COMMAND[e.plan])), 4, 6.0, 0.0)
+			var order: String = fill.call(_fresh(WarLines.COMMAND[e.plan]))
+			if e.avoid != "":
+				order += _fresh(WarLines.AVOID).replace("{a}", e.avoid)
+			_push("敵軍指揮官", "", "enemy", order, 5, 8.0, 0.0)
+			var chief: Fighter = e.squad.leader()
+			if randf() < 0.55:
+				_push(chief.callsign if chief else e.squad.name, "", "enemy", fill.call(_fresh(WarLines.COPY[e.plan])), 4, 7.0, 0.4)
 			if WarLines.READ.has(e.plan) and randf() < 0.6:
 				_echo(fill.call(_fresh(WarLines.READ[e.plan])), 3, 1.5)
 		"twist":
@@ -202,6 +215,7 @@ func _war(type: String, e: Dictionary) -> void:
 			_echo(_fresh(set_.slice(1)), 5, 1.0)
 		"boss_in":
 			_push("王牌" + e.name, "", "enemy", _fresh(EnemyLines.BOSS[e.id]["in"]), 7, 9.0, 0.0)
+			_muse("boss", e.name, 5)
 			_push(TOWER, "", "tower", "確認敵方王牌「%s」！小心應付！" % e.name, 6, 9.0, 0.5)
 		"wave":
 			if e.team == 0:
@@ -210,6 +224,20 @@ func _war(type: String, e: Dictionary) -> void:
 				_push(TOWER, "", "tower", "注意，敵軍增援從%s方向接近！" % e.from, 6, 8.0, 0.0)
 		"front_call":
 			_push(TOWER, "", "tower", "%s戰線同時遭到攻擊！能不能分一隊過去？" % e.name, 7, 9.0, 0.0)
+		"slaughter":
+			_push("友軍", "", "care", _fresh(WarLines.SLAUGHTER).replace("{n}", e.who.callsign).replace("{c}", str(e.count)), 6, 7.0, 0.0)
+			var pal: Fighter = sim._any_ally(null)
+			if pal and not pal.quiet:
+				_push(pal.callsign, pal.nick, pal.persona, _fresh(WarLines.AVENGE), 4, 7.0, 0.6)
+		"eject":
+			if e.who.wind:
+				_muse("ace_down", "", 6)
+		"asset_down":
+			_muse("asset", Ground.TYPES[e.kind][0], 5)
+			_push(TOWER, "", "tower", e.text, 7, 8.0, 0.0)
+		"shielded":
+			if e.told:
+				_push(TOWER, "", "tower", "飛彈被攔截！先拆掉反飛彈的，不然打不進去！", 7, 8.0, 0.0)
 		"rearm", "rearmed":
 			if e.who and not e.who.quiet:
 				_push(e.who.callsign, e.who.nick, e.who.persona, _fresh(WarLines.REARM if type == "rearm" else WarLines.REARMED), 4, 6.0, 0.0)
@@ -362,6 +390,11 @@ func _say(type: String, f: Fighter, e: Dictionary) -> void:
 	_last_said[key] = clock
 	# 有人陣亡後，留一段沉默再讓隊友開口
 	_push(f.callsign, f.nick, f.persona, text, rule[0], rule[2], 3.2 if type == "ally_kia" else 0.0)
+
+
+## 敵軍指揮官自己說話
+func _muse(key: String, thing: String, prio: int) -> void:
+	_push("敵軍指揮官", "", "enemy", _fresh(WarLines.MUSING[key]).replace("{g}", thing), prio, 7.0, 0.3)
 
 
 func _push(who: String, nick: String, persona: String, text: String, prio: int, keep: float, delay: float) -> void:

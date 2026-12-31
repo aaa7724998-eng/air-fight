@@ -43,6 +43,10 @@ var _map := Rect2()
 var _t := 0.0
 var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
 var campaign_seen: Campaign
+var _was: Array = []           ## 上一小時各省 [是否我方, 兵力或戰線]
+var _lit := {}                 ## 亮燈的省份 -> 顏色
+var _lit_t := {}
+var _light_hour := -1
 var _known: Array[int] = []     ## 上次畫出來的歸屬，用來找出易主的省份
 var _seen_alerts := 0
 var _seen_offers := 0
@@ -400,6 +404,32 @@ func _draw_war(dt: float) -> void:
 		_fx.draw_unit(MapFx.along(spot(t.a), spot(t.b), k, 0.08), unit, Campaign.NATIONS[t.n].color.lightened(0.15), spot(t.a).direction_to(spot(t.b)), false, 0.5)
 	for a: Dictionary in c.alerts:
 		_fx.draw_ping(spot(a.to), Hud.FOE)
+	_lights(dt)
+
+
+## 戰況燈：我方部隊傷亡亮藍燈，敵方陣地被我方攻破亮紅燈
+func _lights(dt: float) -> void:
+	var c := campaign
+	for i in c.owner.size():
+		var mine := c.mine(i)
+		var now: float = c.forces[0][i] + c.forces[1][i] + c.forces[2][i] if mine else c.siege[i]
+		if _was.size() == c.owner.size() and _was[i][0] == mine:
+			var d: float = now - _was[i][1]
+			if mine and d < -0.03 and c.siege_by[i] >= 0 and c.siege_by[i] != c.nation:
+				_lit[i] = Hud.LOSS
+				_lit_t[i] = 1.6
+			elif not mine and c.siege_by[i] == c.nation and int(now) > int(_was[i][1]):
+				_lit[i] = Hud.STRUCK
+				_lit_t[i] = 4.0
+	if int(c.clock) != _light_hour or _was.is_empty():
+		_light_hour = int(c.clock)
+		_was = range(c.owner.size()).map(func(i: int) -> Array: return [c.mine(i), c.forces[0][i] + c.forces[1][i] + c.forces[2][i] if c.mine(i) else c.siege[i]])
+	for i: int in _lit_t.keys():
+		_lit_t[i] -= dt
+		if _lit_t[i] <= 0.0:
+			_lit_t.erase(i)
+		else:
+			_fx.draw_ping(spot(i), _lit[i])
 
 
 func _draw_province(i: int) -> void:
@@ -727,6 +757,9 @@ func _enemy(v: VBoxContainer) -> void:
 		return
 	var m := c.attack_mission(sel)
 	_label(v, "推進 %d/%d　%s（%s）\n精銳 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], m.seen("cap") + m.seen("reserve"), Mission.TIERS[m.tier][0], m.pilots(), m.seen("sam"), m.seen("aaa")], 19)
+	var first := Theater.assets(m)
+	if not first.is_empty():
+		_label(v, "先打：" + "、".join(first.map(func(k: String) -> String: return Ground.TYPES[k][0])), 19, Hud.FOE)
 	if m.shadow_text() != "":
 		_label(v, "確認 %s" % m.shadow_text(), 19, Hud.FOE)
 	if m.boss >= 0:
@@ -905,7 +938,7 @@ func _finale(v: VBoxContainer, own: int) -> void:
 	var c := campaign
 	if own == 0:
 		_label(v, "國家滅亡", 40, Hud.FOE)
-		_label(v, "撐了 %d 天。最後一座機場失守，聯隊各自飛向流亡。" % c.day(), 22)
+		_label(v, "撐了 %d 天。最後一座機場失守，ACE 隊與王國一同走入歷史。" % c.day(), 22)
 		_gap(v)
 		_button(v, "重新開始", BLUE, func() -> void:
 			Campaign.erase()
