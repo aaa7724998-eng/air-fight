@@ -127,6 +127,7 @@ func update(dt: float) -> void:
 		var f: Fighter = best.reply[0]
 		if f.flying() and best.reply[1] != "":
 			_push(f.callsign, f.nick, f.persona, best.reply[1], 5, 5.0, 0.0)
+			_queue.back().prio = 9        # 緊接著說，誰都不能插隊
 			if best.reply.size() > 2:
 				_queue.back()["reply"] = best.reply[2]
 

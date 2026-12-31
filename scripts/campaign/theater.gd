@@ -39,6 +39,18 @@ static func kind(place: int) -> Kind:
 	return Kind.AIRFIELD if place < 0 else PLACES[place][1]
 
 
+## 推進到第幾階段打什麼仗： [地形, 類型]。最後一階段固定是這個省份的主戰場，前面依地理位置輪替
+const COAST := [["sea", Kind.FLEET], ["isles", Kind.RAILGUN], ["bay", Kind.PORT], ["isles", Kind.AIRFIELD], ["bay", Kind.MISSILE]]
+const INLAND := [["plain", Kind.PUSH], ["valley", Kind.CONVOY], ["mesa", Kind.AIRFIELD], ["mountain", Kind.MISSILE], ["plain", Kind.AIRFIELD], ["valley", Kind.RAILGUN]]
+
+
+static func stage(place: int, n: int, total: int) -> Array:
+	if n >= total - 1:
+		return PLACES[place]
+	var pool := (COAST if style(place) in ["isles", "sea", "bay"] else INLAND).filter(func(f: Array) -> bool: return f[1] != kind(place))
+	return pool[(absi(hash([place, 31])) + n) % pool.size()]
+
+
 ## 防守戰的類型：臨海的地方會遇到登陸，內陸會遇到裝甲部隊，到處都可能有空襲和無人機
 static func defence(place: int, turn: int) -> Kind:
 	if turn <= 4:
@@ -118,7 +130,7 @@ static func layout(m: Mission) -> Array:
 		Kind.DRONES:
 			for i in 14:
 				add.call("DRONE", (i % 7 - 3) * 170.0, 6300.0 + (i / 7) * 800.0, true, 1, Vector2((i % 7 - 3) * 60.0, 0.0))
-	if m.kind == Kind.ARMOR and style(m.place) == "valley":      # 谷地是東西向，戰車沿著谷底來
+	if m.kind == Kind.ARMOR and m.style == "valley":      # 谷地是東西向，戰車沿著谷底來
 		for d: Array in out:
 			d[1] = Vector2(-d[1].y, d[1].x)
 			d[4] = Vector2(-d[4].y, d[4].x)

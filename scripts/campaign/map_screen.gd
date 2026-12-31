@@ -188,6 +188,12 @@ func _draw_over() -> void:
 		elif p.landmark != "":
 			_over.draw_colored_polygon([at + Vector2(0, -26), at + Vector2(8, -12), at + Vector2(-8, -12)], Color(1, 1, 1, 0.85))
 		_text(at + Vector2(0, 6), p.name, 19 if p.capital else 17, Color.WHITE if i == sel or hot or campaign == null else Color(1, 1, 1, 0.82))
+		if campaign and campaign.siege[i] > 0:       # 推進進度條
+			var total := campaign.depth(i)
+			for k in total:
+				var bar := Rect2(at + Vector2((k - total * 0.5) * 12.0 + 1.0, 23), Vector2(10, 5))
+				_over.draw_rect(bar.grow(1.0), Color(0, 0, 0, 0.6))
+				_over.draw_rect(bar, Campaign.NATIONS[campaign.siege_by[i]].color.lightened(0.3) if k < campaign.siege[i] else Color(1, 1, 1, 0.25))
 		if campaign and not campaign.mine(i):        # 駐軍小隊數
 			var n := campaign.garrison[i]
 			for k in n:
@@ -349,7 +355,7 @@ func _state_panel(v: VBoxContainer) -> void:
 	elif sel >= 0:
 		_province(v)
 	else:
-		_label(v, "點閃爍的敵國省份來擬定作戰。\n打下來，它就是你的。", 21, Color(1, 1, 1, 0.75))
+		_label(v, "點閃爍的敵國省份來擬定作戰。\n一階段一階段推進，全部攻破就能拿下。", 21, Color(1, 1, 1, 0.75))
 	_gap(v)
 	for s: String in c.news.slice(-5):
 		_label(v, s, 18, Color(1, 1, 1, 0.62))
@@ -391,11 +397,11 @@ func _province(v: VBoxContainer) -> void:
 		_label(v, "我方領土。" + ("與敵國接壤。" if c.is_border(sel) else ""), 21, Color(1, 1, 1, 0.75))
 		return
 	var m := c.attack_mission(sel)
-	_label(v, "%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.title(), Theater.STYLE_NAMES[Theater.style(sel)], c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
+	_label(v, "推進 %d/%d　下一階段：%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
 	if not m.shadows.is_empty():
 		_label(v, "確認 %s" % m.shadow_text(), 21, Hud.FOE)
 	if p.capital and p.nation == c.owner[sel]:
-		_label(v, "攻下首都，接壤的部分省份會跟著歸順。", 19, GOLD)
+		_label(v, "攻下首都，接壤的省份會軍心動搖，各讓出一個階段。", 19, GOLD)
 	if c.can_attack(sel):
 		var target := sel
 		_button(v, "擬定作戰", RED, func() -> void: attack_requested.emit(target))

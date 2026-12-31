@@ -13,6 +13,8 @@ var skill := 0.55
 var sam := 1
 var aaa := 2
 var kind := Theater.Kind.AIRFIELD
+var style := ""           ## 這場的地形；空白 = 省份原本的地形
+var stage := 0            ## 推進到第幾階段，換階段就換一張地圖
 var defend := false       ## 防衛戰：沒有機場可打，把來犯的敵機趕走
 var foe := ""             ## 敵國名稱
 var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶

@@ -58,10 +58,10 @@ func _new_battle() -> void:
 		view.queue_free()
 		hud.queue_free()
 		sim.dispose()
-	var land := "%d/%d" % [mission.place, mission.climate]
+	var land := "%d/%d/%s/%d" % [mission.place, mission.climate, mission.style, mission.stage]
 	if land != _land:
 		_land = land
-		Terrain.prepare(mission.place)
+		Terrain.prepare(mission.place, mission.style, mission.stage)
 		if _world:
 			_world.queue_free()
 		_world = World.new(mission.climate)
@@ -219,7 +219,8 @@ func _lineup() -> Array:
 func _show_briefing() -> void:
 	var v := _open_panel(0.72)
 	v.add_theme_constant_override("separation", 12)
-	_label(v, "%s：%s" % [mission.base_name, mission.title()], 44)
+	var step := "（第 %d/%d 階段）" % [mission.stage + 1, campaign.depth(target)] if campaign and not mission.defend else ""
+	_label(v, "%s：%s%s" % [mission.base_name, mission.title(), step], 44)
 	_label(v, mission.help(), 23, WARN_TEXT)
 	var tier: String = Mission.TIERS[mission.tier][0]
 	if mission.defend:
@@ -375,6 +376,11 @@ func _settle(won: bool) -> void:
 	campaign.save()
 
 
+## 打贏這場就能拿下省份
+func _last_stage() -> bool:
+	return mission.stage + 1 >= campaign.depth(target)
+
+
 func _show_result() -> void:
 	var v := _open_panel(0.78)
 	v.add_theme_constant_override("separation", 14)
@@ -383,7 +389,7 @@ func _show_result() -> void:
 	var dead: int = count.call(Fighter.Fate.KIA)
 	var lost: int = dead + count.call(Fighter.Fate.EJECTED)
 	var won := sim.result == BattleSim.Result.WIN
-	var title := "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign else "%s任務達成") % mission.base_name
+	var title := "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign and _last_stage() else "%s任務達成") % mission.base_name
 	if sim.failure != "":
 		title = sim.failure + "，任務失敗"
 	elif sim.result == BattleSim.Result.DRAW:
@@ -414,10 +420,12 @@ func _show_result() -> void:
 	_label(v, "所有人都活著回來了。" if dead == 0 else "有 %d 個座位空了。" % dead, 27, WARN_TEXT)
 	if campaign:
 		var cost := lost * Campaign.PLANE_COST
-		if won and not mission.defend:
+		if won and not mission.defend and not _last_stage():
+			_label(v, "戰線向前推進：%s第 %d/%d 階段。" % [mission.base_name, mission.stage + 1, campaign.depth(target)], 27, Hud.GOOD)
+		elif won and not mission.defend:
 			_label(v, "%s併入我國領土，週收入 +%d。" % [mission.base_name, Campaign.info(target).value * 6], 27, Hud.GOOD)
 		elif mission.defend and not won:
-			_label(v, "%s失守。" % mission.base_name, 27, Hud.FOE)
+			_label(v, ("%s失守。" if campaign.progress(campaign.threat.to, campaign.owner[campaign.threat.from]) + 1 >= Campaign.HOME_DEPTH else "%s的外圍陣地失守，再輸一次就會丟掉這個省份。") % mission.base_name, 27, Hud.FOE)
 		if cost > 0:
 			_label(v, "補充飛機需要 %d，不足時缺額的小隊無法出擊。" % cost, 22, Color(1, 1, 1, 0.7))
 		_button(_row(v), "回到世界地圖", func() -> void:

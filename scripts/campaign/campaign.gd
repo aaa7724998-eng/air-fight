@@ -24,10 +24,15 @@ const REINFORCE := 0.09         ## 各國每週依產值增加的駐軍
 const PLANE_COST := 30          ## 補一架飛機
 const GEARS := [1.0, 1.08, 1.16, 1.25]
 const GEAR_NAMES := ["標準型", "改良型", "強化型", "王牌型"]
-const GEAR_COST := [250, 500, 900]
+const GEAR_COST := [500, 1300, 3000]
 const SQUADS := 4               ## 三支可招募的小隊，加上 ACE 隊（BattleSim.ACE_SQUAD）
-const HIRE_COST := [200, 350, 500]
-const ACE_WINS := [0, 2, 4, 6]  ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
+const HIRE_COST := [350, 800, 1600]
+## 領土推進：一個省份要連打好幾個階段才拿得下來，每階段戰場不同
+const DEPTH := 3
+const CAPITAL_DEPTH := 6
+const HOME_DEPTH := 2           ## 敵人攻破我方省份需要的次數
+const RECOVER := 6              ## 幾週沒人進攻，守方就收復一個階段
+const ACE_WINS := [0, 3, 7, 12] ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
 const SHADOW_HOME := 1          ## SHADOW 屬於格拉姆；玩家自己選格拉姆時，他們叛逃到伏洛斯
 ## 每隊四個連號：22~25、34~37……
 const SHADOWS := [22, 34, 54, 101, 211, 305, 452]
@@ -40,6 +45,9 @@ var owner: Array[int] = []
 var shadows: Array[int] = []    ## 還在服役的 SHADOW 編隊（起始編號），全滅就除名
 var garrison: Array[int] = []   ## 駐守的戰機小隊數
 var pool: Array[float] = []     ## 各國累積中的增援
+var siege: Array[int] = []      ## 各省已被攻破的階段數
+var siege_by: Array[int] = []   ## 正在推進的國家，-1 = 沒有
+var siege_at: Array[int] = []   ## 最後一次推進是第幾週
 var gear: Array[int] = [0, 0, 0, 0]
 var hired: Array[int] = [0, 0, 0, 1]
 var wins := 0                   ## 進攻和防守打贏的場數
@@ -61,6 +69,7 @@ static func start(player: int, game_seed: int = -1) -> Campaign:
 		var p: Dictionary = WorldData.PROVINCES[i]
 		c.owner.append(p.nation)
 		c.garrison.append(4 if p.capital else 1)
+		c._clear_siege()
 	for i in c.owner.size():
 		if not WorldData.PROVINCES[i].capital and c.is_border(i) and c.rng.randf() < 0.7:
 			c.garrison[i] = 2
@@ -96,6 +105,49 @@ func can_attack(i: int) -> bool:
 	return threat.is_empty() and not mine(i) and info(i).near.any(mine)
 
 
+## 要攻破幾個階段才會易主
+func depth(i: int) -> int:
+	if mine(i):
+		return HOME_DEPTH
+	return CAPITAL_DEPTH if info(i).capital else DEPTH
+
+
+## 某國在這個省份已推進幾個階段
+func progress(i: int, by: int) -> int:
+	return siege[i] if siege_by[i] == by else 0
+
+
+func _clear_siege() -> void:
+	siege.append(0)
+	siege_by.append(-1)
+	siege_at.append(0)
+
+
+## 推進一個階段；攻破最後一個階段才會易主，回傳是否拿下
+func _advance(i: int, by: int, by_hand: bool) -> bool:
+	siege[i] = progress(i, by) + 1
+	siege_by[i] = by
+	siege_at[i] = turn
+	if siege[i] >= depth(i):
+		_transfer(i, by, by_hand)
+		return true
+	if by_hand:
+		news.append("%s在%s推進到第 %d 階段（共 %d）。" % [NATIONS[by].short, info(i).name, siege[i], depth(i)])
+	return false
+
+
+## 太久沒有進攻，守方會把失地一段段收回去
+func _recover() -> void:
+	for i in owner.size():
+		if siege[i] > 0 and turn - siege_at[i] >= RECOVER:
+			siege[i] -= 1
+			siege_at[i] = turn
+			if siege_by[i] == nation:
+				news.append("%s收復了%s的部分陣地。" % [NATIONS[owner[i]].short, info(i).name])
+			if siege[i] == 0:
+				siege_by[i] = -1
+
+
 func shadow_nation() -> int:
 	return SHADOW_HOME if nation != SHADOW_HOME else 2
 
@@ -105,14 +157,14 @@ func _shadows_at(i: int, squads: int, attacking := false) -> Array:
 	if owner[i] != shadow_nation() or shadows.is_empty():
 		return []
 	var r := RandomNumberGenerator.new()
-	r.seed = hash([i, turn / 4, attacking, 91])      # 同一地點每四週換防一次
+	r.seed = hash([i, turn / 8, attacking, 91])      # 同一地點每八週換防一次
 	var by_rank := shadows.duplicate()
 	by_rank.sort()
 	if info(i).capital and not attacking:
 		return by_rank.slice(0, mini(2, squads))
 	if r.randf() > 0.65:
 		return []
-	var from := maxi(0, by_rank.size() - 4 - turn / 4)
+	var from := maxi(0, by_rank.size() - 3 - turn / 20)
 	return [by_rank[from + r.randi() % (by_rank.size() - from)]]
 
 
@@ -184,7 +236,10 @@ func attack_mission(i: int) -> Mission:
 	if p.landmark != "":
 		m.sam += 1
 	m.shadows = _shadows_at(i, garrison[i])
-	m.kind = Theater.kind(i)
+	m.stage = progress(i, nation)
+	var field := Theater.stage(i, m.stage, depth(i))
+	m.style = field[0]
+	m.kind = field[1]
 	return m
 
 
@@ -211,7 +266,7 @@ func defend_mission() -> Mission:
 
 ## 戰爭越久，各國飛行員越老練
 func _skill(n: int) -> float:
-	return minf(NATIONS[n].skill + turn * 0.004, 0.7)
+	return minf(NATIONS[n].skill + turn * 0.0012, 0.72)
 
 
 # ---------------------------------------------------------------- 玩家行動
@@ -245,7 +300,7 @@ func upgrade(squad: int) -> bool:
 func finish_attack(i: int, won: bool, downed: int, losses: Array) -> void:
 	_take_losses(losses)
 	if won:
-		_transfer(i, nation, true)
+		_advance(i, nation, true)
 		_win()
 	else:
 		garrison[i] = maxi(1, garrison[i] - downed / 4)
@@ -258,10 +313,11 @@ func finish_defence(held: bool, losses: Array, fought := true) -> void:
 	if held:
 		news.append("%s守住了。" % info(threat.to).name)
 		garrison[from] = maxi(1, garrison[from] - 1)
+		siege[threat.to] = maxi(0, siege[threat.to] - 1)      # 守住就把陣地搶回來
 		if fought:
 			_win()
 	else:
-		_transfer(threat.to, owner[from], true)
+		_advance(threat.to, owner[from], true)
 	threat = {}
 
 
@@ -286,6 +342,7 @@ func rest() -> void:
 func end_turn() -> void:
 	turn += 1
 	news.clear()
+	_recover()
 	funds += income(nation)
 	for i in SQUADS:
 		while lost[i] > 0 and funds >= PLANE_COST:
@@ -344,7 +401,7 @@ func _act(n: int) -> void:
 		+ (NATIONS[n].tier - NATIONS[owner[to]].tier) * 0.08 - (0.15 if info(to).capital else 0.0), 0.08, 0.8)
 	garrison[best.from] -= 1
 	if rng.randf() < odds:
-		_transfer(to, n, false)
+		_advance(to, n, false)
 	else:
 		garrison[to] = maxi(1, garrison[to] - 1)
 
@@ -358,16 +415,15 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 	var from := owner[i]
 	owner[i] = to
 	garrison[i] = 1
+	siege[i] = 0
+	siege_by[i] = -1
 	news.append("%s攻佔%s的%s。" % [NATIONS[to].short, NATIONS[from].short, info(i).name])
-	# 首都陷落：一半的剩餘省份歸順，其餘繼續抵抗
+	# 首都陷落：接壤的省份軍心動搖，各讓出一個階段
 	if info(i).capital and info(i).nation == from:
-		var rest_of := provinces(from).filter(func(j: int) -> bool: return info(j).near.any(func(k: int) -> bool: return owner[k] == to))
-		var taken := rest_of.slice(0, ceili(rest_of.size() / 2.0))
-		for j: int in taken:
-			owner[j] = to
-			garrison[j] = 1
-		if by_hand or not taken.is_empty():
-			news.append("%s首都陷落，%d 個省份歸順%s。" % [NATIONS[from].short, taken.size(), NATIONS[to].short])
+		for j: int in info(i).near:
+			if owner[j] == from and progress(j, to) + 1 < depth(j):
+				_advance(j, to, false)
+		news.append("%s首都陷落，周圍的省份軍心動搖。" % NATIONS[from].short)
 	if provinces(from).is_empty():
 		news.append("%s滅亡。" % NATIONS[from].name)
 
@@ -378,7 +434,7 @@ func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
-			"pool": pool, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
+			"pool": pool, "siege": siege, "siege_by": siege_by, "siege_at": siege_at, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
 static func has_save() -> bool:
@@ -408,6 +464,12 @@ static func load_save() -> Campaign:
 		c.set(k, a)
 	for x: float in d.pool:
 		c.pool.append(x)
+	for i in WorldData.PROVINCES.size():
+		c._clear_siege()
+		if d.has("siege"):
+			c.siege[i] = int(d.siege[i])
+			c.siege_by[i] = int(d.siege_by[i])
+			c.siege_at[i] = int(d.siege_at[i])
 	for k: String in d.threat:
 		c.threat[k] = int(d.threat[k])
 	for s: String in d.news:
