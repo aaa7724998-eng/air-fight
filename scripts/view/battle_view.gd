@@ -26,6 +26,12 @@ var _gun_t := 0.0
 var _clock := 0.0
 
 
+## 顏色跟著個性走，任何小隊都看得出誰是菜鳥、誰是狂人
+static func accent(f: Fighter) -> Color:
+	var i := ["vet", "rookie", "ace", "care"].find(f.persona)
+	return ACCENTS[i] if i >= 0 else Color("ff6b5a")
+
+
 func setup(battle: BattleSim, sound: Sfx) -> void:
 	sim = battle
 	sfx = sound
@@ -42,7 +48,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	for f in sim.fighters:
 		var enemy := f.team == 1
 		var mi := MeshInstance3D.new()
-		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else ACCENTS[f.slot])
+		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f))
 		mi.scale = Vector3.ONE * PLANE_SCALE
 		var burner := MeshInstance3D.new()
 		var cone := CylinderMesh.new()

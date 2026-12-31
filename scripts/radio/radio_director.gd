@@ -9,9 +9,11 @@ const TOWER := "高塔"
 const RULES := {
 	"start": [2, 0.0, 8.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
 	"saved": [4, 0.0, 9.0], "tailed": [1, 16.0, 2.5], "missile_in": [1, 14.0, 1.5], "hit": [2, 8.0, 3.0],
-	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_focus": [5, 0.0, 5.0], "ack_cover": [5, 0.0, 5.0],
-	"covered": [2, 0.0, 5.0], "refuse_cover": [4, 0.0, 6.0], "ack_retreat": [5, 0.0, 6.0],
-	"refuse_retreat": [5, 0.0, 6.0], "withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
+	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_attack": [5, 0.0, 5.0], "ack_support": [5, 0.0, 5.0],
+	"ack_withdraw": [5, 0.0, 6.0], "refuse_support": [5, 0.0, 6.0], "refuse_withdraw": [5, 0.0, 6.0],
+	"supported": [3, 0.0, 7.0], "order_done": [4, 0.0, 8.0], "take_lead": [6, 0.0, 9.0],
+	"lead_cover": [3, 8.0, 3.0], "lead_home": [4, 0.0, 5.0], "ack_retreat": [3, 0.0, 6.0],
+	 "withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
 	"eject": [6, 0.0, 9.0], "kia": [6, 0.0, 9.0], "ally_eject": [5, 0.0, 12.0], "ally_kia": [5, 0.0, 14.0],
 	"alone": [4, 0.0, 14.0], "last_enemy": [2, 0.0, 6.0], "win": [7, 0.0, 30.0], "draw": [7, 0.0, 30.0],
 	"guns": [2, 9.0, 1.2], "low_energy": [0, 30.0, 2.0],
@@ -35,15 +37,14 @@ func _init(battle: BattleSim) -> void:
 func handle(e: Dictionary) -> void:
 	var type: String = e.type
 	if type == "order":
-		var name: String = e.target.callsign
-		var text: String = ["全隊，集火%s！", "掩護%s！", "%s，立刻脫離！"][e.order] % name
+		var text: String = ["", "%s，攻擊%s隊！" % [e.squad, e.group], "%s，去支援%s！" % [e.squad, e.group],
+			"%s全隊，脫離戰區！" % e.squad][e.order]
 		_push(TOWER, "", "tower", text, 8, 4.0, 0.0)
 		return
 	if type == "start":
-		# 開場固定兩人報到，避免一口氣講四句
-		var a := randi() % sim.team_flying(0).size()
-		_say("start", sim.fighters[a], e)
-		_say("start", sim.fighters[(a + 1 + randi() % (sim.team_flying(0).size() - 1)) % sim.team_flying(0).size()], e)
+		for sq in sim.squads:      # 每個小隊的隊長報到
+			if sq.team == 0 and sq.index < 2:
+				_say("start", sq.members[0], e)
 		return
 	if type == "lose":
 		_push(TOWER, "", "tower", "……全隊請回答。任何人，請回答。", 7, 30.0, 2.0)
@@ -110,6 +111,8 @@ func pick(type: String, f: Fighter, e: Dictionary) -> String:
 	var plain: Array[String] = []
 	var special: Array[String] = []
 	for l: Variant in lines:
+		if f.squad.index != 0 and _named(l if l is String else l[1]):
+			continue
 		if l is String:
 			plain.append(l)
 		elif _match(l[0], f, other):
@@ -127,8 +130,13 @@ func pick(type: String, f: Fighter, e: Dictionary) -> String:
 	if _recent.size() > 30:
 		_recent.pop_front()
 	var t: Fighter = e.get("target")
+	raw = raw.replace("{g}", e.get("group", ""))
 	raw = _fill(_fill(raw, "{me}", f.callsign), "{n}", other.nick if other else "兄弟")
 	return _fill(_fill(raw, "{t}", t.callsign if t else "敵機"), "{o}", other.callsign if other else "隊友")
+
+
+func _named(text: String) -> bool:
+	return "隊長" in text or BattleSim.ROSTER[0].any(func(p: Dictionary) -> bool: return p.nick in text)
 
 
 ## 代入名字。名字結尾是中文時，去掉台詞裡的排版空格
@@ -151,11 +159,11 @@ func _match(cond: String, f: Fighter, other: Fighter) -> bool:
 		elif c == "owed":
 			ok = other != null and f.saved_by == other
 		elif c == "few":
-			ok = sim.team_flying(0).size() <= 2
+			ok = f.squad.active().size() <= 2
 		elif c.begins_with("up:"):
-			ok = sim.team_flying(0).any(func(a: Fighter) -> bool: return a != f and a.persona == c.substr(3))
+			ok = f.squad.active().any(func(a: Fighter) -> bool: return a != f and a.persona == c.substr(3))
 		elif c.begins_with("o:"):
-			ok = other != null and other.persona == c.substr(2)
+			ok = other != null and other.persona == c.substr(2) and other.squad == f.squad
 		if not ok:
 			return false
 	return true

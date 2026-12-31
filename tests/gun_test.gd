@@ -10,7 +10,7 @@ func _check(ok: bool, what: String) -> void:
 
 ## 射手在正後方瞄準完美提前點連射 1 秒，目標以 turn（弧度/秒）轉彎，回傳命中率
 func _trial(dist: float, turn: float) -> float:
-	var sim := BattleSim.new(1)
+	var sim := BattleSim.new(1, 0.62, 1)
 	var a := sim.fighters[0]
 	var t := sim.fighters[4]
 	for f in sim.fighters:
@@ -52,7 +52,7 @@ func _init() -> void:
 	var hits := 0
 	var fire := 0.0
 	var total := 0.0
-	for s in 12:
+	for s in 6:
 		var sim := BattleSim.new(s + 300)
 		var last := {}
 		while sim.result == BattleSim.Result.ONGOING:
@@ -69,5 +69,5 @@ func _init() -> void:
 				hits += int(e.type == "gun_hit")
 		last.clear()
 		sim.dispose()
-	print("實戰： 每場 %d 發，命中 %.1f%%，開火佔飛行時間 %.1f%%" % [shots / 12, 100.0 * hits / shots, 100 * fire / total])
+	print("實戰： 每場 %d 發，命中 %.1f%%，開火佔飛行時間 %.1f%%" % [shots / 6, 100.0 * hits / shots, 100 * fire / total])
 	quit(1 if bad else 0)

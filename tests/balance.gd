@@ -27,7 +27,7 @@ func _init() -> void:
 		tally.time += sim.time / n
 		if sim.time < 60.0:
 			tally.short += 1
-		for i in 4:
+		for i in 8:
 			var f := sim.fighters[i]
 			tally.pilot_kills[f.persona] = tally.pilot_kills.get(f.persona, 0) + f.kills
 			if f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]:
@@ -40,24 +40,35 @@ func _init() -> void:
 	quit(1 if tally.bad > 0 else 0)
 
 
-## 模擬一個反應正常的玩家
+## 模擬一個只下小隊命令、反應正常的玩家
 func _command(sim: BattleSim, tally: Dictionary) -> void:
-	if sim.cp < 1.0:
+	if sim.cp < 1.0 or sim.time < 5.0:
 		return
-	var mine := sim.team_flying(0)
-	for f in mine:
-		if f.hp <= 30.0 and mine.size() > 1 and f.in_danger() and sim.give_order(BattleSim.Order.RETREAT, f):
+	var mine := sim.squads.filter(func(q: Squad) -> bool: return q.team == 0 and q.leader() != null)
+	var foes := sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and not q.fighting().is_empty())
+	if foes.is_empty():
+		return
+	# 打殘的敵隊優先，集中兩隊的火力
+	foes.sort_custom(func(a: Squad, b: Squad) -> bool: return _strength(a) < _strength(b))
+	for q: Squad in mine:
+		if _strength(q) < 70.0 and mine.size() > 1 and sim.give_order(Squad.Order.WITHDRAW, q):
 			tally.orders += 1
 			return
-	if sim.ward == null:
-		for f in mine:
-			if f.threat and f.hp < 80.0 and sim.give_order(BattleSim.Order.COVER, f):
-				tally.orders += 1
-				return
-	if sim.focus == null and sim.cp >= 2.0 and sim.time > 8.0:
-		var weak: Fighter
-		for e in sim.team_flying(1):
-			if weak == null or e.hp < weak.hp:
-				weak = e
-		if sim.give_order(BattleSim.Order.FOCUS, weak):
+		var hurt: Squad
+		for o: Squad in mine:
+			var chased := o.fighting().filter(func(f: Fighter) -> bool: return f.threat != null).size()
+			if o != q and chased >= 2 and chased * 2 >= o.fighting().size():
+				hurt = o
+		if hurt and q.boost_t <= 0.0 and sim.give_order(Squad.Order.SUPPORT, q, hurt):
 			tally.orders += 1
+			return
+		if q.boost_t <= 0.0 and sim.give_order(Squad.Order.ATTACK, q, foes[0]):
+			tally.orders += 1
+			return
+
+
+func _strength(q: Squad) -> float:
+	var s := 0.0
+	for f in q.fighting():
+		s += f.hp
+	return s

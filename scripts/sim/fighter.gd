@@ -38,7 +38,10 @@ var prev_basis := Basis.IDENTITY
 
 var state := State.ATTACK
 var target: Fighter
-var ward: Fighter        ## 正在掩護誰
+var ward: Fighter        ## 隊長派我去救誰
+var ward_t := 0.0
+var covered_t := 0.0     ## 有人來救我的剩餘時間
+var squad: Squad
 var threat: Fighter      ## 誰咬住我
 
 var think := 0.0

@@ -1,6 +1,6 @@
 class_name BattleSim
 extends RefCounted
-## 4 對 4 空戰模擬。不依賴場景樹，可以無畫面大量執行來調平衡。
+## 小隊對小隊的空戰模擬。不依賴場景樹，可以無畫面大量執行來調平衡。
 
 const ARENA := 7000.0
 const CEILING := 5500.0
@@ -26,17 +26,16 @@ const GUN_INTERVAL := 0.05
 const GUN_DAMAGE := 1.2
 const HIT_RADIUS := 9.0
 const KIA_CHANCE := 0.08         ## 被擊落時來不及跳傘的機率；陣亡要少見才有份量
-const ORDER_TIME := 15.0
+const BOOST_TIME := 20.0         ## 剛下令後全隊協同加成的時間
 const CP_MAX := 3.0
 const CP_REGEN := 1.0 / 13.0
 
-enum Order { FOCUS, COVER, RETREAT }
 enum Result { ONGOING, WIN, LOSE, DRAW }
 
 const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹"]
 const ENEMY_FLIGHTS := ["赤蠍", "黑蟒", "灰狼"]
 ## 每個小隊的 1~4 號機。nick 是隊友之間私下叫的綽號
-const ROSTER := [
+const ROSTER := [[
 	{"nick": "鐵砧", "persona": "vet", "tag": "老鳥", "skill": 0.62, "evasion": 0.65,
 		"composure": 0.95, "aggression": 0.5, "obedience": 1.0},
 	{"nick": "麻雀", "persona": "rookie", "tag": "菜鳥", "skill": 0.4, "evasion": 0.42,
@@ -45,7 +44,16 @@ const ROSTER := [
 		"composure": 0.75, "aggression": 0.95, "obedience": 0.45},
 	{"nick": "燈塔", "persona": "care", "tag": "老媽子", "skill": 0.52, "evasion": 0.55,
 		"composure": 0.7, "aggression": 0.4, "obedience": 1.0},
-]
+], [
+	{"nick": "野狗", "persona": "ace", "tag": "狂人", "skill": 0.74, "evasion": 0.6,
+		"composure": 0.7, "aggression": 0.9, "obedience": 0.6},
+	{"nick": "郵差", "persona": "care", "tag": "老好人", "skill": 0.55, "evasion": 0.55,
+		"composure": 0.75, "aggression": 0.4, "obedience": 1.0},
+	{"nick": "汽水", "persona": "rookie", "tag": "菜鳥", "skill": 0.45, "evasion": 0.45,
+		"composure": 0.35, "aggression": 0.6, "obedience": 1.0},
+	{"nick": "算盤", "persona": "vet", "tag": "老鳥", "skill": 0.58, "evasion": 0.62,
+		"composure": 0.9, "aggression": 0.45, "obedience": 1.0},
+]]
 
 var rng := RandomNumberGenerator.new()
 var fighters: Array[Fighter] = []
@@ -55,23 +63,27 @@ var events: Array[Dictionary] = []   ## 每步累積，由外部呼叫 drain() �
 var time := 0.0
 var cp := 2.0
 var result := Result.ONGOING
-var focus: Fighter
-var focus_t := 0.0
-var ward: Fighter
-var ward_t := 0.0
+var squads: Array[Squad] = []
 var _mid := 0
 
 
-func _init(battle_seed: int, enemy_skill := 0.55, flights := 1) -> void:
+func _init(battle_seed: int, enemy_skill := 0.62, flights := 2) -> void:
 	rng.seed = battle_seed
 	for team in 2:
 		for g in flights:
+			var sq := Squad.new()
+			sq.team = team
+			sq.index = g
+			sq.name = (ALLY_FLIGHTS if team == 0 else ENEMY_FLIGHTS)[g]
+			squads.append(sq)
 			for i in 4:
 				var f := _spawn(team, g, i, flights)
+				f.squad = sq
+				sq.members.append(f)
 				if team == 0:
 					f.callsign = "%s%d" % [ALLY_FLIGHTS[g], i + 1]
-					for k: String in ROSTER[i]:
-						f.set(k, ROSTER[i][k])
+					for k: String in ROSTER[g % 2][i]:
+						f.set(k, ROSTER[g % 2][i][k])
 				else:
 					f.callsign = "%s%d" % [ENEMY_FLIGHTS[g], i + 1]
 					f.nick = f.callsign
@@ -109,12 +121,17 @@ func dispose() -> void:
 		f.threat = null
 		f.ward = null
 		f.saved_by = null
+		f.squad = null
+	for sq in squads:
+		sq.members.clear()
+		sq.other = null
+		sq.prime = null
+		sq.led_by = null
+	squads.clear()
 	missiles.clear()
 	bullets.clear()
 	events.clear()
 	fighters.clear()
-	focus = null
-	ward = null
 
 
 func drain() -> Array[Dictionary]:
@@ -145,63 +162,102 @@ func incoming(f: Fighter) -> Missile:
 
 # ---------------------------------------------------------------- 指令
 
-func can_order(order: Order, t: Fighter) -> bool:
-	if result != Result.ONGOING or cp < 1.0 or t == null or not t.flying():
+func can_order(order: Squad.Order, sq: Squad, other: Squad = null) -> bool:
+	if result != Result.ONGOING or cp < 1.0 or sq == null or sq.team != 0 or sq.leader() == null:
 		return false
-	if order == Order.FOCUS:
-		return t.team == 1
-	if t.team != 0 or t.state == Fighter.State.RETREAT:
+	if order == Squad.Order.WITHDRAW:
+		return true
+	if other == null or other == sq or other.fighting().is_empty() or (sq.order == order and sq.other == other and sq.boost_t > 0.0):
 		return false
-	return order == Order.RETREAT or team_flying(0).size() > 1
+	return other.team == (1 if order == Squad.Order.ATTACK else 0)
 
 
-## 下令。回傳是否成立；飛行員抗命時會退還指揮點。
-func give_order(order: Order, t: Fighter) -> bool:
-	if not can_order(order, t):
+## 對小隊下令，持續到完成或改令。隊長抗命時退還指揮點並回傳 false。
+func give_order(order: Squad.Order, sq: Squad, other: Squad = null) -> bool:
+	if not can_order(order, sq, other):
+		return false
+	var ldr := sq.leader()
+	var info := {"order": order, "squad": sq.name, "group": other.name if other else sq.name}
+	_emit("order", null, info.duplicate())
+	# 還有戰力時，不服輸的隊長可能不肯去救人或撤退；攻擊命令從不拒絕
+	if order != Squad.Order.ATTACK and sq.fighting().size() > 2 and rng.randf() > ldr.obedience:
+		_emit("refuse_support" if order == Squad.Order.SUPPORT else "refuse_withdraw", ldr, info)
 		return false
 	cp -= 1.0
-	_emit("order", null, {"order": order, "target": t})
-	match order:
-		Order.FOCUS:
-			focus = t
-			focus_t = ORDER_TIME
-			for f in team_flying(0):
-				f.think = 0.0
-			_emit("ack_focus", _any_ally(null), {"target": t})
-		Order.COVER:
-			ward = t
-			ward_t = ORDER_TIME
-			var helpers := team_flying(0).filter(func(f: Fighter) -> bool:
-				return f != t and f.state != Fighter.State.RETREAT)
-			helpers.sort_custom(func(a: Fighter, b: Fighter) -> bool:
-				return a.pos.distance_squared_to(t.pos) < b.pos.distance_squared_to(t.pos))
-			var sent := 0
-			for f: Fighter in helpers:
-				if sent == 2:
-					break
-				if rng.randf() > f.obedience:
-					_emit("refuse_cover", f, {"other": t})
-					continue
-				f.ward = t
-				f.think = 0.0
-				sent += 1
-				if sent == 1:
-					_emit("ack_cover", f, {"other": t})
-			if sent == 0:
-				ward = null
-				cp += 1.0
-			else:
-				t.stress *= 0.5
-				_emit("covered", t)
-		Order.RETREAT:
-			if t.hp > 35.0 and rng.randf() > t.obedience:
-				cp += 1.0
-				_emit("refuse_retreat", t)
-			else:
-				t.state = Fighter.State.RETREAT
-				t.ward = null
-				_emit("ack_retreat", t)
+	sq.order = order
+	sq.other = other
+	sq.boost_t = BOOST_TIME
+	sq.prime = null
+	sq.think = 0.0
+	for f in sq.fighting():
+		f.think = 0.0
+		f.stress *= 0.6
+		if order == Squad.Order.WITHDRAW:
+			f.state = Fighter.State.RETREAT
+	_emit(["", "ack_attack", "ack_support", "ack_withdraw"][order], ldr, info)
+	if order == Squad.Order.SUPPORT:
+		_emit("supported", other.leader(), {"group": sq.name})
 	return true
+
+
+# ---------------------------------------------------------------- 隊長
+
+## 隊長每秒分配一次：指定優先目標、派人救援、叫重傷的隊員回家
+func _lead(sq: Squad, dt: float) -> void:
+	sq.boost_t -= dt
+	var ldr := sq.leader()
+	if ldr == null:
+		return
+	if sq.led_by != ldr:
+		if sq.led_by:
+			_emit("take_lead", ldr, {"other": sq.led_by, "group": sq.name})
+		sq.led_by = ldr
+	if sq.other and sq.other.fighting().is_empty():
+		if sq.order == Squad.Order.ATTACK and not team_flying(1).is_empty():
+			_emit("order_done", ldr, {"group": sq.other.name})
+		sq.order = Squad.Order.NONE
+		sq.other = null
+	sq.think -= dt
+	if sq.think > 0.0 or ldr.panic_t > 0.0:   # 隊長慌了，全隊就沒人指揮
+		return
+	sq.think = 1.0
+	sq.prime = null
+	if sq.order == Squad.Order.ATTACK:
+		for e in sq.other.fighting():
+			if sq.prime == null or e.hp < sq.prime.hp:
+				sq.prime = e
+	var mine := sq.fighting()
+	for f in mine:
+		if f != ldr and f.hp < 30.0 and f.in_danger() and rng.randf() < ldr.composure * (1.0 - ldr.aggression * 0.6) \
+				and rng.randf() < f.obedience:
+			f.state = Fighter.State.RETREAT
+			f.ward = null
+			_emit("lead_home", ldr, {"other": f})
+			_emit("ack_retreat", f)
+			return
+	# 一次處理一個救援；支援命令下優先救對方小隊
+	if mine.any(func(f: Fighter) -> bool: return f.ward != null):
+		return
+	var pool := mine.duplicate()
+	if sq.order == Squad.Order.SUPPORT:
+		pool = sq.other.fighting() + mine
+	for v: Fighter in pool:
+		if v.threat == null or v.covered_t > 0.0 or v.hp > v.max_hp * 0.85:
+			continue
+		if rng.randf() > ldr.composure * (1.0 - ldr.aggression * 0.4):
+			continue
+		var helpers := mine.filter(func(f: Fighter) -> bool: return f != v and f.threat == null)
+		helpers.sort_custom(func(a: Fighter, b: Fighter) -> bool:
+			return a.pos.distance_squared_to(v.pos) < b.pos.distance_squared_to(v.pos))
+		var count := 2 if sq.order == Squad.Order.SUPPORT else 1
+		for h: Fighter in helpers.slice(0, count):
+			h.ward = v
+			h.ward_t = 9.0
+			h.think = 0.0
+			v.covered_t = 9.0
+		if not helpers.is_empty():
+			_emit("lead_cover", ldr if ldr != v else helpers[0], {"other": v})
+		return
 
 
 # ---------------------------------------------------------------- 主迴圈
@@ -211,14 +267,9 @@ func step(dt: float) -> void:
 		return
 	time += dt
 	cp = minf(CP_MAX, cp + CP_REGEN * dt)
-	focus_t -= dt
-	if focus_t <= 0.0 or (focus and not focus.flying()):
-		focus = null
-	ward_t -= dt
-	if ward and (ward_t <= 0.0 or not ward.flying()):
-		ward = null
-		for f in fighters:
-			f.ward = null
+	for sq in squads:
+		if sq.team == 0:
+			_lead(sq, dt)
 	for f in fighters:
 		f.prev_pos = f.pos
 		f.prev_basis = f.basis
@@ -240,6 +291,10 @@ func _update_fighter(f: Fighter, dt: float) -> void:
 	f.panic_t -= dt
 	f.defend_t -= dt
 	f.extend_t -= dt
+	f.covered_t -= dt
+	f.ward_t -= dt
+	if f.ward and (f.ward_t <= 0.0 or not f.ward.flying()):
+		f.ward = null
 	f.stress = maxf(0.0, f.stress - dt * 2.5 * (0.5 + f.composure))
 	f.think -= dt
 	if f.think <= 0.0:
@@ -261,7 +316,7 @@ func _decide(f: Fighter) -> void:
 		if old_threat == null:
 			_emit("tailed", f, {"target": f.threat})
 
-	if f.target == null or not f.target.flying() or rng.randf() < 0.06 or f.ward or (f.team == 1 and ward and f.target == ward) or (f.team == 0 and focus):
+	if f.target == null or not f.target.flying() or rng.randf() < 0.06 or f.ward or (f.team == 1 and f.target.covered_t > 0.0):
 		var t := _pick_target(f)
 		if t != f.target:
 			f.target = t
@@ -288,7 +343,7 @@ func _decide(f: Fighter) -> void:
 	if f.threat and f.threat.firing and f.panic_t <= 0.0 and rng.randf() < 0.35 + f.evasion * 0.6 - f.aggression * 0.2:
 		f.defend_t = maxf(f.defend_t, 1.6)
 		f.jink_t = minf(f.jink_t, rng.randf_range(0.0, 0.7))
-	f.aim_err = Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * (1.0 - f.skill) * 0.03 / (1.6 if focus and f.target == focus else 1.0)
+	f.aim_err = Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * (1.0 - f.skill) * 0.03 / (1.6 if _boosted(f) else 1.0)
 	# 速度耗光時先放掉急轉，把能量補回來
 	if f.speed < LOW_ENERGY and f.extend_t <= 0.0:
 		var close: bool = f.target != null and f.target.pos.distance_to(f.pos) < 700.0 \
@@ -310,12 +365,10 @@ func _on_tail(e: Fighter, f: Fighter) -> bool:
 
 
 func _pick_target(f: Fighter) -> Fighter:
-	if f.team == 0 and focus and f.ward == null:
-		return focus
-	if f.team == 1 and ward and ward == f.target and rng.randf() < 0.5:
+	if f.team == 1 and f.target and f.target.covered_t > 0.0 and rng.randf() < 0.5:
 		# 掩護火力會逼咬尾的敵機轉頭應付
 		for a in team_flying(0):
-			if a.ward and a.target == f and a.pos.distance_to(f.pos) < 2600.0:
+			if a.ward == f.target and a.target == f and a.pos.distance_to(f.pos) < 2600.0:
 				return a
 	var best: Fighter
 	var best_s := INF
@@ -334,6 +387,12 @@ func _pick_target(f: Fighter) -> Fighter:
 					s *= 1.35
 			if f.persona == "care" and e.target and e.target.threat == e:
 				s *= 0.5
+			if f.squad.order == Squad.Order.ATTACK and e.squad == f.squad.other:
+				s *= 0.4 if e == f.squad.prime else 0.55
+			elif f.squad.order == Squad.Order.SUPPORT and e.target and e.target.squad == f.squad.other:
+				s *= 0.3
+			if e.target and e.target.threat == e and e.target.squad == f.squad:
+				s *= 0.5   # 正咬著自己小隊的敵機不能放著不管
 			if e.state == Fighter.State.RETREAT:
 				s *= 3.0   # 脫離中的敵人通常不值得追
 		if s < best_s:
@@ -502,8 +561,8 @@ func _weapons(f: Fighter, dt: float) -> void:
 		var d := to.length()
 		var ang := f.fwd().angle_to(to)
 		var ordered := 1.0
-		if f.team == 0 and (t == focus or f.state == Fighter.State.COVER):
-			ordered = 3.0
+		if _boosted(f):
+			ordered = 1.9
 		# 飛彈鎖定
 		if d < MISSILE_RANGE and d > 600.0 and ang < 0.45:
 			f.lock += dt * (0.4 + f.skill) * ordered
@@ -536,7 +595,18 @@ func _weapons(f: Fighter, dt: float) -> void:
 
 ## 被掩護或奉命脫離的人比較難被打中（1 = 沒有保護）
 func _shelter(f: Fighter) -> float:
-	return 0.3 if f == ward or f.state == Fighter.State.RETREAT else 1.0
+	if f.state == Fighter.State.RETREAT:
+		return 0.3
+	if f.covered_t > 0.0:
+		return 0.45
+	return 0.78 if f.squad.boost_t > 0.0 else 1.0   # 有統一指揮時互相警戒
+
+
+## 全隊正照著新命令行動時，火力更集中
+func _boosted(f: Fighter) -> bool:
+	if f.squad.boost_t <= 0.0 or f.target == null:
+		return false
+	return f.squad.order == Squad.Order.SUPPORT or (f.squad.order == Squad.Order.ATTACK and f.target.squad == f.squad.other)
 
 
 ## 射手認為該瞄準的方向。用目標現在的速度，加上部分目前的轉彎來預判；
@@ -657,7 +727,8 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 		_emit("eject" if t.fate == Fighter.Fate.EJECTED else "kia", t)
 		for f in team_flying(0):
 			f.stress += 45.0 * (1.0 - f.composure)
-		var mourner: Fighter = _any_ally(t)
+		var mates := t.squad.active()
+		var mourner: Fighter = _any_ally(t) if mates.is_empty() else mates[rng.randi() % mates.size()]
 		for f in team_flying(0):
 			if f.saved_by == t:
 				mourner = f
@@ -673,7 +744,7 @@ func _rescue(pursuer: Fighter, by: Fighter) -> Fighter:
 	var v := pursuer.target
 	if v == null or v == by or v.team != by.team or not v.flying() or v.pos.distance_to(pursuer.pos) > 2600.0:
 		return null
-	if v.threat != pursuer and v != ward and pursuer.fwd().angle_to(v.pos - pursuer.pos) > 0.9:
+	if v.threat != pursuer and v.covered_t <= 0.0 and pursuer.fwd().angle_to(v.pos - pursuer.pos) > 0.9:
 		return null
 	if v.saved_by != by:
 		by.saves += 1

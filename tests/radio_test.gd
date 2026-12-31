@@ -42,9 +42,15 @@ func _init() -> void:
 			sim.step(1.0 / 60.0)
 			n += 1
 			if n % 500 == 0:
-				for f in sim.team_flying(0):
-					if f.threat and sim.give_order(BattleSim.Order.RETREAT if f.hp < 35 else BattleSim.Order.COVER, f):
-						break
+				# 輪流對兩個小隊下各種命令
+				var q := sim.squads[(n / 500) % 2]
+				var foe := sim.squads[2 + (n / 1000) % 2]
+				if q.active().size() <= 2:
+					sim.give_order(Squad.Order.WITHDRAW, q)
+				elif n % 1500 == 0:
+					sim.give_order(Squad.Order.SUPPORT, q, sim.squads[1 - q.index])
+				else:
+					sim.give_order(Squad.Order.ATTACK, q, foe)
 			for e in sim.drain():
 				radio.handle(e)
 			radio.update(1.0 / 60.0)

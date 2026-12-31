@@ -3,12 +3,10 @@ extends Node3D
 
 const STEP := 1.0 / 60.0
 const SLOW := 0.12
-const INTRO := {
-	"vet": "話少、穩定。隊伍的支柱，從不抗命。",
-	"rookie": "第一次實戰。容易恐慌，需要人照顧。",
-	"ace": "技術最好，也最不聽話。會抗命。",
-	"care": "嘴上碎念，心裡記掛每個人。優先救隊友。",
-}
+const INTRO := [
+	"沉穩可靠。隊長從不抗命，會把隊員一個個帶回來。",
+	"火力兇猛。隊長不愛救人也不愛撤退，可能抗命。",
+]
 
 var sim: BattleSim
 var radio: RadioDirector
@@ -16,7 +14,7 @@ var view: BattleView
 var hud: Hud
 var sfx := Sfx.new()
 var battle_seed := -1          ## 測試時可指定
-var flights := 1               ## 每方小隊數；目前只用 1，介面已能容納 3
+var flights := 2               ## 每方小隊數，介面最多容納 3
 var _ui := CanvasLayer.new()
 var _panel: Control
 var _acc := 0.0
@@ -40,7 +38,7 @@ func _new_battle() -> void:
 		view.queue_free()
 		hud.queue_free()
 		sim.dispose()
-	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), 0.55, flights)
+	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), 0.62, flights)
 	radio = RadioDirector.new(sim)
 	view = BattleView.new()
 	add_child(view)
@@ -100,8 +98,8 @@ func _process(real: float) -> void:
 	hud.tick(real, a)
 
 
-func _on_order(order: int, target: Fighter) -> void:
-	if sim.give_order(order, target):
+func _on_order(order: int, squad: Squad, other: Squad) -> void:
+	if sim.give_order(order, squad, other):
 		sfx.play("order", -4.0)
 
 
@@ -184,14 +182,21 @@ func _row(parent: Node) -> HBoxContainer:
 func _show_briefing() -> void:
 	var v := _open_panel(0.62)
 	_label(v, "空戰指揮官", 54)
-	_label(v, "你是「高塔」。他們自己會飛，你決定先打誰、先救誰、讓誰回家。", 25, Color(0.75, 0.85, 0.92))
-	for f in sim.fighters.slice(0, 4):
+	_label(v, "你是「高塔」。你對小隊下令，隊長會分配目標、派人救援、叫傷員回家。", 25, Color(0.75, 0.85, 0.92))
+	for sq in sim.squads:
+		if sq.team != 0 or sq.index >= INTRO.size():
+			continue
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
-		_label(h, f.callsign, 32, BattleView.ACCENTS[f.slot], 110)
-		_label(h, "%s　%s" % [f.nick, f.tag], 24, Color(1, 1, 1, 0.7), 170)
-		_label(h, INTRO[f.persona], 26, Color.WHITE, 620)
-	_label(v, "點指令會展開戰術地圖並放慢時間，再點地圖或上方編隊選目標。", 23, WARN_TEXT)
+		_label(h, "%s隊" % sq.name, 34, Hud.ALLY, 130)
+		var col := VBoxContainer.new()
+		h.add_child(col)
+		var names := _row(col)
+		names.alignment = BoxContainer.ALIGNMENT_BEGIN
+		for f in sq.members:
+			_label(names, "%d %s　%s" % [f.slot + 1, f.nick, f.tag], 24, BattleView.accent(f), 170)
+		_label(col, INTRO[sq.index], 24, Color(1, 1, 1, 0.85), 740)
+	_label(v, "先點左上的小隊，再點指令，最後選目標。選擇期間時間會變慢。", 23, WARN_TEXT)
 	_button(_row(v), "出擊", _close_panel)
 
 
@@ -227,18 +232,20 @@ func _show_result() -> void:
 				title = "全隊撤離，任務失敗"
 	_label(v, title, 50)
 	var lost := 0
-	for i in 4:
-		var f := sim.fighters[i]
+	v.add_theme_constant_override("separation", 7)
+	for f in sim.fighters:
+		if f.team != 0:
+			continue
 		var fate: String = ["平安返航", "提前脫離", "跳傘獲救", "陣亡"][f.fate]
 		if f.fate == Fighter.Fate.KIA:
 			lost += 1
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
 		var dead := f.fate == Fighter.Fate.KIA
-		_label(h, "%s %s" % [f.callsign, f.nick], 30, BattleView.ACCENTS[f.slot].darkened(0.45 if dead else 0.0), 190)
-		_label(h, fate, 28, Hud.FOE if dead else Color(0.7, 0.95, 0.8), 150)
-		_label(h, "擊落 %d" % f.kills, 26, Color.WHITE, 120)
-		_label(h, "救援 %d" % f.saves, 26, Color.WHITE, 120)
+		_label(h, "%s %s" % [f.callsign, f.nick], 26, BattleView.accent(f).darkened(0.45 if dead else 0.0), 190)
+		_label(h, fate, 25, Hud.FOE if dead else Color(0.7, 0.95, 0.8), 150)
+		_label(h, "擊落 %d" % f.kills, 24, Color.WHITE, 120)
+		_label(h, "救援 %d" % f.saves, 24, Color.WHITE, 120)
 		_label(h, ("被%s救過一命" % f.saved_by.nick if f.saved_by.team == 0 else "") if f.saved_by else "", 22, Color(1, 1, 1, 0.65), 240)
-	_label(v, "四個人都回來了。" if lost == 0 else "有 %d 個座位空了。" % lost, 27, WARN_TEXT)
+	_label(v, "所有人都活著回來了。" if lost == 0 else "有 %d 個座位空了。" % lost, 27, WARN_TEXT)
 	_button(_row(v), "再次出擊", _restart)

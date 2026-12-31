@@ -12,7 +12,7 @@ func _initialize() -> void:
 	seed(int(a[1]))
 	main = load("res://main.tscn").instantiate()
 	main.battle_seed = int(a[1])
-	main.flights = 3 if a[2] == "crowd" else 1
+	main.flights = 3 if a[2] == "crowd" else 2
 	root.add_child(main)
 	_run(a[2])
 
@@ -84,29 +84,38 @@ func _run(scenario: String) -> void:
 		await _shot("2_start")
 		_skip(9.0)
 		await _frames(3)
-		await _tap(main.hud._btns[0].get_center())
-		_check(main.hud.pending == 0, "點集火進入選目標")
+		var hud: Hud = main.hud
+		var sim: BattleSim = main.sim
+		await _tap(hud._rows[sim.squads[1]].position + Vector2(20, 10))
+		_check(hud.sel == sim.squads[1] and main.view.rig.follow == null, "點隊名選小隊，不鎖鏡頭")
+		await _tap(hud._btns[0].get_center())
+		_check(hud.pending == 0, "點攻擊進入選目標")
 		await _frames(8)
 		_check(main._scale < 0.5, "選目標時慢動作")
-		await _shot("3_focus_pick")
-		await _tap(main.hud._cells[main.sim.fighters[0]].get_center())
-		_check(main.hud.pending == 0, "集火不能點隊友")
-		var foe: Fighter = main.sim.team_flying(1)[0]
-		await _tap(main.hud._cells[foe].get_center())
+		await _shot("3_attack_pick")
+		await _tap(hud._cells[sim.squads[2].members[2]].get_center())
 		await _frames(3)
-		_check(main.sim.focus == foe, "集火成立")
+		_check(sim.squads[1].order == Squad.Order.ATTACK and sim.squads[1].other == sim.squads[2], "整隊攻擊敵隊")
+		_check(sim.squads[0].order == Squad.Order.NONE, "另一隊不受影響")
+		sim.cp = 3.0
+		await _tap(hud._rows[sim.squads[0]].position + Vector2(20, 10))
+		await _tap(hud._btns[1].get_center())
+		_check(sim.squads[0].order == Squad.Order.SUPPORT and sim.squads[0].other == sim.squads[1], "只有一個友隊時支援直接下達")
 		for i in 3:
 			_skip(4.0)
 			await _frames(3)
 			await _shot("4_fight_%d" % i)
-		var pal: Fighter = main.sim.team_flying(0)[0]
-		await _tap(main.hud._cells[pal].get_center())
+		var pal: Fighter = hud.sel.active()[0]
+		await _tap(hud._cells[pal].get_center())
 		await _frames(2)
-		_check(main.view.rig.follow == pal, "點隊友跟拍")
+		_check(main.view.rig.follow == pal, "點選中小隊的隊員會跟拍")
 		main.sim.cp = 3.0
-		await _tap(main.hud._btns[2].get_center())
-		await _tap(main.hud._cells[pal].get_center())
-		_check(pal.state == Fighter.State.RETREAT, "脫離成立")
+		var leaving := hud.sel
+		await _tap(hud._btns[2].get_center())
+		_check(leaving.order != Squad.Order.WITHDRAW, "脫離要再確認一次")
+		await _tap(hud._btns[2].get_center())
+		await _frames(2)
+		_check(leaving.fighting().is_empty() and hud.sel != leaving, "整隊脫離，並自動改選下一隊")
 		await _frames(3)
 		await _shot("5_retreat")
 		await _tap(main.hud._pause.get_center())
@@ -191,7 +200,7 @@ func _run(scenario: String) -> void:
 		var foe: Fighter = main.sim.team_flying(1)[5]
 		await _tap(main.hud._map_point(foe.pos))
 		await _frames(2)
-		_check(main.sim.focus != null, "在戰術地圖上點敵機集火")
+		_check(main.sim.squads[0].order == Squad.Order.ATTACK, "在戰術地圖上點敵隊攻擊")
 	else:
 		var shot := false
 		while main.sim.result == BattleSim.Result.ONGOING:
