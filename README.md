@@ -95,6 +95,17 @@ godot -s tests/duel_capture.gd -- <輸出資料夾> 3
 godot --headless --export-debug Duel build/air-fight-duel.apk
 ```
 
+## 跑分
+
+`bench.tscn` 是獨立的 App（匯出設定 `Bench`，可與正式版並存）。自動跑四個固定戰場，再停在同一畫面逐項關閉效果，
+看時間花在哪裡；另有五分鐘耐久測試看發熱降速。1000 分 = 每個畫面剛好在 1/60 秒內算完。
+改版後把 `bench.gd` 的 `GAME` 一起改，分數才好對照。
+
+```sh
+godot -s tests/bench_test.gd -- <輸出資料夾>                     # 縮短版自動檢查
+godot --headless --export-debug Bench build/air-fight-bench.apk
+```
+
 ## 匯出 APK
 
 在 Godot 編輯器設定 Android SDK、Java 與 debug keystore 後：
