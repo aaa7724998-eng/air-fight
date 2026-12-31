@@ -13,6 +13,7 @@ var callsign := ""       ## 小隊呼號加編號，例如「蒼鷺2」
 var nick := ""           ## 綽號，隊友私下用
 var persona := ""        ## 對應無線電台詞的個性
 var tag := ""
+var voice := ""          ## ACE 隊員的專屬台詞（見 AceLines）
 var quiet := false       ## 從不主動開口，隊友問話才答「是」或「不是」
 
 # 能力 (0~1)

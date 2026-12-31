@@ -5,27 +5,29 @@ func _init() -> void:
 	var bad := 0
 	var font: Font = load("res://assets/fonts/NotoSansTC-subset.ttf")
 	var known := RegEx.create_from_string("^(hurt|k2|k3|owed|few|(o|up):(vet|rookie|ace|care))$")
-	for ev: String in RadioLines.LINES:
-		if not RadioDirector.RULES.has(ev):
-			bad += 1
-			print("沒有規則: ", ev)
-		for p: String in RadioLines.LINES[ev]:
-			for l: Variant in RadioLines.LINES[ev][p]:
-				var text: String = l if l is String else l[1]
-				if l is Array:
-					for c: String in l[0].split(" "):
-						if known.search(c) == null:
-							bad += 1
-							print("未知條件: ", c)
-				for i in text.length():
-					if not font.has_char(text.unicode_at(i)):
-						bad += 1
-						print("缺字: ", text[i], " in ", text)
-	for a: Array in RadioLines.ASKS:
-		for i in a[0].length():
-			if not font.has_char(a[0].unicode_at(i)):
+	for book: Dictionary in [RadioLines.LINES, AceLines.LINES]:
+		for ev: String in book:
+			if not RadioDirector.RULES.has(ev):
 				bad += 1
-				print("缺字: ", a[0][i])
+				print("沒有規則: ", ev)
+			for p: String in book[ev]:
+				for l: Variant in book[ev][p]:
+					var text: String = l if l is String else l[1]
+					if l is Array:
+						for c: String in l[0].split(" "):
+							if known.search(c) == null:
+								bad += 1
+								print("未知條件: ", c)
+					for i in text.length():
+						if not font.has_char(text.unicode_at(i)):
+							bad += 1
+							print("缺字: ", text[i], " in ", text)
+	for a: Array in AceLines.ASKS:
+		for part: String in [a[1], a[3], a[4]]:
+			for c in part.length():
+				if not font.has_char(part.unicode_at(c)):
+					bad += 1
+					print("缺字: ", part[c], " in ", part)
 	for path: String in ["res://scripts/view/hud.gd", "res://scripts/main.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		for i in src.length():
@@ -87,14 +89,14 @@ func _quiet(aces: int) -> int:
 			for e in sim.drain():
 				radio.handle(e)
 			radio.update(1.0 / 60.0)
+		if s == 0:
+			print("\n".join(log))
 		for i in log.size():
 			if log[i].begins_with("燕子"):
 				replies += 1
 				if log[i] not in ["燕子：是。", "燕子：不是。"] or i == 0 or not log[i - 1].contains("：燕子，"):
 					bad += 1
 					print("燕子說錯話: ", log[i])
-				elif replies <= 4:
-					print(log[i - 1], " → ", log[i])
 		sim.dispose()
 	if aces == 1 and replies > 0 or aces == 4 and replies == 0:
 		bad += 1

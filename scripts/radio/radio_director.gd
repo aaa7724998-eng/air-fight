@@ -73,7 +73,7 @@ func update(dt: float) -> void:
 	clock += dt
 	if clock > _next_ask and sim.result == BattleSim.Result.ONGOING:
 		_next_ask = clock + randf_range(14.0, 22.0)
-		var askers := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.quiet)
+		var askers := sim.team_flying(0).filter(func(f: Fighter) -> bool: return f.voice != "")
 		if not askers.is_empty():
 			_ask(askers[randi() % askers.size()])
 	if clock < _busy_until:
@@ -97,8 +97,10 @@ func update(dt: float) -> void:
 	line_started.emit(best.who, best.nick, best.persona, best.text, dur)
 	if best.has("reply"):         # 問完才輪到他回答，不會答非所問
 		var f: Fighter = best.reply[0]
-		if f.flying():
+		if f.flying() and best.reply[1] != "":
 			_push(f.callsign, f.nick, f.persona, best.reply[1], 5, 5.0, 0.0)
+			if best.reply.size() > 2:
+				_queue.back()["reply"] = best.reply[2]
 
 
 func idle() -> bool:
@@ -112,20 +114,28 @@ func _ask(asker: Fighter) -> bool:
 		return false
 	var f: Fighter = quiet[0]
 	var truth := {"yes": true, "no": false, "kills": f.kills > 0, "strike": f.squad.order == Squad.Order.STRIKE,
-		"tailed": f.threat != null, "empty": f.missiles == 0, "few": sim.team_flying(1).size() <= 3}
-	var pool := RadioLines.ASKS.filter(func(a: Array) -> bool: return a[0] not in _recent)
+		"tailed": f.threat != null, "empty": f.missiles == 0, "few": sim.team_flying(1).size() <= 3,
+		"ahead": f.kills > asker.kills}
+	var pool := AceLines.ASKS.filter(func(a: Array) -> bool: return a[0] == asker.voice)
 	if pool.is_empty():
-		pool = RadioLines.ASKS
-	var a: Array = pool[randi() % pool.size()]
-	_recent.append(a[0])
-	_push(asker.callsign, asker.nick, asker.persona, _fill(a[0], "{n}", f.nick), 4, 5.0, 0.0)
-	_queue.back()["reply"] = [f, "是。" if truth[a[1]] else "不是。"]
+		return false
+	var fresh := pool.filter(func(a: Array) -> bool: return a[1] not in _recent)
+	var a: Array = (fresh if not fresh.is_empty() else pool).pick_random()
+	_recent.append(a[1])
+	var yes: bool = truth[a[2]]
+	_push(asker.callsign, asker.nick, asker.persona, _fill(a[1], "{n}", f.nick), 4, 5.0, 0.0)
+	_queue.back()["reply"] = [f, "是。" if yes else "不是。", [asker, a[3] if yes else a[4]]]
 	return true
 
 
 func _say(type: String, f: Fighter, e: Dictionary) -> void:
-	if f.quiet:
-		return
+	if f.quiet:                   # 隊長不開口，由副隊長代為回報；單飛時就沒人說話
+		if not (type.begins_with("ack_") or type in ["win", "win_defend", "base_down", "lead_cover", "ally_eject", "ally_kia"]):
+			return
+		var mates := f.squad.active().filter(func(m: Fighter) -> bool: return not m.quiet and m != e.get("other"))
+		if mates.is_empty():
+			return
+		f = mates[0]
 	var rule: Array = RULES[type]
 	var key := type + f.callsign
 	if rule[1] > 0.0 and clock - _last_said.get(key, -999.0) < rule[1]:
@@ -149,12 +159,13 @@ func _push(who: String, nick: String, persona: String, text: String, prio: int, 
 
 func pick(type: String, f: Fighter, e: Dictionary) -> String:
 	var table: Dictionary = RadioLines.LINES.get(type, {})
-	var lines: Array = table.get(f.persona, table.get("*", []))
+	var own: Array = AceLines.LINES.get(type, {}).get(f.voice, [])
+	var lines: Array = own if not own.is_empty() else table.get(f.persona, table.get("*", []))
 	var other: Fighter = e.get("other")
 	var plain: Array[String] = []
 	var special: Array[String] = []
 	for l: Variant in lines:
-		if f.squad.index != 0 and _named(l if l is String else l[1]):
+		if own.is_empty() and f.squad.index != 0 and _named(l if l is String else l[1]):
 			continue
 		if l is String:
 			plain.append(l)

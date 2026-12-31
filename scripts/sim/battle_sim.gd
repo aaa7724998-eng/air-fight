@@ -87,11 +87,11 @@ const ROSTER := [[
 ], [
 	{"nick": "燕子", "persona": "ace", "tag": "王牌", "quiet": true, "skill": 0.95, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.95, "obedience": 1.0},
-	{"nick": "雨傘", "persona": "care", "tag": "守護者", "skill": 0.9, "evasion": 0.95,
+	{"nick": "雨傘", "persona": "care", "tag": "副隊長", "voice": "umbrella", "skill": 0.9, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.6, "obedience": 1.0},
-	{"nick": "節拍", "persona": "vet", "tag": "獵手", "skill": 0.92, "evasion": 0.95,
+	{"nick": "節拍", "persona": "ace", "tag": "賭徒", "voice": "beat", "skill": 0.92, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.8, "obedience": 1.0},
-	{"nick": "紙鶴", "persona": "vet", "tag": "神射手", "skill": 0.95, "evasion": 0.95,
+	{"nick": "紙鶴", "persona": "vet", "tag": "天才", "voice": "crane", "skill": 0.95, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.7, "obedience": 1.0},
 ]]
 

@@ -38,6 +38,7 @@
 | `scripts/campaign/map_screen.gd` | 世界地圖畫面 |
 | `tools/make_world.py` | 產生地圖圖檔與 `world_data.gd`（省份、鄰接）；改地圖後重跑 |
 | `scripts/radio/radio_lines.gd` | 無線電台詞庫，檔頭有條件語法說明 |
+| `scripts/radio/ace_lines.gd` | ACE 隊的專屬台詞，以及隊友問燕子的話 |
 | `scripts/radio/radio_director.gd` | 台詞的挑選、優先順序與冷卻 |
 | `scripts/view/camera_rig.gd` | 導播鏡位與座艙視角 |
 | `scripts/view/` | 3D 畫面、介面、雷達、合成音效 |
