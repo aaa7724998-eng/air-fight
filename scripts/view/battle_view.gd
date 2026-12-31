@@ -632,6 +632,10 @@ func _warm_up() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		_warm_node.add_child(mi)
+	for kind: String in TargetMesh.KINDS:      # 優先目標可能中途才出現，網格先算好（合計約 30 毫秒）
+		UnitMesh.mesh(kind)
+		for part: Array in TargetMesh.PARTS[kind]:
+			UnitMesh.mesh(part[0])
 	var flash := MeshInstance3D.new()
 	flash.mesh = _quad
 	flash.material_override = _muzzle_mat
