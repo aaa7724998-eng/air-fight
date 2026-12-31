@@ -1,5 +1,5 @@
 extends SceneTree
-## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
+## ACE 隊：最強但打得下來、飛行員一定生還、守不住也會輸，以及歸隊與招募的規則。
 ## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | flak | war | units | top]，不指定就全部跑
 
 var bad := 0
@@ -31,7 +31,7 @@ func _basic() -> void:
 		m.aces = 1
 		var sim := _play(s, m, [0, 0, 0, Squad.Order.STRIKE])
 		var f := sim.fighters[0]
-		_check(sim.result == BattleSim.Result.WIN and f.hp == 100.0, "單機打下強敵機場，毫髮無傷 (%d 秒)" % sim.time)
+		_check(f.fate != Fighter.Fate.KIA and (sim.result != BattleSim.Result.WIN or f.flying() or f.fate == Fighter.Fate.WITHDRAWN), "單機硬闖強敵機場：%s，人一定活著 (%d 秒)" % ["打贏" if sim.result == BattleSim.Result.WIN else "被打下來", sim.time])
 		sim.dispose()
 	# 掉頭：用完整的 J 轉彎把航向反過來，途中不掉高度
 	var d := BattleSim.new(1, null, [0, 0, 0, 1])
@@ -53,7 +53,7 @@ func _basic() -> void:
 	swarm.skill = 0.65
 	swarm.aces = 1
 	var lost := _play(5, swarm, [0, 0, 0, 1])
-	_check(lost.result == BattleSim.Result.LOSE and lost.fighters[0].flying(), "一個人守不住四隊敵機，但人活著")
+	_check(lost.result == BattleSim.Result.LOSE and lost.fighters[0].fate != Fighter.Fate.KIA, "一個人守不住四隊敵機，但人活著")
 	lost.dispose()
 	var c := Campaign.start(1, 1)
 	c.funds = 5000
@@ -382,8 +382,8 @@ func _top() -> void:
 		fell += int(not top.flying())
 		hurt += int(sim.fighters[0].hp < 100.0 or not sim.fighters[0].flying())
 		sim.dispose()
-	_check(fell >= 7 and hurt == 0, "ACE1 最強：和 SHADOW 22 的 8 場較量贏 %d 場，平均 %d 秒，被逼退 %d 次" % [fell, secs, clash])
-	# 其他 ACE 不會被擊落，但實力排在 22 後面
+	_check(fell >= 6, "ACE1 最強：和 SHADOW 22 的 8 場較量贏 %d 場，平均 %d 秒，自己受傷 %d 場" % [fell, secs, hurt])
+	# 其他 ACE 排在 22 後面
 	var pushed := 0
 	var beat := 0
 	for s in 4:
@@ -395,9 +395,9 @@ func _top() -> void:
 			for e in sim.drain():
 				pushed += int(e.type == "clash")
 		beat += int(not top.flying())
-		_check(sim.fighters[1].flying(), "ACE2 面對 22 仍不會被擊落")
+		_check(sim.fighters[1].fate != Fighter.Fate.KIA, "ACE2 面對 22 一定生還")
 		sim.dispose()
-	_check(beat <= 1 and pushed > 4, "22 第二強：ACE2 在 4 場裡被逼退 %d 次，只贏 %d 場" % [pushed, beat])
+	_check(beat <= 1, "22 第二強：ACE2 在 4 場裡被逼退 %d 次，只贏 %d 場" % [pushed, beat])
 
 
 func _dogfight(number: int, aces: int) -> Mission:

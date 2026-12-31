@@ -397,9 +397,10 @@ func _run(scenario: String) -> void:
 		await _shot("3_map")
 		hud.map_open = false
 		var pal: Fighter = hud.sel.active()[0]
-		await _tap(hud._cells[pal].get_center())
+		await _tap(hud._rows[hud.sel].get_center())
 		await _frames(2)
-		_check(main.view.rig.follow == pal, "點選中小隊的隊員會跟拍")
+		pal = main.view.rig.follow
+		_check(pal != null and pal.squad == hud.sel, "再點一次選中的小隊，鏡頭跟著隊員")
 		for i in 60:
 			_skip(0.5)
 			if pal.goal and pal.pos.distance_to(pal.goal.pos) < 1900.0 and pal.egress_t <= 0.0 or not pal.flying():

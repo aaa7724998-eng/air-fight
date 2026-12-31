@@ -1218,7 +1218,7 @@ func _railgun(g: Ground, dt: float) -> void:
 	g.charge = 3.0
 	_rail_target = pool[rng.randi() % pool.size()]
 	rail_aim = _rail_target.pos
-	_emit("rail_charge", _rail_target, {"pos": g.pos})
+	_emit("rail_charge", _rail_target, {"pos": g.pos, "to": rail_aim})
 
 
 ## 敵方預警機：在後方高空繞大圈
