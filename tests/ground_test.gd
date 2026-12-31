@@ -44,11 +44,11 @@ func _try(place: int, kind: Theater.Kind) -> void:
 				if g.place == "sea" and h > 3.0 or g.place == "land" and (h < 5.0 or absf(Terrain.height(g.pos + Vector3(20, 0, 0)) - h) > 12.0):
 					bad += 1
 					print("FAIL %s的%s位置不對，地面高 %.0f" % [m.base_name, g.name, h])
-		while sim.result == BattleSim.Result.ONGOING:
+		while sim.result == BattleSim.Result.ONGOING and not sim.done:      # 目標達成就算過關，不等空戰打完
 			sim.step(1.0 / 60.0)
 			sim.drain()
-		out.append("%s %d 秒 剩 %d 防線 %d %s" % ["勝" if sim.result == BattleSim.Result.WIN else "敗", sim.time, sim.base_left(), sim.front, sim.failure])
-		if sim.result != BattleSim.Result.WIN:
+		out.append("%s %d 秒 剩 %d 防線 %d %s" % ["勝" if sim.done or sim.result == BattleSim.Result.WIN else "敗", sim.time, sim.base_left(), sim.front, sim.failure])
+		if not sim.done and sim.result != BattleSim.Result.WIN:
 			bad += 1
 		sim.dispose()
 	# 燕子只管空戰、不理地面，看會不會真的有壓力

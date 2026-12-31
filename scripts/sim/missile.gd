@@ -13,3 +13,5 @@ var dir := Vector3.FORWARD
 var speed := 600.0
 var life := 8.0
 var dead := false
+var salvo := false        ## 空中支援的齊射
+var checked := false      ## 對地飛彈是否已判定過被防空攔截

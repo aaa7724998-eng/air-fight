@@ -19,7 +19,7 @@ var defend := false       ## 防衛戰：沒有機場可打，把來犯的敵機
 var foe := ""             ## 敵國名稱
 var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶
 var place := -1           ## 世界地圖上的省份，決定戰場地形
-var gears: Array = [1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
+var gears: Array = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
 var shadows: Array = []   ## 敵方前幾隊是 SHADOW：各隊的起始編號，例如 [22, 101]
 var allies := 0           ## 我方正規空軍架數
 var foes := 0             ## 敵方正規空軍架數
@@ -27,6 +27,7 @@ var tanks := 8            ## 地面推進時我方戰車數
 var fortify := 0          ## 防守時當地陸軍，讓防線更耐打
 var fleet := 0            ## 附近的我方海軍，開戰前先砲擊沿海目標
 var support := 2          ## 可以呼叫幾次空中支援
+var airship := 0          ## 空中戰艦等級，0 = 沒來
 var awacs := 0            ## 預警機等級，0 = 沒有
 var aces := 4             ## ACE 隊目前有幾個人
 
@@ -134,7 +135,7 @@ func predict(roles: Array) -> float:
 
 ## 預估損失幾架（被擊落，含跳傘獲救）
 func predict_loss(roles: Array) -> float:
-	var going := roles.slice(0, BattleSim.ACE_SQUAD).filter(func(o: int) -> bool: return o != Squad.Order.NONE).size()      # ACE 隊不會有損失
+	var going := range(roles.size()).filter(func(i: int) -> bool: return i != BattleSim.ACE_SQUAD and roles[i] != Squad.Order.NONE).size()      # ACE 隊不會有損失
 	if defend:
 		return _logit(HOLD_LOSS, features(roles).slice(0, 1)) * going * 4.0
 	return _logit(LOSS, features(roles)) * going * 4.0

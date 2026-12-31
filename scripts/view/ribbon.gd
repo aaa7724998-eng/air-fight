@@ -29,14 +29,14 @@ func _init() -> void:
 	custom_aabb = AABB(Vector3.ONE * -20000.0, Vector3.ONE * 40000.0)
 
 
-## 重用前清空；之後再設定寬度、顏色等屬性
+## 重用前清空
 func reset() -> void:
 	_pts.clear()
 	_born.clear()
 	_mesh.clear_surfaces()
-	_clock = 0.0
 	_live = false
-	_tint = Color(0, 0, 0, -1)
+	_clock = 0.0
+	_tint = Color(0, 0, 0, -1)      # 寬度和顏色也要重新送給著色器
 	max_points = 26
 	spacing = 26.0
 	emitting = true

@@ -120,6 +120,7 @@ func _world() -> void:
 	for g: Ground in main.sim.grounds:
 		if g.key:
 			main.sim._hit_ground(g, 999.0, null)
+	main.sim.go_home()
 	_skip(20.0)
 	main._end_t = 20.0
 	await _frames(4)
@@ -153,6 +154,58 @@ func _world() -> void:
 	await _tap(map.spot(home))
 	await _frames(3)
 	_check(c.force(0, home) == mini(5, land_home + 1) and c.shifts == Campaign.SHIFTS - 1, "把陸軍調到別省")
+	# 編隊與招募頁
+	c.wins = 12
+	c.funds = 20000
+	for q: int in [0, 1, 2, 4, 5]:
+		c.hire(q)
+	c.build_airship()
+	c.hire_awacs()
+	map.open(c)
+	await _frames(3)
+	await _press("編隊與招募")
+	await _frames(3)
+	await _shot("w_muster")
+	_check(_find(root, "升級 %d" % Campaign.AIRSHIP_COST[1]) != null, "編隊與招募頁")
+	await _press("返回")
+	await _frames(2)
+	await _tap(map.spot(home))
+	await _frames(3)
+	await _shot("w_deploy_all")
+	var port: int = range(30).filter(func(x: int) -> bool: return Campaign.coastal(x) and c.can_attack(x))[0]
+	var dock: int = Campaign.info(port).near.filter(c.mine)[0]
+	for q in 7:
+		c.bases[q] = dock
+	for i in c.owner.size():
+		if c.can_attack(i) and c.ready(Campaign.AIRSHIP, i):
+			main.campaign = c
+			main.target = i
+			main._plan(c.attack_mission(i))
+			break
+	await _frames(3)
+	await _shot("w_brief_all")
+	_check(main.mission.airship == 1, "空中戰艦隨隊出擊")
+	var go := _find(root, "執行計劃").get_global_rect()
+	_check(Rect2(Vector2.ZERO, root.get_visible_rect().size).encloses(go), "全部小隊都在時，執行鈕仍在畫面內")
+	main._new_battle()
+	main._close_panel()
+	main.view.rig.set_mode(CameraRig.Mode.DIRECTOR)
+	_skip(20.0)
+	await _frames(4)
+	var ship: Ground = main.sim.airship()
+	var eye := Camera3D.new()
+	eye.far = 26000.0
+	root.add_child(eye)
+	eye.position = ship.pos + Vector3(420, 130, -520)
+	eye.look_at(ship.pos)
+	eye.make_current()
+	main.set_process(false)
+	await _frames(2)
+	await _shot("w_airship")
+	main.set_process(true)
+	eye.queue_free()
+	c.hired[Campaign.AIRSHIP] = 0
+	main._show_map(c)
 	# 造一個來犯的敵人
 	for i in c.owner.size():
 		if not c.mine(i) and Campaign.info(i).near.any(c.mine):
@@ -176,7 +229,7 @@ func _world() -> void:
 		_skip(1.5)
 		await _frames(20)
 		await _shot("w_ace_%d" % i)
-	_skip(150.0)
+	_skip(260.0)
 	_check(main.sim.result != BattleSim.Result.ONGOING, "防衛戰會結束")
 	main._end_t = 20.0
 	await _frames(4)
@@ -277,6 +330,10 @@ func _run(scenario: String) -> void:
 			await _shot("4_strike_%d" % i)
 			_skip(1.2)
 		main.view.rig.set_follow(null)
+		for g: Ground in sim.grounds:      # 固定在任務進行中測撤退；目標打完後那顆鈕會變成「返航」
+			if g.key:
+				g.hp = 100.0
+		sim.done = false
 		var leaving := hud.sel
 		await _tap(hud._btns[3].get_center())
 		_check(leaving.order != Squad.Order.WITHDRAW, "撤退要再確認一次")

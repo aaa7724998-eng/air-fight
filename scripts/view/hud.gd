@@ -78,6 +78,12 @@ func handle(e: Dictionary) -> void:
 		"flare": _call(e.who, "FLARE", 1.2)
 		"evaded": _call(e.who, "閃過", 1.4)
 		"rail_charge": _call(e.who, "軌道砲鎖定！", 3.0)
+		"salvo_end": show_toast("飛彈齊射擊落 %d 架" % e.kills if e.kills > 0 else "飛彈齊射沒有擊落敵機")
+		"intercept":
+			if e.who and e.who.flying():
+				_call(e.who, "飛彈被攔截", 1.6)
+		"driven_off": _call(e.who, "防空火網，拉開！", 1.8)
+		"bomber_down": show_toast("一架轟炸機被擊落！")
 		"tired": show_toast("SHADOW 22 露出破綻！")
 		"clash": _call(e.who, "被逼退", 2.2)
 
@@ -255,8 +261,11 @@ func _tap_world(p: Vector2) -> void:
 ## 按下任務鈕，立刻對選中的小隊生效
 func _command(i: int) -> void:
 	var order := (i + 1) as Squad.Order
-	if order == Squad.Order.WITHDRAW and confirm_t <= 0.0:   # 撤退要按兩次，避免誤觸
+	if order == Squad.Order.WITHDRAW and confirm_t <= 0.0 and not sim.done:   # 撤退要按兩次，避免誤觸
 		confirm_t = 3.0
+		return
+	if order == Squad.Order.WITHDRAW and sim.done:      # 目標已達成：這顆鈕就是返航
+		sim.go_home()
 		return
 	confirm_t = 0.0
 	if not sim.can_order(order, sel):
@@ -363,9 +372,26 @@ func _draw_markers() -> void:
 				if call.who == f:
 					var y := 80.0 if f == subject else s + 34.0
 					_text(p + Vector2(-100, y), call.text, 26 if f == subject else 21, Color(WARN, minf(1.0, call.t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 200)
+	for b: Ground in sim.bombers():       # 轟炸機：顯示耐久，提醒要護送
+		if not view.cam.is_position_behind(b.pos):
+			var p := view.cam.unproject_position(b.pos)
+			if screen.has_point(p):
+				_text(p + Vector2(-60, -24), "轟炸機 %d%%" % ceili(b.hp / 1.8), 17, ALLY if b.hp > 75.0 else FOE, HORIZONTAL_ALIGNMENT_CENTER, 120)
+	for f: Fighter in sim.salvo_marks:    # 飛彈齊射鎖定的敵機
+		if f.flying() and not view.cam.is_position_behind(f.pos):
+			var p := view.cam.unproject_position(view.pose(f, alpha))
+			if screen.has_point(p):
+				draw_arc(p, 30.0 + 5.0 * sin(_t * 10.0), 0, TAU, 24, WARN, 3.0)
+				_text(p + Vector2(-60, 52), "齊射鎖定", 17, WARN, HORIZONTAL_ALIGNMENT_CENTER, 120)
+	var ship := sim.airship()
+	if ship and ship.alive() and not view.cam.is_position_behind(ship.pos):
+		var p := view.cam.unproject_position(ship.pos)
+		if screen.has_point(p):
+			var full := BattleSim.AIRSHIP_HP * (1.0 + 0.35 * (sim.mission.airship - 1))
+			_text(p + Vector2(-90, -40), "蒼穹號 %d%%" % ceili(100.0 * ship.hp / full), 18, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 180)
 	var named: Array[Vector2] = []       # 已經標了名稱的位置，太近就不再標，免得疊成一團
 	for g in sim.grounds:
-		if not g.alive() or view.cam.is_position_behind(g.pos):
+		if not g.alive() or g.kind in ["AIRSHIP", "BOMBER"] or view.cam.is_position_behind(g.pos):
 			continue
 		var p := view.cam.unproject_position(g.pos)
 		if screen.has_point(p):
@@ -631,6 +657,8 @@ func _draw_detail() -> void:
 
 func _progress() -> String:
 	var total := sim.base_total()
+	if sim.done:
+		return "返航中" if sim.homebound else "目標達成！可以按「返航」，或繼續打空戰"
 	var text := "%s　已摧毀 %d/%d" % [sim.mission.word(), total - sim.base_left() - sim.escaped, total]
 	match sim.mission.kind:
 		Theater.Kind.AIRFIELD, Theater.Kind.FLEET:
@@ -643,7 +671,7 @@ func _progress() -> String:
 
 
 func _draw_top() -> void:
-	var left := maxi(0, ceili(sim.time_limit() - sim.time))
+	var left := maxi(0, ceili(BattleSim.AFTER_TIME - sim.done_t if sim.done else sim.time_limit() - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
 	_text(Vector2(size.x * 0.5 + 78, 42), "%d 幀%s" % [Engine.get_frames_per_second(), "　最低 %d" % _fps_low if _fps_low < 999.0 else ""], 17, Color(1, 1, 1, 0.6))
 	if _toast_t > 0.0:
@@ -693,7 +721,7 @@ func _draw_buttons() -> void:
 		var asking := i == 3 and confirm_t > 0.0
 		var fill := Color(0.85, 0.2, 0.12, 0.9) if asking else (Color(0.95, 0.7, 0.2, 0.85) if now else (Color(0.05, 0.2, 0.32, 0.85) if ready else PANEL))
 		_box(r, fill, Color(1, 1, 1, 0.55 if ready or now else 0.15), 3.0)
-		_text(r.position + Vector2(0, 56), "確定？" if asking else NAMES[i], 25, Color(1, 1, 1, 1.0 if ready or now else 0.4), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+		_text(r.position + Vector2(0, 56), "確定？" if asking else ("返航" if i == 3 and sim.done else NAMES[i]), 25, Color(1, 1, 1, 1.0 if ready or now else 0.4), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	for i in 2:
 		var r := _aid[i]
 		var ready := sim.can_support(i)
