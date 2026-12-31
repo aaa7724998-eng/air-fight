@@ -35,6 +35,10 @@ func _init() -> void:
 				roles = [0, 0, 0, Squad.Order.AUTO]
 			else:
 				roles.append(0 if s / 3 % 3 == 1 else Squad.Order.AUTO)
+		if OS.get_environment("NOACE") == "1" and roles.size() > 3:      # 只看沒有 ACE 隊的出擊，擬合 FIT / LOSS 用
+			while roles.slice(0, 3).count(Squad.Order.AUTO) == 0:
+				roles = [Squad.Order.AUTO, [0, Squad.Order.AUTO, Squad.Order.ESCORT][rng.randi() % 3], [0, Squad.Order.AUTO, Squad.Order.ESCORT][rng.randi() % 3], 0]
+			roles[3] = 0
 		var sim := BattleSim.new(s, m, roles)
 		var ev := {}
 		var t0 := Time.get_ticks_usec()
