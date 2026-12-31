@@ -2,8 +2,9 @@ extends Node3D
 ## 跑分測試，獨立的 App（匯出設定 Bench，功能標籤 bench）。自動跑固定的戰場，量出手機的負擔在哪裡。
 ## 分數：1000 = 每個畫面剛好在 1/60 秒內算完；取圖形與運算中較慢的一方。戰場固定，分數可以前後版本比較。
 
-const GAME := "0.9"            ## 測的是哪一版遊戲，改版後一起改，分數才好對照
+const GAME := "0.9+"            ## 測的是哪一版遊戲，改版後一起改，分數才好對照
 const STEP := 1.0 / 60.0
+const HITCH := 28.0            ## 一格超過幾毫秒算卡頓
 const WARM := 2.5              ## 每關開頭不計分的秒數（載入、編譯著色器）
 const BATTLE := 12.0
 const PROBE := 3.0             ## 逐項關閉效果時，每項量幾秒
@@ -19,8 +20,9 @@ const FIGHTS := [
 	["平原推進", 2, [1, 2, 0, 2], 2, Theater.Kind.PUSH],
 	["襲擊港口", 1, [1, 2, 0, 2], 2, Theater.Kind.PORT],
 ]
-## 靜止畫面上逐項關閉，和全開比較
-const PROBES := ["全開", "解析度 70%", "關閉雲", "關閉光暈", "關閉反鋸齒", "關閉海面", "關閉介面"]
+## 靜止畫面上逐項關閉，和全開比較。量的時候放大解析度，把圖形晶片逼到最高時脈；負擔太輕它會自己降速，數字就不準
+const LOAD := 1.7
+const PROBES := ["全開", "解析度減半", "關閉雲", "關閉光暈", "關閉反鋸齒", "關閉海面", "關閉介面"]
 
 var sim: BattleSim
 var view: BattleView
@@ -43,6 +45,8 @@ var _gpu: PackedFloat32Array = []
 var _cpu: PackedFloat32Array = []
 var _measuring := false
 var _last := 0
+var _heard: Array[String] = []      ## 這一格發生的事件，用來對照卡頓
+var _hitches: Array[Dictionary] = []
 var _run := 0                       ## 按停止就加一，讓舊的流程自己結束
 
 
@@ -115,18 +119,24 @@ func _process(real: float) -> void:
 	var now := Time.get_ticks_usec()
 	if _measuring and _last > 0:
 		var rid := get_viewport().get_viewport_rid()
-		_frames.append((now - _last) / 1000.0)
+		var ms := (now - _last) / 1000.0
+		_frames.append(ms)
+		if ms > HITCH and _live:
+			_hitches.append({"at": sim.time, "ms": ms, "cpu": _sim_us / 1000.0, "what": "、".join(_heard) if not _heard.is_empty() else "無事件"})
 		_gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
 		_cpu.append(RenderingServer.viewport_get_measured_render_time_cpu(rid) + RenderingServer.get_frame_setup_time_cpu() + _sim_us / 1000.0)
 	_last = now
 	if not _live:
 		return
+	_heard.clear()
 	if sim.result == BattleSim.Result.ONGOING:
 		_acc += real
 		while _acc >= STEP and sim.result == BattleSim.Result.ONGOING:
 			_acc -= STEP
 			sim.step(STEP)
 			for e in sim.drain():
+				if e.type not in _heard:
+					_heard.append(e.type)
 				view.handle(e)
 				hud.handle(e)
 	var a := clampf(_acc / STEP, 0.0, 1.0)
@@ -143,6 +153,12 @@ func _begin() -> void:
 	_close()
 	results.clear()
 	probes.clear()
+	_tip.text = "預熱"      # 先跑一段不計分，免得第一關吃虧
+	_load(FIGHTS[1])
+	_live = true
+	await _wait(8.0)
+	if run != _run:
+		return
 	for i in FIGHTS.size():
 		var d: Array = FIGHTS[i]
 		_tip.text = "%d / %d　%s" % [i + 1, FIGHTS.size() + 1, d[0]]
@@ -177,7 +193,7 @@ func _probe(run: int) -> void:
 		if run != _run:
 			break
 		_tip.text = "%d / %d　逐項檢查：%s" % [FIGHTS.size() + 1, FIGHTS.size() + 1, PROBES[i]]
-		get_viewport().scaling_3d_scale = 0.7 if i == 1 else 1.0
+		get_viewport().scaling_3d_scale = LOAD * 0.707 if i == 1 else LOAD
 		clouds.visible = i != 2
 		env.glow_enabled = i != 3
 		get_viewport().msaa_3d = Viewport.MSAA_DISABLED if i == 4 else msaa
@@ -190,7 +206,7 @@ func _probe(run: int) -> void:
 			var r := _close_meter(PROBES[i])
 			probes.append(r.gpu if r.gpu > 0.0 else r.ms)
 	if run == _run:      # 全開再量一次取平均，抵消剛載入和發熱的偏差
-		get_viewport().scaling_3d_scale = 1.0
+		get_viewport().scaling_3d_scale = LOAD
 		hud.show()
 		await _wait(0.8)
 		_open_meter()
@@ -242,6 +258,7 @@ func _open_meter() -> void:
 	_frames.clear()
 	_gpu.clear()
 	_cpu.clear()
+	_hitches.clear()
 	_last = 0
 	_measuring = true
 
@@ -249,7 +266,7 @@ func _open_meter() -> void:
 func _close_meter(title: String) -> Dictionary:
 	_measuring = false
 	if _frames.is_empty():
-		return {"name": title, "fps": 0.0, "low": 0.0, "ms": 0.0, "gpu": 0.0, "cpu": 0.0, "score": 0.0}
+		return {"name": title, "fps": 0.0, "low": 0.0, "ms": 0.0, "gpu": 0.0, "cpu": 0.0, "score": 0.0, "hitches": []}
 	var ms := _mean(_frames)
 	var sorted := _frames.duplicate()
 	sorted.sort()
@@ -257,7 +274,7 @@ func _close_meter(title: String) -> Dictionary:
 	var gpu := _mean(_gpu)
 	var cpu := _mean(_cpu)
 	var cost := maxf(gpu, cpu) if gpu > 0.05 else ms      # 有些手機量不到圖形耗時，就用實際間隔
-	return {"name": title, "fps": 1000.0 / ms, "low": 1000.0 / _mean(worst), "ms": ms, "gpu": gpu if gpu > 0.05 else 0.0, "cpu": cpu, "score": 1000.0 * (1000.0 / 60.0) / maxf(cost, 0.1)}
+	return {"name": title, "fps": 1000.0 / ms, "low": 1000.0 / _mean(worst), "ms": ms, "gpu": gpu if gpu > 0.05 else 0.0, "cpu": cpu, "score": 1000.0 * (1000.0 / 60.0) / maxf(cost, 0.1), "hitches": _hitches.duplicate()}
 
 
 static func _mean(list: PackedFloat32Array) -> float:
@@ -279,7 +296,7 @@ func total() -> int:
 
 func _home() -> void:
 	var v := _open("空戰指揮官　跑分")
-	_label(v, "自動跑四個戰場，再逐項檢查畫面效果，大約一分半鐘。", 24, Color.WHITE)
+	_label(v, "自動跑四個戰場，再逐項檢查畫面效果，不到兩分鐘。", 24, Color.WHITE)
 	_label(v, "測試前請關掉省電模式，中途不要切到別的 App。按返回鍵可以停止。", 21, Color(1, 1, 1, 0.7))
 	_row(v, [["開始跑分", _begin], ["耐久測試 5 分鐘", _begin_soak]])
 
@@ -292,16 +309,17 @@ func _report() -> void:
 		_label(v, "%d 分" % t, 58, GOOD if t >= 1000 else (WARN if t >= 600 else BAD))
 		_label(v, _verdict(), 22, Color.WHITE)
 		var g := GridContainer.new()
-		g.columns = 6
+		g.columns = 7
 		g.add_theme_constant_override("h_separation", 34)
 		g.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		v.add_child(g)
-		for h: String in ["戰場", "平均幀", "最低 1%", "圖形 ms", "運算 ms", "分數"]:
+		for h: String in ["戰場", "平均幀", "最低 1%", "卡頓", "圖形 ms", "運算 ms", "分數"]:
 			_label(g, h, 19, Color(1, 1, 1, 0.6))
 		for r in results:
 			_label(g, r.name, 21, Color.WHITE)
 			_label(g, "%.0f" % r.fps, 21, _shade(r.fps))
 			_label(g, "%.0f" % r.low, 21, _shade(r.low))
+			_label(g, "%d 次" % r.hitches.size(), 21, GOOD if r.hitches.is_empty() else (WARN if r.hitches.size() < 4 else BAD))
 			_label(g, "%.1f" % r.gpu if r.gpu > 0.0 else "無", 21, Color.WHITE)
 			_label(g, "%.1f" % r.cpu, 21, Color.WHITE)
 			_label(g, "%d" % r.score, 21, Color.WHITE)
@@ -338,7 +356,7 @@ func _verdict() -> String:
 
 
 func _savings() -> Array:
-	var out := ["靜止畫面 %.1f ms" % probes[0]]
+	var out := ["加壓靜止畫面 %.1f ms" % probes[0]]
 	for i in range(1, probes.size()):
 		out.append("%s 省 %.1f" % [PROBES[i], probes[0] - probes[i]])
 	return out
@@ -354,7 +372,9 @@ func _device() -> String:
 func text() -> String:
 	var out := ["空戰指揮官 跑分　%d 分" % total() if not results.is_empty() else "空戰指揮官 耐久測試", _device()]
 	for r in results:
-		out.append("%s：平均 %.1f 幀，最低 1%% %.1f 幀，圖形 %.2f ms，運算 %.2f ms，%d 分" % [r.name, r.fps, r.low, r.gpu, r.cpu, r.score])
+		out.append("%s：平均 %.1f 幀，最低 1%% %.1f 幀，卡頓 %d 次，圖形 %.2f ms，運算 %.2f ms，%d 分" % [r.name, r.fps, r.low, r.hitches.size(), r.gpu, r.cpu, r.score])
+		for h in r.hitches.slice(0, 8):
+			out.append("　第 %.1f 秒 %.0f ms，腳本 %.1f ms，%s" % [h.at, h.ms, h.cpu, h.what])
 	if probes.size() == PROBES.size():
 		out.append("、".join(_savings()))
 	if not soak.is_empty():

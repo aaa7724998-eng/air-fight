@@ -79,6 +79,7 @@ static func mesh(id: String) -> ArrayMesh:
 			"BOMBER": _bomber(st)
 			"AWACS": _awacs(st)
 			"DISH": _dish(st)
+			"CHUTE": _chute(st)
 		st.generate_normals()
 		_cache[id] = st.commit()
 		_cache[id].surface_set_material(0, material())
@@ -522,3 +523,13 @@ static func _awacs(st: SurfaceTool) -> void:
 static func _dish(st: SurfaceTool) -> void:
 	_lathe(st, Vector3.ZERO, [[-0.9, 0.5], [-0.8, 5.0], [0.0, 8.0], [0.8, 5.0], [0.9, 0.5]], Color(0.3, 0.33, 0.36), 28)
 	_box(st, Vector3(15.4, 0.5, 1.6), Vector3.ZERO, Color(0.72, 0.73, 0.72))
+
+
+## 降落傘：傘衣、傘繩、飛行員合成一份
+static func _chute(st: SurfaceTool) -> void:
+	var cloth := Color(0.78, 0.74, 0.64)
+	_lathe(st, Vector3.ZERO, [[0.0, 7.9], [2.2, 7.5], [4.4, 6.2], [6.2, 3.9], [7.0, 1.0], [7.1, 0.1]], cloth, 16)
+	for i in 8:
+		var a := TAU * i / 8.0
+		_rod(st, Vector3(cos(a) * 7.8, 0, sin(a) * 7.8), Vector3(0, -13, 0), 0.05, DARK, 3)
+	_lathe(st, Vector3(0, -15.4, 0), [[0.0, 0.2], [0.3, 0.55], [1.6, 0.6], [2.0, 0.3], [2.2, 0.4], [2.6, 0.35], [2.8, 0.05]], Color(0.26, 0.3, 0.2), 8)

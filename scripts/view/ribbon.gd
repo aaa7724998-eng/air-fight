@@ -37,6 +37,17 @@ func _init() -> void:
 	extra_cull_margin = 16384.0
 
 
+## 重用前清空
+func reset() -> void:
+	_pts.clear()
+	_age.clear()
+	_im.clear_surfaces()
+	max_points = 36
+	spacing = 14.0
+	emitting = true
+	show()
+
+
 ## 回傳 false 代表已完全消散
 func advance(head: Vector3, dt: float, cam: Vector3) -> bool:
 	for i in _age.size():
