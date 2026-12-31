@@ -11,6 +11,20 @@ const RING := 18
 
 const HAMMER := 4          ## 重錘隊：對地打擊機
 const ALBATROSS := 5       ## 信天翁隊：艦載機
+## 各國王牌（role = 10 + Fighter.boss）
+const SUNDIAL := 11        ## 赫利昂「日晷」：遠距狙擊
+const IRON_WINTER := 12    ## 伏洛斯「鐵冬」：重裝甲
+const WHITE_QUEEN := 13    ## 薩維亞「白后」：決鬥者
+const TRADE_WIND := 14     ## 艾斯塔「信風」：極速
+const SHARK := 15          ## 拉岡「獨眼鯊」：海盜
+## [底色, 迷彩副色, 機腹, 記號色, 尾尖識別色, 翼尖位置, 翼尖尾跡色]
+const BOSSES := {
+	SUNDIAL: [Color(0.55, 0.52, 0.45), Color(0.5, 0.47, 0.41), Color(0.62, 0.61, 0.57), Color(0.24, 0.17, 0.1), Color(0.72, 0.52, 0.22), Vector3(7.7, 0.15, 3.9), Color(0.95, 0.85, 0.6)],
+	IRON_WINTER: [Color(0.31, 0.33, 0.35), Color(0.25, 0.27, 0.29), Color(0.36, 0.38, 0.4), Color(0.8, 0.86, 0.9), Color(0.5, 0.13, 0.11), Vector3(5.6, -0.1, 3.2), Color(0.8, 0.9, 1.0)],
+	WHITE_QUEEN: [Color(0.78, 0.76, 0.71), Color(0.74, 0.72, 0.675), Color(0.7, 0.69, 0.665), Color(0.62, 0.45, 0.16), Color(0.62, 0.45, 0.16), Vector3(6.35, 1.95, 6.9), Color(1.0, 0.94, 0.78)],
+	TRADE_WIND: [Color(0.3, 0.42, 0.42), Color(0.27, 0.385, 0.39), Color(0.5, 0.58, 0.58), Color(0.72, 0.86, 0.82), Color(0.72, 0.86, 0.82), Vector3(4.0, -0.1, 6.3), Color(0.6, 1.0, 0.85)],
+	SHARK: [Color(0.225, 0.22, 0.29), Color(0.19, 0.19, 0.25), Color(0.55, 0.55, 0.58), Color(0.035, 0.03, 0.04), Color(0.4, 0.22, 0.5), Vector3(5.8, -1.1, 3.9), Color(0.75, 0.65, 0.95)],
+}
 
 static var _noise: NoiseTexture2D
 static var _stores := {}
@@ -18,6 +32,8 @@ static var _stores := {}
 
 ## 翼尖位置（機體座標，右側），凝結尾從這裡拉出
 static func wingtip(enemy: bool, wind := false, prime := false, sweep := 0.0, role := 0) -> Vector3:
+	if role in BOSSES:
+		return BOSSES[role][5]
 	if role:
 		return Vector3(6.3, 0.05, 1.6) if role == HAMMER else Vector3(6.6, 0.25, 3.0)
 	if wind:
@@ -51,6 +67,8 @@ static func build_wing(side: float, prime: bool) -> ArrayMesh:
 
 
 static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false, role := 0) -> ArrayMesh:
+	if role in BOSSES:
+		accent = BOSSES[role][4]
 	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -78,6 +96,8 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 			_wing(st, Vector3(s * 1.2, -0.55, 4.4), Vector3(s * 1.7, -1.5, 6.0), Vector3(s * 1.7, -1.5, 6.7), Vector3(s * 1.2, -0.55, 6.5), 0.1, 0.04, PAINT, PAINT, 1.0)
 			if s > 0.0:
 				_wing(st, Vector3(0, 0.7, 2.0), Vector3(0, 3.5, 6.2), Vector3(0, 3.5, 7.5), Vector3(0, 0.3, 7.0), 0.24, 0.06, PAINT, mark, 0.92)
+		elif role in BOSSES:
+			_boss_wings(st, role, s, mark)
 		elif role == HAMMER:      # 粗短直翼、方正雙尾、肩部裝甲，機鼻一門重砲
 			_wing(st, Vector3(s * 1.0, -0.05, -1.7), Vector3(s * 6.3, 0.05, -0.5), Vector3(s * 6.3, 0.05, 1.7), Vector3(s * 1.0, -0.05, 2.7), 0.5, 0.3, PAINT, mark, 0.92)
 			_wing(st, Vector3(s * 1.2, 0.05, 5.4), Vector3(s * 3.6, 0.1, 6.0), Vector3(s * 3.6, 0.1, 7.8), Vector3(s * 1.2, 0.05, 7.9), 0.22, 0.16, PAINT, PAINT, 1.0)
@@ -132,6 +152,13 @@ static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool,
 		mat.set_shader_parameter("paint_b", Color(0.23, 0.265, 0.315))
 		mat.set_shader_parameter("belly", Color(0.34, 0.375, 0.42))
 		mat.set_shader_parameter("gale", 2.0 if prime else 1.0)
+	elif role in BOSSES:
+		var look: Array = BOSSES[role]
+		mat.set_shader_parameter("paint_a", look[0])
+		mat.set_shader_parameter("paint_b", look[1])
+		mat.set_shader_parameter("belly", look[2])
+		mat.set_shader_parameter("trim", look[3])
+		mat.set_shader_parameter("crest", role - 10)
 	elif role == HAMMER:
 		mat.set_shader_parameter("paint_a", Color(0.37, 0.4, 0.36))
 		mat.set_shader_parameter("paint_b", Color(0.26, 0.29, 0.27))
@@ -358,3 +385,48 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
 	_tri(st, a, b, c, col)
 	_tri(st, a, c, d, col)
+
+
+## 王牌座機的翼面與外掛外形，每側各呼叫一次
+static func _boss_wings(st: SurfaceTool, role: int, s: float, mark: Color) -> void:
+	match role:
+		SUNDIAL:      # 細長高展弦比主翼、晷針似的高垂尾、加長機鼻與背部感測艙
+			_wing(st, Vector3(s * 0.55, 0.1, -5.0), Vector3(s * 1.5, 0.02, -1.6), Vector3(s * 1.5, 0.02, 0.8), Vector3(s * 0.7, 0.1, 0.8), 0.1, 0.1, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.0, 0.0, -1.1), Vector3(s * 7.7, 0.15, 3.2), Vector3(s * 7.7, 0.15, 3.95), Vector3(s * 1.0, 0.0, 2.7), 0.36, 0.08, PAINT, mark, 0.95)
+			_wing(st, Vector3(s * 1.4, -0.1, 5.4), Vector3(s * 3.9, -0.1, 7.2), Vector3(s * 3.9, -0.1, 7.8), Vector3(s * 1.4, -0.1, 7.3), 0.14, 0.05, PAINT, PAINT, 1.0)
+			if s > 0.0:
+				_wing(st, Vector3(0, 0.7, 2.6), Vector3(0, 4.5, 6.9), Vector3(0, 4.5, 7.7), Vector3(0, 0.3, 7.3), 0.26, 0.06, PAINT, mark, 0.92)
+				_loft(st, 0.0, 0.0, [[-11.6, 0.03, 0.03, 0.03, 2.0], [-8.4, 0.07, 0.07, 0.07, 2.0]], METAL, 8)
+				_loft(st, 0.0, 0.86, [[-1.0, 0.05, 0.05, 0.05, 2.0], [0.0, 0.34, 0.34, 0.2, 2.4], [3.2, 0.34, 0.34, 0.2, 2.4], [4.4, 0.05, 0.05, 0.05, 2.0]], PAINT, 12)
+		IRON_WINTER:      # 厚重截尖翼、四片垂尾、肩部與側面裝甲塊
+			_wing(st, Vector3(s * 1.0, 0.0, -2.9), Vector3(s * 5.6, -0.1, 0.2), Vector3(s * 5.6, -0.1, 3.7), Vector3(s * 1.0, 0.0, 4.6), 0.62, 0.34, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.4, -0.05, 5.3), Vector3(s * 4.0, -0.05, 6.4), Vector3(s * 4.0, -0.05, 8.2), Vector3(s * 1.4, -0.05, 8.1), 0.26, 0.18, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.2, 0.3, 3.0), Vector3(s * 1.7, 2.9, 5.2), Vector3(s * 1.7, 2.9, 7.2), Vector3(s * 1.2, 0.3, 7.4), 0.3, 0.18, PAINT, mark, 0.88)
+			_wing(st, Vector3(s * 3.0, 0.05, 2.0), Vector3(s * 3.35, 1.9, 3.5), Vector3(s * 3.35, 1.9, 4.9), Vector3(s * 3.0, 0.05, 4.6), 0.24, 0.16, PAINT, PAINT, 1.0)
+			_loft(st, s * 1.62, -0.1, [[-3.4, 0.05, 0.05, 0.05, 6.0], [-2.7, 0.3, 0.55, 0.62, 6.0], [4.4, 0.34, 0.6, 0.62, 6.0], [5.8, 0.1, 0.2, 0.2, 6.0]], PAINT, 12)
+			_loft(st, s * 0.52, 0.5, [[-1.6, 0.05, 0.05, 0.05, 4.0], [-0.8, 0.42, 0.5, 0.2, 5.0], [3.4, 0.42, 0.42, 0.2, 5.0], [5.2, 0.1, 0.1, 0.1, 4.0]], PAINT, 12)
+			_loft(st, s * 0.5, -0.05, [[-7.0, 0.05, 0.05, 0.05, 4.0], [-6.2, 0.22, 0.34, 0.36, 5.0], [-3.2, 0.36, 0.5, 0.52, 5.0]], PAINT, 12)
+		WHITE_QUEEN:      # 一筆連到底的曲線翼，翼端揚起；小前翼像領巾
+			_wing(st, Vector3(s * 0.45, 0.12, -5.4), Vector3(s * 2.2, 0.06, -0.75), Vector3(s * 2.2, 0.06, 4.3), Vector3(s * 0.7, 0.1, 4.6), 0.16, 0.26, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 2.2, 0.06, -0.75), Vector3(s * 4.5, 0.22, 2.9), Vector3(s * 4.5, 0.22, 5.4), Vector3(s * 2.2, 0.06, 4.3), 0.26, 0.15, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 4.5, 0.22, 2.9), Vector3(s * 5.9, 0.85, 5.1), Vector3(s * 5.9, 0.85, 6.3), Vector3(s * 4.5, 0.22, 5.4), 0.15, 0.09, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 5.9, 0.85, 5.1), Vector3(s * 6.35, 1.95, 6.5), Vector3(s * 6.35, 1.95, 7.0), Vector3(s * 5.9, 0.85, 6.3), 0.09, 0.04, PAINT, mark, 0.6)
+			_wing(st, Vector3(s * 0.4, 0.28, -6.5), Vector3(s * 1.9, 0.5, -5.2), Vector3(s * 1.9, 0.5, -4.9), Vector3(s * 0.55, 0.28, -5.4), 0.08, 0.04, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.15, 0.3, 4.0), Vector3(s * 2.1, 3.3, 7.4), Vector3(s * 2.1, 3.3, 8.0), Vector3(s * 1.15, 0.3, 6.9), 0.15, 0.04, PAINT, mark, 0.93)
+		TRADE_WIND:       # 緊貼機身的箭形窄翼、長翼前緣、小 V 尾與腹鰭
+			_wing(st, Vector3(s * 0.2, 0.05, -7.4), Vector3(s * 1.5, 0.0, -0.6), Vector3(s * 1.5, 0.0, 1.0), Vector3(s * 0.7, 0.05, 1.0), 0.08, 0.12, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.5, 0.0, -0.6), Vector3(s * 4.0, -0.1, 5.7), Vector3(s * 4.0, -0.1, 6.5), Vector3(s * 1.2, 0.0, 6.0), 0.24, 0.06, PAINT, mark, 0.96)
+			_wing(st, Vector3(s * 0.9, 0.35, 4.6), Vector3(s * 2.3, 1.9, 7.6), Vector3(s * 2.3, 1.9, 8.3), Vector3(s * 0.9, 0.35, 7.4), 0.13, 0.04, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.1, -0.55, 4.6), Vector3(s * 1.55, -1.5, 6.9), Vector3(s * 1.55, -1.5, 7.6), Vector3(s * 1.1, -0.55, 6.9), 0.1, 0.04, PAINT, PAINT, 1.0)
+			if s > 0.0:
+				_loft(st, 0.0, 0.0, [[-10.4, 0.02, 0.02, 0.02, 2.0], [-8.2, 0.13, 0.11, 0.12, 2.0]], PAINT, 10)
+		SHARK:            # 下垂胸鰭翼、背鰭、尾鰭；只有左側有一顆紅色光學「眼」
+			_wing(st, Vector3(s * 1.0, 0.15, -2.0), Vector3(s * 5.8, -1.1, 3.0), Vector3(s * 5.5, -1.03, 4.0), Vector3(s * 1.0, 0.15, 3.0), 0.4, 0.09, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.4, -0.05, 5.2), Vector3(s * 3.6, 0.5, 7.7), Vector3(s * 3.5, 0.48, 8.4), Vector3(s * 1.4, -0.05, 7.0), 0.16, 0.05, PAINT, PAINT, 1.0)
+			_loft(st, s * 0.36, -0.08, [[-8.0, 0.05, 0.05, 0.05, 2.0], [-7.2, 0.3, 0.3, 0.34, 2.2], [-5.4, 0.4, 0.4, 0.5, 2.3], [-3.4, 0.38, 0.3, 0.42, 2.3]], PAINT, 12)      # 鈍而寬的吻部
+			if s > 0.0:
+				_wing(st, Vector3(0, 0.75, 0.2), Vector3(0, 3.5, 4.4), Vector3(0, 3.25, 5.2), Vector3(0, 0.6, 3.6), 0.3, 0.07, PAINT, mark, 0.93)
+				_wing(st, Vector3(0, 0.4, 5.6), Vector3(0, 2.1, 8.0), Vector3(0, 1.95, 8.6), Vector3(0, 0.2, 7.6), 0.18, 0.05, PAINT, PAINT, 1.0)
+			else:
+				_loft(st, -0.66, 0.22, [[-6.7, 0.06, 0.06, 0.06, 2.0], [-6.5, 0.24, 0.24, 0.24, 2.0], [-5.6, 0.2, 0.2, 0.2, 2.0], [-5.0, 0.03, 0.03, 0.03, 2.0]], METAL, 12)
+				_loft(st, -0.68, 0.22, [[-6.78, 0.02, 0.02, 0.02, 2.0], [-6.72, 0.16, 0.16, 0.16, 2.0], [-6.6, 0.17, 0.17, 0.17, 2.0]], Color(1.0, 0.12, 0.06, 0.6), 12)

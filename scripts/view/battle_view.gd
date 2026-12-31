@@ -61,6 +61,9 @@ static func _air(f: Fighter) -> Color:
 
 ## 有專屬機體的我方小隊
 static func _role(f: Fighter) -> int:
+	var boss: Variant = f.get("boss")
+	if boss:
+		return 10 + int(boss)
 	return f.flight if f.team == 0 and not f.npc and f.flight in [PlaneMeshBuilder.HAMMER, PlaneMeshBuilder.ALBATROSS] else 0
 
 
@@ -113,7 +116,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		mi.add_child(burner)
 		for ground: bool in [false, true]:      # 掛彈：剩幾枚就顯示幾枚，模型共用
 			var rack := MultiMeshInstance3D.new()
-			rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind)
+			rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind or _role(f) > 10)
 			rack.name = "Agm" if ground else "Aam"
 			mi.add_child(rack)
 		var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
@@ -138,6 +141,11 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		add_child(pivot)
 		_planes[f] = pivot
 		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
+		if _role(f) > 10:
+			for r: Ribbon in _trails[f]:
+				r.color = Color(PlaneMeshBuilder.BOSSES[_role(f)][6], 0.55)
+				r.width = 1.7
+				r.fade_time = 2.4
 		if f.wind or f.drift:      # 翼尖是有色長尾，另有四條只在側滑時出現的氣流
 			_trails[f] = [_ribbon(1.8, _air(f), 3.2, 3.0), _ribbon(1.8, _air(f), 3.2, 3.0)]
 			for i in 4:

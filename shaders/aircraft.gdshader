@@ -11,6 +11,8 @@ uniform float gale = 0.0;         // 1 = ACE 隊：午夜藍灰霧面金屬，�
 uniform float ash = 0.0;          // SHADOW：黑煙從機尾往前吞沒灰白機身；數值越大燻得越深
 uniform float ember = 0.0;        // 1 = SHADOW 22，編號改成暗紅
 uniform int number = 0;           // 機身編號，0 = 不畫
+uniform int crest = 0;            // 各國王牌的記號：1 日晷 2 鐵冬 3 白后 4 信風 5 獨眼鯊
+uniform vec3 trim : source_color = vec3(1.0);
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 varying vec3 at;
 varying vec3 face;
@@ -89,6 +91,28 @@ void fragment() {
 		float lines = max(seam(p.y + floor(p.x * 0.55) * 0.7, 2.1, 0.009), seam(p.x + 0.4, 1.8, 0.008));
 		col *= 1.0 - 0.38 * lines;
 	}
+	if (crest > 0 && !metal) {
+		float px = max(fwidth(at.z) + fwidth(at.x) * 0.5, 0.001);
+		float x = abs(at.x);
+		float line = 0.0;
+		if (crest == 1 && flat_top) {      // 翼面上的晷盤：一圈細弧加刻度
+			vec2 d = at.xz - vec2(0.0, 0.4);
+			float r = length(d);
+			float ticks = step(abs(fract(atan(d.x, d.y) * 3.8197186) - 0.5), 0.05) * step(3.55, r) * step(r, 3.95);
+			line = max(1.0 - smoothstep(0.03, 0.03 + px, abs(r - 4.0)), ticks) * step(1.3, x);
+		} else if (crest == 2) {           // 結在迎風面的霜
+			float frost = texture(noise, vec2(at.x + at.y, at.z * 0.6) * 0.16).r;
+			line = smoothstep(0.45, 1.05, frost * 0.55 + smoothstep(-3.2, -8.4, at.z) * 0.75) * 0.6;
+		} else if (crest == 3 && flat_top) {      // 沿翼前緣的金線
+			line = 1.0 - smoothstep(0.03, 0.03 + px, abs(at.z + 5.45 - 2.75 * x + 0.14 * x * x) * 0.5 + step(x, 0.72));
+		} else if (crest == 4 && flat_top) {      // 機背一道貫穿的細線
+			line = (1.0 - smoothstep(0.05, 0.05 + max(fwidth(at.x), 0.001), x)) * step(-1.0, at.z);
+		} else if (crest == 5) {           // 上深下淺，側面三道鰓
+			col = mix(col, belly, smoothstep(0.35, -0.25, face.y + (texture(noise, at.xz * 0.12).r - 0.5) * 0.5));
+			line = step(abs(at.y), 0.32) * step(0.5, x) * step(x, 1.7) * step(abs(fract((at.z + at.y * 0.35 + 1.9) / 0.34) - 0.5), 0.16) * step(-1.9, at.z) * step(at.z, -0.88) * (flat_top ? 0.0 : 1.0);
+		}
+		col = mix(col, trim, line * 0.92 * (crest == 5 ? 1.0 : step(0.0, face.y + 0.2)));
+	}
 	if (gale > 0.5 && !metal) {
 		rough -= 0.1;
 		metallic = 0.45;
@@ -120,7 +144,7 @@ void fragment() {
 	}
 	// 翼面識別標誌：圓環內的三角
 	vec2 m = vec2(abs(at.x) - 3.75, at.z - 1.95);
-	if (flat_top && splinter < 0.5 && gale < 0.5 && ash == 0.0) {
+	if (flat_top && splinter < 0.5 && gale < 0.5 && ash == 0.0 && crest == 0) {
 		float r = length(m);
 		float px = max(fwidth(r), 0.001);
 		float ring = 1.0 - smoothstep(0.045, 0.045 + px, abs(r - 0.5));
