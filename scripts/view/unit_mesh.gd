@@ -81,6 +81,7 @@ static func mesh(id: String) -> ArrayMesh:
 			"TRUCK": _truck(st, id.ends_with("_ALLY"))
 			"CIVCAR": _civ_car(st)
 			"CIVVAN": _civ_van(st)
+			"LIFTER": _lifter(st)
 			"BUNKER": _bunker(st)
 			"CRANE": _crane(st)
 			"DEPOT": _depot(st)
@@ -764,3 +765,22 @@ static func _civ_van(st: SurfaceTool) -> void:
 	for s: float in [-1.0, 1.0]:
 		for z: float in [-4.4, 4.4]:
 			_wheel(st, Vector3(s * 2.2, 1.1, z), 1.1, 0.9)
+
+
+## 撤退用的運輸機：上單翼、粗胖機身、上翹的尾門，四具渦槳
+static func _lifter(st: SurfaceTool) -> void:
+	var c := Color(0.47, 0.52, 0.55)
+	PlaneMeshBuilder._loft(st, 0.0, 0.0, [[-19.0, 0.2, 0.2, 0.3, 2.0], [-17.8, 1.6, 1.3, 1.6, 2.2], [-14.5, 2.9, 2.9, 2.8, 2.4], [6.0, 2.9, 2.9, 2.9, 2.6], [13.0, 2.0, 2.8, 0.4, 2.4], [20.0, 0.6, 2.4, -1.2, 2.0], [21.0, 0.1, 2.0, -1.6, 2.0]], c, 16)
+	_wedge(st, Vector2(3.6, 2.6), Vector2(3.0, 1.0), 1.3, Vector3(0, 1.8, -15.6), GLASS, 0.7)
+	for s: float in [-1.0, 1.0]:
+		PlaneMeshBuilder._wing(st, Vector3(0, 3.0, -4.6), Vector3(s * 21, 3.1, -2.4), Vector3(s * 21, 3.1, 0.0), Vector3(0, 3.0, 1.4), 1.2, 0.4, c, c, 1.0)
+		PlaneMeshBuilder._wing(st, Vector3(0, 2.2, 15), Vector3(s * 8.5, 2.6, 17.6), Vector3(s * 8.5, 2.6, 19.8), Vector3(0, 2.2, 20), 0.5, 0.2, c, c, 1.0)
+		for x: float in [6.2, 12.2]:
+			PlaneMeshBuilder._loft(st, s * x, 2.6, [[-9.0, 0.2, 0.2, 0.2, 2.0], [-8.2, 0.75, 0.8, 0.8, 2.0], [-3.0, 0.7, 0.8, 0.8, 2.0], [-0.5, 0.2, 0.3, 0.3, 2.0]], c.darkened(0.15), 10)
+			st.set_smooth_group(-1)
+			for k in 6:      # 槳葉
+				var d := Vector3(cos(TAU * k / 6.0), sin(TAU * k / 6.0), 0)
+				var w := Vector3(-d.y, d.x, 0) * 0.22
+				PlaneMeshBuilder._quad(st, Vector3(s * x, 2.6, -8.7) + d * 0.3 - w, Vector3(s * x, 2.6, -8.7) + d * 2.7 - w, Vector3(s * x, 2.6, -8.7) + d * 2.7 + w, Vector3(s * x, 2.6, -8.7) + d * 0.3 + w, DARK)
+		_box(st, Vector3(0.9, 1.5, 6.0), Vector3(s * 3.0, -2.3, 0), c.darkened(0.12))
+	PlaneMeshBuilder._wing(st, Vector3(0, 2.2, 12), Vector3(0, 10.2, 17.4), Vector3(0, 10.2, 20.6), Vector3(0, 1.6, 20.4), 0.7, 0.3, c, Color(0.2, 0.46, 0.7), 0.82)

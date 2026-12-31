@@ -15,6 +15,7 @@ var _t := 0.0
 var _cars: Array[Dictionary] = []      ## 撤退任務裡跟著車隊逃難的民車
 var _car_mm: Array[MultiMesh] = []
 var _dust_t := 0.0
+var _lift_t := 6.0               ## 下一架撤離運輸機的倒數
 
 
 func _init(view: BattleView) -> void:
@@ -77,6 +78,10 @@ func _drive(dt: float, eye: Vector3) -> void:
 	if _cars.is_empty():
 		return
 	var n := [0, 0]
+	_lift_t -= dt
+	if _lift_t <= 0.0:      # 每隔一陣子有運輸機低空往後方撤離
+		_lift_t = randf_range(22.0, 36.0)
+		_airlift()
 	_dust_t -= dt
 	var puff := _dust_t <= 0.0 and dt > 0.0
 	if puff:
@@ -100,6 +105,15 @@ func _drive(dt: float, eye: Vector3) -> void:
 			_view._add_ball(at - c.dir * 8.0 + Vector3.UP * 3.0, -c.dir * 5.0 + Vector3.UP * 4.0, Color(0.45, 0.39, 0.29), randf_range(12, 21), 1.9, 1.0, false)
 	for k in 2:
 		_car_mm[k].visible_instance_count = n[k]
+
+
+func _airlift() -> void:
+	for i in 2:
+		var mi := MeshInstance3D.new()
+		mi.mesh = UnitMesh.mesh("LIFTER")
+		mi.basis = Basis(Vector3.UP, PI).scaled(Vector3.ONE * 1.7)      # 機頭朝 +z，往我方後方
+		_view.add_child(mi)
+		_view._fx.append({"kind": "flyby", "node": mi, "pos": Terrain.BASE + Vector3(-520.0 + i * 190.0, 430.0 + i * 45.0, -900.0 - i * 260.0), "vel": Vector3(0, 9, 165), "t": 0.0, "life": 42.0, "trail": _view._ribbon(3.0, Color(0.5, 0.5, 0.5, 0.3), 1.6, 6.0)})
 
 
 ## 增援趕到：一隊飛機拉著凝結尾高速通過上空。team 0 從我方後方來，1 從敵方後方來
