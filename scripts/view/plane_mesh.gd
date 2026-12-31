@@ -125,33 +125,36 @@ static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool)
 	return mat
 
 
-## 掛載：剩幾枚就畫幾枚。aam = 空對空，agm = 對地；同樣數量的共用一份網格
-static func stores(enemy: bool, aam: int, agm: int, wind := false, prime := false) -> ArrayMesh:
-	var key := [enemy, aam, agm, wind, prime]
+## 一架飛機的掛彈位置，每架各一份，用 visible_instance_count 控制顯示幾枚
+static func stores(enemy: bool, ground: bool, wind: bool) -> MultiMesh:
+	var spots: Array[Vector3] = []
+	if wind:      # 機翼會動，飛彈改貼在機腹和翼套下
+		spots.assign([Vector3(0.98, -0.88, 3.4), Vector3(-0.98, -0.88, 3.4)] if ground else
+			[Vector3(2.15, -0.16, 1.0), Vector3(-2.15, -0.16, 1.0), Vector3(0.98, -0.88, 0.2), Vector3(-0.98, -0.88, 0.2)])
+	else:
+		for k in 4 if ground else 8:
+			var x := (2.2 if ground else 4.9) - (k / 2) * (-0.75 if ground else 0.75)
+			spots.append(Vector3(x * (-1.0 if k % 2 == 0 else 1.0), -0.42, lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)))
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _store_mesh(ground, wind)
+	mm.instance_count = spots.size()
+	for i in spots.size():
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, spots[i]))
+	return mm
+
+
+static func _store_mesh(ground: bool, wind: bool) -> ArrayMesh:
+	var key := [ground, wind]
 	if _stores.has(key):
 		return _stores[key]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if wind:       # 機翼會動，飛彈改貼在機腹和翼套下
-		const SLOTS := [Vector3(2.15, -0.16, 1.0), Vector3(-2.15, -0.16, 1.0), Vector3(0.98, -0.88, 0.2), Vector3(-0.98, -0.88, 0.2), Vector3(0.98, -0.88, 3.4), Vector3(-0.98, -0.88, 3.4)]
-		for i in mini(aam + agm, SLOTS.size()):
-			_store(st, SLOTS[i], 0.1, 2.6, Color(0.36, 0.39, 0.43))
-	for i in 0 if wind else aam + agm:
-		var ground := i >= aam
-		var k := i - aam if ground else i
-		var s := -1.0 if k % 2 == 0 else 1.0
-		var x := (2.2 if ground else 4.9) - (k / 2) * (-0.75 if ground else 0.75)
-		if x < 1.3 or x > 5.2:
-			continue
-		var z := lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)
-		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6, Color(0.78, 0.79, 0.78))
-		_box(st, Vector3(s * x, -0.2, z), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
-	st.generate_normals()
-	var mesh := st.commit() if aam + agm > 0 else ArrayMesh.new()
-	if mesh.get_surface_count() > 0:
-		mesh.surface_set_material(0, _plain())
-	_stores[key] = mesh
-	return mesh
+	_store(st, Vector3.ZERO, 0.1 if wind else (0.13 if ground else 0.075), 2.3 if ground else 2.6, Color(0.36, 0.39, 0.43) if wind else Color(0.78, 0.79, 0.78))
+	if not wind:
+		_box(st, Vector3(0, 0.22, 0), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
+	_stores[key] = _finish(st)
+	return _stores[key]
 
 
 ## 飛行中的飛彈，機頭朝 -Z，長約 8

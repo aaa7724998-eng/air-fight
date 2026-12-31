@@ -26,6 +26,7 @@ var _canopy := PlaneMeshBuilder.build_canopy()
 var _inside := PlaneMeshBuilder.build_cockpit()
 var _rocket := PlaneMeshBuilder.build_missile()
 var _jet := _jet_mesh()
+var _flame := _flame_mesh()
 var _ring := _ring_mesh()
 var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
@@ -37,6 +38,11 @@ var _last_eye := Vector3.ZERO
 var _clock := 0.0
 var _sites := {}               ## Ground -> Node3D
 var _burn_t := 0.0
+const SPRITES := 480           ## 同時最多幾團煙火
+var _sprites := MultiMesh.new()
+var _spare: Array[Ribbon] = [] ## 用完的拖尾，留著重用
+var _warm_node: Node3D         ## 預熱用，把每種特效材質先畫幾幀
+var _warm_left := 6
 var _awacs: Node3D             ## 預警機，在我方後方高空繞圈，純佈景
 
 
@@ -95,9 +101,11 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 			jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			burner.add_child(jet)
 		mi.add_child(burner)
-		var stores := MeshInstance3D.new()
-		stores.name = "Stores"
-		mi.add_child(stores)
+		for ground: bool in [false, true]:      # 掛彈：剩幾枚就顯示幾枚，模型共用
+			var rack := MultiMeshInstance3D.new()
+			rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind)
+			rack.name = "Agm" if ground else "Aam"
+			mi.add_child(rack)
 		var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
 		muzzle.mesh = _quad
 		muzzle.material_override = _muzzle_mat
@@ -127,6 +135,8 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 			for r: Ribbon in _trails[f]:
 				r.max_points = 70
 		_smoke[f] = null
+	_flame.material = _glow(Color(1.0, 0.78, 0.5), 1.8)
+	_setup_sprites()
 	_build_base()
 	add_child(Scenery.new(sim))
 	if sim.mission.awacs > 0:
@@ -140,6 +150,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		_awacs.get_node("DISH").position = Vector3(0, 9.4, 7)
 		add_child(_awacs)
 	rig = CameraRig.new(sim, cam, self)
+	_warm_up()
 
 
 ## 尾焰錐體，著色器負責畫火焰
@@ -276,12 +287,14 @@ func _wreck_site(g: Ground) -> void:
 
 
 func _ribbon(width: float, color: Color, fade: float, grow := 0.0) -> Ribbon:
-	var r := Ribbon.new()
+	var r: Ribbon = _spare.pop_back() if not _spare.is_empty() else Ribbon.new()
+	r.reset()
 	r.width = width
 	r.color = color
 	r.fade_time = fade
 	r.grow = grow
-	add_child(r)
+	if r.get_parent() == null:
+		add_child(r)
 	return r
 
 
@@ -413,44 +426,67 @@ func _explode(at: Vector3, power: float) -> void:
 	rig.shake(power * 1.2 - at.distance_to(cam.global_position) / 700.0)
 
 
+## 煙火團只是一筆資料，由 _update_fx 寫進同一份 MultiMesh，不建立節點和材質
 func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, energy: float, flare: bool, fire := false) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = _quad
-	var m := _sprite(c, energy)
-	if not flare:      # 煙火貼近鏡頭時淡出，跟拍跳傘或穿過爆炸時不會整片黑
-		m.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
-		m.distance_fade_min_distance = 50.0
-		m.distance_fade_max_distance = 260.0
-	mi.material_override = m
+	_fx.append({"kind": "flare" if flare else "ball", "pos": at, "vel": v, "t": 0.0, "life": life, "size": size, "fire": fire,
+		"tint": Color(c.r * energy, c.g * energy, c.b * energy), "spin": randf() * TAU})
+
+
+func _setup_sprites() -> void:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/sprite.gdshader")
+	m.set_shader_parameter("puff", World.puff_texture())
+	m.render_priority = 1
+	var quad := QuadMesh.new()
+	quad.material = m
+	_sprites.transform_format = MultiMesh.TRANSFORM_3D
+	_sprites.use_colors = true
+	_sprites.use_custom_data = true
+	_sprites.mesh = quad
+	_sprites.instance_count = SPRITES
+	_sprites.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = _sprites
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.position = at
-	mi.scale = Vector3.ONE * size * 0.3
+	mi.custom_aabb = AABB(Vector3.ONE * -20000, Vector3.ONE * 40000)
 	add_child(mi)
-	_fx.append({"kind": "flare" if flare else "ball", "node": mi, "mat": m, "pos": at, "vel": v, "t": 0.0, "life": life, "size": size, "fire": fire, "tint": m.albedo_color})
+
+
+## 戰鬥中才會出現的東西先縮到看不見、在鏡頭前畫幾幀，免得第一次出現時才編譯而卡一下
+func _warm_up() -> void:
+	_warm_node = Node3D.new()
+	_warm_node.position = Vector3(0, 0, -6)
+	_warm_node.scale = Vector3.ONE * 0.0005
+	cam.add_child(_warm_node)
+	for i in 2:
+		_add_ring(Vector3.ZERO, Basis.IDENTITY, Vector3.ZERO, Color.WHITE, 1.0, 0.5)
+		_fx.pop_back().node.reparent(_warm_node, false)
+	_parachute(Vector3.ZERO)
+	_fx.pop_back().node.reparent(_warm_node, false)
+	_new_missile().reparent(_warm_node, false)
+	for mesh: Mesh in [UnitMesh.mesh("BOMBER"), _inside, _canopy]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		_warm_node.add_child(mi)
+	var flash := MeshInstance3D.new()
+	flash.mesh = _quad
+	flash.material_override = _muzzle_mat
+	_warm_node.add_child(flash)
+	for i in 14:      # 先備好一批拖尾，第一次灑熱焰彈就不用現做
+		var r := _ribbon(1.0, Color.WHITE, 1.0)
+		r.emitting = false
+		_loose.append(r)
 
 
 func _parachute(at: Vector3) -> void:
-	var root := Node3D.new()
-	root.position = at
-	add_child(root)
-	var dome := SphereMesh.new()
-	dome.radius = 8.0
-	dome.height = 7.0
-	dome.is_hemisphere = true
-	dome.radial_segments = 16
-	dome.rings = 5
-	_piece(root, dome, Vector3.ZERO, Color(0.78, 0.74, 0.64)).material_override.cull_mode = BaseMaterial3D.CULL_DISABLED
-	for i in 8:      # 傘繩
-		var a := TAU * i / 8.0
-		var rim := Vector3(cos(a), 0, sin(a)) * 7.8
-		var foot := Vector3(0, -13, 0)
-		var cord := _piece(root, _drum(0.05, 0.05, rim.distance_to(foot), 3), (rim + foot) * 0.5, Color(0.3, 0.3, 0.28))
-		cord.basis = Basis(Quaternion(Vector3.UP, (rim - foot).normalized()))
-	var pilot := CapsuleMesh.new()
-	pilot.radius = 0.6
-	pilot.height = 2.8
-	_piece(root, pilot, Vector3(0, -14, 0), Color(0.22, 0.26, 0.17))
-	_fx.append({"kind": "chute", "node": root, "pos": at, "vel": Vector3(4, -9, 0), "t": 0.0, "life": 60.0})
+	var eye := cam.global_position
+	if eye.distance_to(at) < 65.0:      # 別在鏡頭旁邊張開，否則整個畫面被飛行員擋住
+		at = eye + (eye.direction_to(at - Vector3.UP * 25.0) * 65.0 + Vector3.UP * 8.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = UnitMesh.mesh("CHUTE")
+	mi.position = at
+	add_child(mi)
+	_fx.append({"kind": "chute", "node": mi, "pos": at, "vel": Vector3(4, -9, 0), "t": 0.0, "life": 60.0})
 
 
 # ---------------------------------------------------------------- 每幀更新
@@ -471,6 +507,11 @@ func missile_pos(m: Missile, a: float) -> Vector3:
 ## dt = 遊戲時間（慢動作時會變小），real = 真實時間，a = 兩個模擬步之間的內插
 func render(dt: float, real: float, a: float) -> void:
 	_clock += dt
+	if _warm_node:
+		_warm_left -= 1
+		if _warm_left <= 0:
+			_warm_node.queue_free()
+			_warm_node = null
 	rig.update(dt, real, a)
 	var eye := cam.global_position
 	for f: Fighter in _planes:
@@ -501,11 +542,10 @@ func render(dt: float, real: float, a: float) -> void:
 		if f.wind:
 			body.get_node("WingL").transform = PlaneMeshBuilder.wing_pose(-1.0, f.sweep, f.prime)
 			body.get_node("WingR").transform = PlaneMeshBuilder.wing_pose(1.0, f.sweep, f.prime)
-		var stores: MeshInstance3D = body.get_node("Stores")
-		var load_now := f.missiles * 100 + f.agm
-		if stores.get_meta("load", -1) != load_now:
-			stores.set_meta("load", load_now)
-			stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm, f.wind, f.prime)
+		var aam: MultiMesh = body.get_node("Aam").multimesh
+		var agm: MultiMesh = body.get_node("Agm").multimesh
+		aam.visible_instance_count = mini(f.missiles, aam.instance_count)
+		agm.visible_instance_count = mini(f.agm, agm.instance_count)
 		for i in 2:
 			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep) * PLANE_SCALE
 			tip.x *= i * 2 - 1
@@ -535,7 +575,8 @@ func render(dt: float, real: float, a: float) -> void:
 	_loose = _loose.filter(func(r: Ribbon) -> bool:
 		if r.advance(Vector3.ZERO, dt, eye):
 			return true
-		r.queue_free()
+		r.hide()
+		_spare.append(r)
 		return false)
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
@@ -628,24 +669,32 @@ static func _ring_mesh() -> ArrayMesh:
 	return st.commit()
 
 
+func _new_missile() -> Node3D:
+	var holder := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _rocket
+	holder.add_child(mi)
+	var flame := MeshInstance3D.new()
+	flame.mesh = _flame
+	flame.position.z = 4.5
+	holder.add_child(flame)
+	add_child(holder)
+	return holder
+
+
+static func _flame_mesh() -> SphereMesh:
+	var s := SphereMesh.new()
+	s.radius = 0.42
+	s.height = 2.4
+	s.radial_segments = 8
+	s.rings = 4
+	return s
+
+
 func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 	for m in sim.missiles:
 		if not _missiles.has(m):
-			var mi := MeshInstance3D.new()
-			mi.mesh = _rocket
-			var flame := MeshInstance3D.new()
-			var s := SphereMesh.new()
-			s.radius = 0.42
-			s.height = 2.4
-			s.radial_segments = 8
-			s.rings = 4
-			s.material = _glow(Color(1.0, 0.78, 0.5), 1.8)
-			flame.mesh = s
-			flame.position.z = 4.5
-			var holder := Node3D.new()
-			holder.add_child(mi)
-			holder.add_child(flame)
-			add_child(holder)
+			var holder := _new_missile()
 			var tr := _ribbon(2.6, Color(0.95, 0.95, 0.97, 0.8), 2.8, 8.0)
 			tr.max_points = 110
 			tr.spacing = 22.0
@@ -666,6 +715,7 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 
 func _update_fx(dt: float, eye: Vector3) -> void:
 	var keep: Array[Dictionary] = []
+	var n := 0
 	for e in _fx:
 		e.t += dt
 		if e.t >= e.life or e.pos.y < 0.0:
@@ -690,17 +740,26 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 		elif e.kind in ["debris", "flyby"]:
 			e.trail.advance(e.pos, dt, eye)
 		elif e.kind == "flare":
-			e.mat.albedo_color.a = 1.0 - k * k
-			e.node.scale = Vector3.ONE * e.size * randf_range(0.8, 1.3)
+			n = _draw_ball(n, e, Color(e.tint, 1.0 - k * k), e.size * randf_range(0.8, 1.3))
 		elif e.kind == "ring":
 			e.mat.albedo_color.a = (1.0 - k) * (1.0 - k) * e.peak
 			e.node.scale = Vector3.ONE * e.size * (0.12 + 0.88 * sqrt(k))
 		elif e.kind == "ball":
+			var c: Color = e.tint
 			if e.fire:      # 火球由亮橘冷卻成黑煙
-				e.mat.albedo_color = e.tint.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.05, 0.34, k))
-			e.mat.albedo_color.a = (1.0 - k) * 0.9
-			e.node.scale = Vector3.ONE * e.size * (0.3 + 0.7 * sqrt(k))
+				c = c.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.05, 0.34, k))
+			n = _draw_ball(n, e, Color(c, (1.0 - k) * 0.9), e.size * (0.3 + 0.7 * sqrt(k)))
+	_sprites.visible_instance_count = n
 	_fx = keep
+
+
+func _draw_ball(i: int, e: Dictionary, c: Color, size: float) -> int:
+	if i >= SPRITES:
+		return i
+	_sprites.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * size), e.pos))
+	_sprites.set_instance_color(i, c)
+	_sprites.set_instance_custom_data(i, Color(1.0 if e.kind == "flare" else 0.0, e.spin, 0, 0))
+	return i + 1
 
 
 ## 氣流線固定在世界座標，鏡頭移動越快拖得越長
