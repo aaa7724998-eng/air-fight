@@ -76,7 +76,7 @@ func _init() -> void:
 	quit(1 if bad else 0)
 
 
-## 燕子只會在隊友問話後（中間最多插進兩句緊急通報）答「是」或「不是」；單飛時完全不說話
+## 燕子只會在隊友問話後立刻答「是」或「不是」；單飛時完全不說話
 func _quiet(aces: int) -> int:
 	var bad := 0
 	var replies := 0
@@ -99,7 +99,7 @@ func _quiet(aces: int) -> int:
 		for i in log.size():
 			if log[i].begins_with("燕子"):
 				replies += 1
-				if log[i] not in ["燕子：是。", "燕子：不是。"] or i == 0 or not log.slice(maxi(0, i - 3), i).any(func(l: String) -> bool: return l.contains("：燕子，")):
+				if log[i] not in ["燕子：是。", "燕子：不是。"] or i == 0 or not log[i - 1].contains("：燕子，"):
 					bad += 1
 					print("燕子說錯話: ", log[i])
 		sim.dispose()
