@@ -206,7 +206,7 @@ func _units() -> void:
 			var roles := [0, 0, 0, 0, 0, 0]
 			roles[squad] = Squad.Order.STRIKE
 			var sim := BattleSim.new(s, m, roles)
-			while sim.result == BattleSim.Result.ONGOING and not sim.done and sim.time < 200.0:
+			while sim.result == BattleSim.Result.ONGOING and sim.base_left() > 0 and sim.time < 200.0:      # 只比摧毀目標，不含進佔
 				sim.step(1.0 / 60.0)
 				sim.drain()
 			secs += sim.time + (100.0 * sim.base_left() / sim.base_total())

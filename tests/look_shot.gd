@@ -47,6 +47,16 @@ func _initialize() -> void:
 	var at := ship.pos
 	_run(150)
 	await _snap("ship_down", at, Vector3(420, 120, -420))
+	# 敵我艦艇與敵方空中戰艦
+	for i in 3:
+		var g := Ground.make(["BATTLESHIP", "BATTLESHIP", "AIRSHIP"][i])
+		g.team = [1, 0, 1][i]
+		g.pos = Vector3(-6000 + i * 1500, [6.0, 6.0, 900.0][i], 6500)
+		g.home = g.pos
+		sim.grounds.append(g)
+		main.view.handle({"type": "unit_spawn", "who": null, "ground": g})
+		main.view.render(0.02, 0.02, 1.0)
+		await _snap(["foe_ship", "our_ship", "foe_airship"][i], g.pos, Vector3(210, 90, -210))
 	quit()
 
 

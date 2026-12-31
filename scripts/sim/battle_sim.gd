@@ -71,7 +71,8 @@ const ACE_SQUAD := 3
 const HEAVY_SQUAD := 4           ## 打擊機：耐打、對地飛彈多，空戰較弱
 const NAVAL_SQUAD := 5           ## 艦載機：專剋軍艦
 const MAX_SORTIE := 4            ## 一場最多幾隊精英出擊
-const NAVAL_BONUS := 1.7
+const NAVAL_BONUS := 3.0
+const HEAVY_BONUS := 2.0
 const REGULAR := 10              ## 正規空軍的小隊編號從這裡開始
 # ACE 隊的飛行：動作和一般戰機一樣是「先滾轉、再拉桿、畫弧線」，才看得懂；差別在轉得更緊、不掉速、不受重力影響
 const WIND_TURN := 1.65         ## 轉彎能力是一般戰機的幾倍
@@ -2322,7 +2323,7 @@ func _strike_weapons(f: Fighter) -> void:
 	var ang := f.fwd().angle_to(to)
 	if f.agm > 0 and d < AGM_RANGE and ang < 0.2 and f.missile_cd <= 0.0 and _agm_on(f.goal) * AGM_DAMAGE < f.goal.hp:
 		f.agm -= 1
-		f.missile_cd = 0.8 if f.flight == HEAVY_SQUAD and f.team == 0 else 2.2      # 打擊機一趟就能連射好幾發
+		f.missile_cd = 0.8 if (f.flight == HEAVY_SQUAD or f.flight == NAVAL_SQUAD and f.goal.place == "sea") and f.team == 0 else 2.2      # 打擊機一趟就能連射好幾發
 		var m := Missile.new()
 		_mid += 1
 		m.id = _mid
@@ -2451,7 +2452,8 @@ func _update_missile(m: Missile, dt: float) -> void:
 	if m.ground:
 		if m.ground.team == 1 and not m.checked and m.pos.distance_to(m.ground.pos) < 900.0:
 			m.checked = true
-			if rng.randf() < _cover(m.ground):      # 防空火網把對地飛彈打下來
+			var heavy := m.owner != null and m.owner.team == 0 and (m.owner.flight == HEAVY_SQUAD or m.owner.flight == NAVAL_SQUAD and m.ground.place == "sea")      # 重型飛彈和掠海飛彈較難攔截
+			if rng.randf() < _cover(m.ground) * (0.4 if heavy else 1.0):      # 防空火網把對地飛彈打下來
 				m.dead = true
 				_emit("intercept", m.owner, {"pos": m.pos})
 				return
@@ -2467,7 +2469,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 		if Geometry3D.get_closest_point_to_segment(m.ground.pos, m.prev_pos, m.pos).distance_to(m.ground.pos) < maxf(28.0, m.ground.radius * 0.6):
 			m.dead = true
 			_emit("boom", null, {"pos": m.pos})
-			_hit_ground(m.ground, AGM_DAMAGE * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else 1.0), m.owner)
+			_hit_ground(m.ground, AGM_DAMAGE * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else (HEAVY_BONUS if m.owner and m.owner.team == 0 and m.owner.flight == HEAVY_SQUAD else 1.0)), m.owner)
 		return
 	if m.target and not m.target.flying():
 		m.target = null
