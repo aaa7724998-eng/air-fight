@@ -284,9 +284,11 @@ func _run(scenario: String) -> void:
 		await _press("放棄，換下一個目標")
 		await _frames(2)
 		_check(main.mission != old and main.sim.time < 0.1, "可以放棄並換目標")
-		await _tap(_role(0, Squad.Order.AIR))
-		await _tap(_role(1, Squad.Order.STRIKE))
+		await _tap(_role(0, Squad.Order.HOLD))
 		await _frames(2)
+		_check(main.roles[0] == Squad.Order.HOLD, "作戰計劃可選待命")
+		main.roles[0] = Squad.Order.AIR
+		main.roles[1] = Squad.Order.STRIKE
 		await _shot("1_plan")
 	elif scenario != "full":
 		main.roles = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.ESCORT if scenario == "crowd" else Squad.Order.NONE, Squad.Order.NONE]
@@ -301,13 +303,26 @@ func _run(scenario: String) -> void:
 		await _frames(3)
 		var hud: Hud = main.hud
 		var sim: BattleSim = main.sim
-		_check(sim.squads[0].order == Squad.Order.AIR and sim.squads[1].order == Squad.Order.STRIKE and sim.squads[1].agm() > 0, "任務與掛載照計劃")
+		_check(sim.squads[0].cmd == Squad.Cmd.ATTACK and sim.squads[1].agm() > 0 and sim.squads[1].members[0].missiles > 0, "兩種飛彈都帶，隊長自己判斷")
 		await _tap(hud._rows[sim.squads[1]].position + Vector2(20, 10))
 		_check(hud.sel == sim.squads[1] and main.view.rig.follow == null, "點隊名選小隊，不鎖鏡頭")
+		var q: Squad = sim.squads[1]
+		for f in q.members:            # 測介面，不測抗命
+			f.obedience = 1.0
 		await _tap(hud._btns[0].get_center())
-		_check(sim.squads[1].order == Squad.Order.AIR and sim.squads[0].order == Squad.Order.AIR, "改派牽制敵機")
+		_check(q.cmd == Squad.Cmd.HOLD and q.order == Squad.Order.HOLD, "待命")
+		hud._choose(sim.grounds[1])
+		await _frames(2)
+		await _shot("2_aim")
 		await _tap(hud._btns[1].get_center())
-		_check(sim.squads[1].order == Squad.Order.STRIKE, "改派打機場")
+		_check(q.cmd == Squad.Cmd.ATTACK and q.aim_ground == sim.grounds[1] and q.order == Squad.Order.STRIKE, "點地面目標再按攻擊，自動對地")
+		hud._choose(sim.team_flying(1)[0])
+		await _tap(hud._btns[1].get_center())
+		_check(q.aim_squad == sim.team_flying(1)[0].squad and q.order == Squad.Order.AIR, "點敵機再按攻擊，自動對空")
+		hud._choose(sim.squads[0].members[0])
+		await _tap(hud._btns[2].get_center())
+		_check(q.cmd == Squad.Cmd.COVER and q.guard_squad == sim.squads[0], "點友隊再按掩護")
+		await _tap(hud._btns[1].get_center())
 		var calls: int = sim.support
 		await _tap(hud._aid[0].get_center())
 		_check(sim.support == calls - 1 and sim.support_cd > 0.0, "呼叫轟炸支援")

@@ -166,7 +166,8 @@ func squad_power(index: int) -> float:
 
 
 ## 預估成功率。係數由 tests/run_campaign.sh 的大量模擬擬合而來
-func predict(roles: Array) -> float:
+func predict(raw: Array) -> float:
+	var roles := resolve(raw)
 	if defend:
 		var hold := clampf(_logit(HOLD, features(roles).slice(0, 1)), 0.02, 0.98)
 		if with_aces(roles):      # ACE 隊不會輸，只怕人手太少、顧不到整條防線
@@ -180,11 +181,28 @@ func predict(roles: Array) -> float:
 
 
 ## 預估損失幾架（被擊落，含跳傘獲救）
-func predict_loss(roles: Array) -> float:
+func predict_loss(raw: Array) -> float:
+	var roles := resolve(raw)
 	var going := range(roles.size()).filter(func(i: int) -> bool: return i != BattleSim.ACE_SQUAD and roles[i] != Squad.Order.NONE).size()      # ACE 隊不會有損失
 	if defend:
 		return _logit(HOLD_LOSS, features(roles).slice(0, 1)) * going * 4.0
 	return _logit(LOSS, features(roles)) * going * 4.0
+
+
+## 「攻擊」和「待命」換算成擬合時用的任務：重錘、信天翁對地，ACE 補缺，其他對空
+func resolve(raw: Array) -> Array:
+	var out := raw.duplicate()
+	for i in out.size():
+		if out[i] == Squad.Order.HOLD:
+			out[i] = Squad.Order.AIR
+		elif out[i] == Squad.Order.AUTO:
+			out[i] = Squad.Order.STRIKE if i in [BattleSim.HEAVY_SQUAD, BattleSim.NAVAL_SQUAD] and has_targets() else Squad.Order.AIR
+	if has_targets() and Squad.Order.STRIKE not in out:
+		for i: int in [BattleSim.ACE_SQUAD, 1, 0, 2]:
+			if i < out.size() and out[i] == Squad.Order.AIR and raw[i] == Squad.Order.AUTO:
+				out[i] = Squad.Order.STRIKE
+				break
+	return out
 
 
 func with_aces(roles: Array) -> bool:

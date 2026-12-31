@@ -94,7 +94,7 @@ func handle(e: Dictionary) -> void:
 				_missile = e.missile
 				_begin(Shot.MISSILE)
 		"stunt":              # 花式機動從側面看，機頭和航跡分開才看得出來
-			if e.who == subject and mode != Mode.COCKPIT and shot != Shot.WRECK:
+			if e.who == subject and mode == Mode.DIRECTOR and shot not in [Shot.WRECK, Shot.MISSILE] and _shot_t > 2.5:
 				_begin(Shot.STUNT)
 		"kill", "kill_multi":
 			if mode == Mode.DIRECTOR and follow == null and e.who.team == 0 and shot != Shot.WRECK \
@@ -237,11 +237,21 @@ func update(dt: float, real: float, a: float) -> void:
 		Shot.STUNT:
 			if subject.move >= Fighter.Move.COBRA:
 				_orbit = _shot_t
-			var line := subject.move_ref
-			var out := line.cross(Vector3.UP)
-			out = Vector3.RIGHT if out.length() < 0.1 else out.normalized()
-			_look((-out * _side + line * 0.35 + Vector3.DOWN * 0.1).normalized(), 3.0 * dt)
-			_follow_cam(p, 105.0, 4.0, 50.0, real)
+			# 兩機同框：從對手的反方向看過去，主角在前景、對手在後，才看得懂這一招是要做什麼
+			var foe := subject.threat if subject.threat else subject.target
+			if foe and foe.flying() and foe.pos.distance_to(subject.pos) < 2500.0:
+				var q := view.pose(foe, a)
+				var to := p.direction_to(q)
+				var side := to.cross(Vector3.UP).normalized() * _side
+				var from := p - to * 95.0 + side * 70.0 + Vector3.UP * 32.0
+				_look(from.direction_to(p.lerp(q, 0.35)), 5.0 * dt)
+				_place(from, _axis, 62.0, real)
+			else:
+				var line := subject.move_ref
+				var out := line.cross(Vector3.UP)
+				out = Vector3.RIGHT if out.length() < 0.1 else out.normalized()
+				_look((-out * _side + line * 0.35 + Vector3.DOWN * 0.1).normalized(), 3.0 * dt)
+				_follow_cam(p, 130.0, 8.0, 58.0, real)
 		Shot.REAR:
 			# 從主角前方往回看：主角在前景，咬尾的敵機在後面
 			var to := -subject.fwd()

@@ -11,7 +11,7 @@ const RULES := {
 	"start": [2, 0.0, 8.0], "shadow": [5, 0.0, 12.0], "clash": [5, 14.0, 4.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
 	"saved": [4, 0.0, 9.0], "tailed": [1, 16.0, 2.5], "missile_in": [1, 14.0, 1.5], "hit": [2, 8.0, 3.0],
 	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_air": [5, 0.0, 5.0], "ack_strike": [5, 0.0, 5.0], "ack_escort": [5, 0.0, 5.0],
-	"ack_withdraw": [5, 0.0, 6.0], "refuse_support": [5, 0.0, 6.0], "refuse_withdraw": [5, 0.0, 6.0],
+	"ack_withdraw": [5, 0.0, 6.0], "ack_hold": [5, 0.0, 5.0], "adapt_fight": [4, 20.0, 4.0], "adapt_strike": [3, 25.0, 4.0], "request_taken": [5, 0.0, 5.0], "refuse_support": [5, 0.0, 6.0], "refuse_withdraw": [5, 0.0, 6.0],
 	"rifle": [3, 6.0, 1.8], "ground_down": [4, 0.0, 4.0], "base_down": [6, 0.0, 9.0], "no_agm": [4, 0.0, 8.0],
 	"sam": [2, 12.0, 1.8], "evaded": [2, 9.0, 2.0], "flare": [1, 14.0, 1.2], "take_lead": [6, 0.0, 9.0],
 	"lead_cover": [3, 8.0, 3.0], "lead_home": [4, 0.0, 5.0], "ack_retreat": [3, 0.0, 6.0],
@@ -47,8 +47,10 @@ func handle(e: Dictionary) -> void:
 	_enemy(type, e)
 	_war(type, e)
 	if type == "order":
-		var text: String = ["", "%s，纏住敵機！" % e.squad, "%s，去打%s！" % [e.squad, sim.mission.word()], "%s，掩護%s！" % [e.squad, e.group],
-			"%s全隊，撤退！" % e.squad][e.order]
+		var at: String = "，目標%s" % e.group if e.group != "" and e.order == Squad.Cmd.ATTACK else ("，保護%s" % e.group if e.group != "" and e.order == Squad.Cmd.COVER else "")
+		var text: String = ["%s，原地待命。", "%s，攻擊%s！", "%s，掩護%s！", "%s全隊，撤退！"][e.order].replace("%s！", "！" if at == "" else "！") % e.squad
+		if at != "":
+			text = text.trim_suffix("！") + at + "！"
 		_push(TOWER, "", "tower", text, 8, 4.0, 0.0)
 		return
 	if type == "start":
@@ -204,6 +206,12 @@ func _war(type: String, e: Dictionary) -> void:
 		"phase":
 			_push(TOWER, "", "tower", e.text + "！", 6, 7.0, 0.0)
 			_echo(_fresh(WarLines.PHASE), 2, 1.5)
+		"request":
+			_push(e.name, "", "rookie", _fresh(WarLines.REQUEST).replace("{g}", e.foe), 6, 7.0, 0.0)
+		"request_done":
+			_push(e.name, "", "care", _fresh(WarLines.THANKS), 5, 7.0, 0.5)
+		"request_failed":
+			_push(e.name, "", "rookie", _fresh(WarLines.TOO_LATE), 5, 7.0, 0.5)
 		"base_down":
 			_push("敵軍指揮官", "", "enemy", _fresh(WarLines.ENEMY.done).replace("{p}", sim.mission.base_name), 5, 8.0, 2.0)
 

@@ -58,9 +58,9 @@ func _init() -> void:
 				# 輪流對小隊改派任務
 				var q := sim.squads[(n / 500) % 3]
 				if q.active().size() <= 2:
-					sim.give_order(Squad.Order.WITHDRAW, q)
+					sim.command(Squad.Cmd.WITHDRAW, q)
 				elif n % 2000 == 0:
-					sim.give_order([Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.ESCORT][randi() % 3], q)
+					sim.command([Squad.Cmd.HOLD, Squad.Cmd.ATTACK, Squad.Cmd.COVER][randi() % 3], q)
 			for e in sim.drain():
 				radio.handle(e)
 			radio.update(1.0 / 60.0)
