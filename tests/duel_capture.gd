@@ -15,7 +15,7 @@ func _go(secs: float) -> void:
 	for i in int(secs * 60):
 		if main.sim.result != BattleSim.Result.ONGOING:
 			return
-		main.sim.step(1.0 / 60.0)
+		main._step()
 		for e in main.sim.drain():
 			main.view.handle(e)
 			main.hud.handle(e)
@@ -32,7 +32,7 @@ func _run(_s: String) -> void:
 	await _shot("d_settings")
 	await _press("用新設定開始")
 	await _frames(3)
-	_check(not main.sim.armed and main.sim.fighters.size() == 2 and main.sim.fighters[0].nick == "鬼牌" and main.sim.new_chase, "設定生效")
+	_check(not main.sim.armed and main.sim.fighters.size() == 2 and main.sim.fighters[0].nick == "鬼牌" and main.sim.fighters[0].inert, "設定生效")
 	for i in 6:
 		_go(1.5)
 		await _frames(2)
@@ -60,7 +60,7 @@ func _run(_s: String) -> void:
 	var code: int = main.code
 	await _press("切換飛法")
 	await _frames(2)
-	_check(not main.sim.new_chase and main.code == code, "切換飛法保留編號")
+	_check(main.style == 1 and not main.sim.fighters[0].inert and main.code == code, "切換飛法保留編號")
 	await _tap(main.hud._cells[main.sim.fighters[1]].get_center())
 	await _frames(2)
 	_check(main.view.rig.follow == main.sim.fighters[1], "可以跟拍對手")
@@ -68,6 +68,23 @@ func _run(_s: String) -> void:
 	_go(1.0)
 	await _frames(2)
 	await _shot("d_foe_cockpit")
+	main.hud.mode_changed.emit(1)
+	for m in [Fighter.Move.COBRA, Fighter.Move.SCISSORS]:
+		main._demos()
+		await _frames(2)
+		if m == Fighter.Move.COBRA:
+			await _shot("d_demos")
+		await _press(Fighter.MOVE_NAMES[m])
+		await _frames(2)
+		var peak := 0.0
+		for i in 8:
+			_go(0.35 if m == Fighter.Move.COBRA else 0.9)
+			peak = maxf(peak, main.sim.fighters[0].aoa())
+			await _frames(1)
+			await _shot("d_%s_%d" % [Fighter.Move.keys()[m].to_lower(), i])
+		if m == Fighter.Move.COBRA:
+			_check(peak > 1.3, "眼鏡蛇機頭拉過垂直 (%d 度)" % rad_to_deg(peak))
+	main.demo = 0
 	main.armed = true
 	main.foe = 0
 	main._begin(true)

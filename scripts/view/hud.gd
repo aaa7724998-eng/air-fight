@@ -620,6 +620,13 @@ func _draw_duel() -> void:
 	var to := e.pos - f.pos
 	var closing := (f.vel() - e.vel()).dot(to.normalized())
 	_text(Vector2(size.x * 0.5 - 300, 80), "距離 %d 公尺　%s %d" % [to.length(), "接近" if closing > 0.0 else "遠離", absf(closing)], 24, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
+	for i in 2:      # 雙方剩餘能量，左我方右對手
+		var c := ALLY if i == 0 else FOE
+		var b := Rect2(size.x * 0.5 + (-176.0 if i == 0 else 12.0), 94, 164, 10)
+		var w := b.size.x * clampf(sim.fighters[i].energy(), 0.0, 1.0)
+		draw_rect(b, Color(0, 0.03, 0.06, 0.6))
+		draw_rect(Rect2(b.position + Vector2(b.size.x - w if i == 0 else 0.0, 0), Vector2(w, 10)), c)
+	_text(Vector2(size.x * 0.5 - 60, 126), "能量", 18, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 120)
 	var r := Rect2(_cells[e].position + Vector2(0, CELL.y + 12), Vector2(276, 66))
 	draw_rect(r, PANEL)
 	var st := _status(e)

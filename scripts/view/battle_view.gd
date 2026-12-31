@@ -326,7 +326,7 @@ func render(dt: float, real: float, a: float) -> void:
 		node.position = pose(f, a)
 		node.basis = plane_basis(f, a)
 		var body: Node3D = node.get_child(0)
-		if sim.new_chase:      # 拉桿時機頭先抬起來，航跡才跟上，不會像在軌道上滑
+		if sim.new_chase and not f.inert:      # 拉桿時機頭先抬起來，航跡才跟上，不會像在軌道上滑
 			var aoa := clampf(f.turn_accel.dot(f.basis.y) / maxf(f.speed, 1.0) / BattleSim.TURN_RATE, -0.3, 1.2) * 0.2
 			body.rotation.x = lerpf(body.rotation.x, 0.0 if rig.in_cockpit() and f == rig.subject else aoa, 1.0 - exp(-8.0 * dt))
 		var muzzle: Node3D = body.get_node("Muzzle")

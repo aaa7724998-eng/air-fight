@@ -46,7 +46,8 @@ godot -s tests/capture.gd -- <輸出資料夾> 7 orders   # 模擬觸控並截�
 ## 一對一測試場
 
 `duel.tscn` 是獨立的測試 App（匯出設定 `Duel`，可與正式版並存），用來檢查飛行動作與鏡頭。
-編號相同就會重現同一場；`BattleSim.new_chase` 開啟新版追擊、機頭攻角與過肩鏡位，正式版尚未啟用。
+慣性版（`Fighter.inert`）把機頭和航跡分開：有攻角、過失速機動（眼鏡蛇、庫爾比特、J 轉彎），
+能量也有限，會越打越低。編號相同就會重現同一場；`BattleSim.new_chase` 開啟新版追擊、機頭攻角與過肩鏡位，正式版尚未啟用。
 
 ```sh
 godot res://duel.tscn

@@ -49,6 +49,14 @@ func _ladder(f: Fighter, nose: Vector3) -> void:
 		_line(o + Vector2(s * 30, 0), o + Vector2(s * 12, 0))
 		_line(o + Vector2(s * 12, 0), o + Vector2(s * 6, 8))
 		_line(o + Vector2(s * 6, 8), o)
+	# 飛行方向標記：機頭和它的距離就是攻角
+	if f.inert and _seen(f.track):
+		var q := _at(f.track)
+		h.draw_arc(q, 9, 0, TAU, 20, Color(0, 0.05, 0.02, 0.6), 4.5)
+		h.draw_arc(q, 9, 0, TAU, 20, GREEN, 2.0)
+		_line(q + Vector2(-20, 0), q + Vector2(-9, 0))
+		_line(q + Vector2(9, 0), q + Vector2(20, 0))
+		_line(q + Vector2(0, -16), q + Vector2(0, -9))
 	var flat := Vector3(nose.x, 0, nose.z)
 	if flat.length() < 0.12:
 		return
@@ -88,6 +96,9 @@ func _tapes(f: Fighter, mid: Vector2) -> void:
 	_tape(mid + Vector2(300, 0), 1.0, f.pos.y, 200.0, 0.17, false)
 	var g := 1.0 + f.turn_accel.length() / maxf(f.speed, 1.0) / BattleSim.TURN_RATE * 8.0
 	h._text(mid + Vector2(-388, 150), "G %.1f" % g, 21, Hud.WARN if g > 7.0 else GREEN)
+	if f.inert:
+		var aoa := rad_to_deg(f.aoa())
+		h._text(mid + Vector2(-388, 202), "AOA %d" % aoa, 21, Hud.WARN if aoa > 20.0 else GREEN)
 	h._text(mid + Vector2(-388, 176), "M %.2f" % (f.speed / 340.0), 21, GREEN)
 	h._text(mid + Vector2(308, 150), "MSL %d" % f.missiles, 21, GREEN if f.missiles > 0 else Hud.WARN)
 	h._text(mid + Vector2(308, 176), "FLR %d" % f.flares, 21, GREEN if f.flares > 0 else Hud.WARN)

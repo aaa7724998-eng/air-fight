@@ -27,8 +27,8 @@ var missiles := 4
 var agm := 0             ## 對地飛彈
 var gear := 1.0          ## 機體等級，影響瞄準、閃避、推力
 ## 空戰機動：急轉、亂晃、剪刀、桶滾、減速桶滾、破 S、英麥曼
-enum Move { NONE, BREAK, JINK, SCISSORS, BARREL, BRAKE, SPLIT_S, LOOP }
-const MOVE_NAMES := ["", "急轉", "蛇行", "剪刀機動", "桶滾", "減速翻滾", "破 S", "英麥曼"]
+enum Move { NONE, BREAK, JINK, SCISSORS, BARREL, BRAKE, SPLIT_S, LOOP, COBRA, KULBIT, J_TURN }
+const MOVE_NAMES := ["", "急轉", "蛇行", "剪刀機動", "桶滾", "減速翻滾", "破 S", "英麥曼", "眼鏡蛇", "庫爾比特", "J 轉彎"]
 var move := Move.NONE
 var move_t := 0.0        ## 已進行秒數
 var move_len := 0.0
@@ -36,6 +36,11 @@ var move_cd := 0.0
 var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
+var inert := false       ## 有慣性：機頭先動，航跡慢慢跟上
+var track := Vector3.FORWARD
+var spin := Vector3.ZERO ## 機頭的角速度
+var power := 0.8         ## 引擎實際推力，跟著油門慢慢變
+var flip := 0.0          ## 庫爾比特已翻過的角度
 var roll_v := 0.0        ## 目前滾轉角速度
 var dodged := -1         ## 已經對哪一枚飛彈做過最後閃避
 var dodge_at := 0.0      ## 這枚飛彈打算在命中前幾秒閃
@@ -44,6 +49,8 @@ var pass_t := 0.0        ## 交錯轉彎的剩餘時間
 var pass_side := 1.0
 var tilt := 0.0          ## 纏鬥時偏好的高低
 var tilt_t := 0.0
+var seen_speed := 0.0    ## 我以為對方現在多快；對方突然減速時會慢半拍才發現
+var seen_who: Fighter
 var goal: Ground         ## 正在攻擊的地面目標
 var egress_t := 0.0      ## 投彈後拉開的剩餘時間
 var flares := 3
@@ -95,7 +102,21 @@ func fwd() -> Vector3:
 
 
 func vel() -> Vector3:
-	return fwd() * speed
+	return track * speed if inert else fwd() * speed
+
+
+## 飛行方向。有慣性時和機頭方向不同，兩者的夾角就是攻角
+func path() -> Vector3:
+	return track if inert else fwd()
+
+
+## 總能量（動能 + 位能），以開場的 380 m/s、3000 公尺為 1
+func energy() -> float:
+	return (speed * speed * 0.5 + 17.0 * pos.y) / 123200.0
+
+
+func aoa() -> float:
+	return fwd().angle_to(track) if inert else 0.0
 
 
 ## 目前是否有立即危險（給介面和鏡頭用）
