@@ -111,6 +111,7 @@ func _process(real: float) -> void:
 	var dt := real
 	if sim.result == BattleSim.Result.ONGOING:
 		_acc += dt
+		_acc = minf(_acc, STEP * 3.0)       # 卡頓後最多補三步，寧可慢一點也不要越補越卡
 		while _acc >= STEP:
 			_acc -= STEP
 			sim.step(STEP)

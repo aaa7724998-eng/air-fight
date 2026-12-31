@@ -617,7 +617,7 @@ func _draw_detail() -> void:
 	draw_rect(r, PANEL)
 	var accent := BattleView.accent(f)
 	draw_rect(Rect2(r.position, Vector2(6, r.size.y)), accent)
-	_text(r.position + Vector2(18, 29), "%s %s" % [f.callsign, f.nick], 25, Color.WHITE)
+	_text(r.position + Vector2(18, 29), (f.callsign if f.nick == f.callsign else "%s %s" % [f.callsign, f.nick]), 25, Color.WHITE)
 	_text(r.position + Vector2(170, 28), f.tag, 18, accent, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 182)
 	var st := _status(f)
 	_text(r.position + Vector2(18, 56), st[0], 20, st[1])

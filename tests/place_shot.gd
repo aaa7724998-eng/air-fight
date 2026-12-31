@@ -11,6 +11,7 @@ func _initialize() -> void:
 	main.campaign = c
 	for x in a[1].split(","):
 		main._plan(c.attack_mission(int(x)))
+		main.roles = [0, 0, 0, Squad.Order.STRIKE]      # 截圖用，不管航程
 		await process_frame
 		if x == a[1].get_slice(",", 0):
 			await _shot("%s/p%s_brief.png" % [a[0], x])
