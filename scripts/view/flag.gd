@@ -18,6 +18,8 @@ static func draw(canvas: CanvasItem, rect: Rect2, nation: int) -> void:
 			out.append(o + p * rect.size)
 		canvas.draw_colored_polygon(out, c)
 	match nation:
+		-1:      # 沒有國家：素面灰旗
+			box.call(0, 0, 1, 1, Color("3a4048"))
 		0:
 			box.call(0, 0, 1, 1, Color("1f4f8f"))
 			box.call(0, 0.74, 1, 0.26, Color("e9e4d4"))
@@ -69,7 +71,7 @@ static func draw(canvas: CanvasItem, rect: Rect2, nation: int) -> void:
 
 ## 盾形國徽，r 是半高；適合小尺寸
 static func crest(canvas: CanvasItem, c: Vector2, r: float, nation: int) -> void:
-	var back: Array = [["1f4f8f", "173a69"], ["4a525b", "2b3138"], ["8e2620", "5a1814"], ["d3a02c", "6d1f2e"], ["1f7a5a", "12463a"], ["5b3585", "24163b"]][clampi(nation, 0, 5)]
+	var back: Array = [["1f4f8f", "173a69"], ["4a525b", "2b3138"], ["8e2620", "5a1814"], ["d3a02c", "6d1f2e"], ["1f7a5a", "12463a"], ["5b3585", "24163b"], ["3a4048", "2c3138"]][nation if nation >= 0 else 6]
 	var edge := _shield(c, r)
 	canvas.draw_colored_polygon(edge, Color(back[0]))
 	var half := PackedVector2Array([c + Vector2(0, -r)])
@@ -79,6 +81,7 @@ static func crest(canvas: CanvasItem, c: Vector2, r: float, nation: int) -> void
 	half.append(c + Vector2(0, r))
 	canvas.draw_colored_polygon(_shield_half(c, r), Color(back[1]))
 	match nation:
+		-1: pass
 		0: _sun(canvas, c + Vector2(0, r * 0.28), r * 0.52, Color("f0bd45"))
 		1: _sword(canvas, c, r * 0.68, Color("e6eaed"))
 		2: _peak(canvas, c + Vector2(0, -r * 0.42), r * 0.8, Color("f1f3f4"))
