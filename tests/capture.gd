@@ -234,6 +234,12 @@ func _run(scenario: String) -> void:
 		_check(sim.squads[1].order == Squad.Order.AIR and sim.squads[0].order == Squad.Order.AIR, "改派牽制敵機")
 		await _tap(hud._btns[1].get_center())
 		_check(sim.squads[1].order == Squad.Order.STRIKE, "改派打機場")
+		var calls: int = sim.support
+		await _tap(hud._aid[0].get_center())
+		_check(sim.support == calls - 1 and sim.support_cd > 0.0, "呼叫轟炸支援")
+		_skip(7.5)
+		await _frames(12)
+		await _shot("support")
 		await _tap(hud._radar)
 		await _frames(3)
 		await _shot("3_map")

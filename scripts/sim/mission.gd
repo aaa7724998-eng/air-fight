@@ -21,6 +21,8 @@ var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶
 var place := -1           ## 世界地圖上的省份，決定戰場地形
 var gears: Array = [1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
 var shadows: Array = []   ## 敵方前幾隊是 SHADOW：各隊的起始編號，例如 [22, 101]
+var support := 2          ## 可以呼叫幾次空中支援
+var awacs := 0            ## 預警機等級，0 = 沒有
 var aces := 4             ## ACE 隊目前有幾個人
 
 
@@ -107,7 +109,7 @@ func squad_power(index: int) -> float:
 	if index == BattleSim.ACE_SQUAD:
 		return ACE_POWER * aces
 	for p: Dictionary in BattleSim.ROSTER[index]:
-		s += power(p.skill, p.evasion, gears[index])
+		s += power(p.skill + BattleSim.AWACS_SKILL * awacs, p.evasion + BattleSim.AWACS_SKILL * awacs, gears[index])
 	return s
 
 

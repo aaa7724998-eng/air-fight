@@ -33,6 +33,7 @@ const CAPITAL_DEPTH := 6
 const HOME_DEPTH := 2           ## 敵人攻破我方省份需要的次數
 const RECOVER := 6              ## 幾週沒人進攻，守方就收復一個階段
 const ACE_WINS := [0, 3, 7, 12] ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
+const AWACS_COST := [600, 1500, 3200]      ## 預警機「天眼」：招募、升級
 const SHADOW_HOME := 1          ## SHADOW 屬於格拉姆；玩家自己選格拉姆時，他們叛逃到伏洛斯
 ## 每隊四個連號：22~25、34~37……
 const SHADOWS := [22, 34, 54, 101, 211, 305, 452]
@@ -50,6 +51,7 @@ var siege_by: Array[int] = []   ## 正在推進的國家，-1 = 沒有
 var siege_at: Array[int] = []   ## 最後一次推進是第幾週
 var gear: Array[int] = [0, 0, 0, 0]
 var hired: Array[int] = [0, 0, 0, 1]
+var awacs := 0                  ## 預警機等級
 var wins := 0                   ## 進攻和防守打贏的場數
 var lost: Array[int] = [0, 0, 0, 0]          ## 各小隊還沒補的飛機
 var threat := {}                ## 等待玩家處理的進攻：{"to", "from", "squads"}
@@ -223,6 +225,8 @@ func attack_mission(i: int) -> Mission:
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([i, 77])
 	m.aces = aces()
+	m.awacs = awacs
+	m.support = supports()
 	m.base_name = p.name
 	m.climate = p.climate
 	m.place = i
@@ -247,6 +251,8 @@ func defend_mission() -> Mission:
 	var m := Mission.new()
 	m.defend = true
 	m.aces = aces()
+	m.awacs = awacs
+	m.support = supports()
 	m.place = threat.to
 	m.base_name = info(threat.to).name
 	m.climate = info(threat.to).climate
@@ -277,6 +283,24 @@ func hire(squad: int) -> bool:
 	funds -= hire_cost()
 	hired[squad] = 1
 	return true
+
+
+func can_awacs() -> bool:
+	return aces() == 4 and awacs < AWACS_COST.size() and funds >= AWACS_COST[awacs]
+
+
+## 招募預警機，之後再付錢就是升級
+func hire_awacs() -> bool:
+	if not can_awacs():
+		return false
+	funds -= AWACS_COST[awacs]
+	awacs += 1
+	return true
+
+
+## 基本一次，預警機每級多一次
+func supports() -> int:
+	return 1 + awacs
 
 
 func _win() -> void:
@@ -433,7 +457,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "awacs": awacs, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
 			"pool": pool, "siege": siege, "siege_by": siege_by, "siege_at": siege_at, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
@@ -485,6 +509,7 @@ static func load_save() -> Campaign:
 		c.wins = int(d.wins)
 	for x: float in d.get("shadows", SHADOWS):
 		c.shadows.append(int(x))
+	c.awacs = int(d.get("awacs", 0))
 	c.crowned = d.crowned
 	c.rng.state = int(d.rng)
 	return c

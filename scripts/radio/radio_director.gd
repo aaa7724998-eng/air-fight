@@ -5,6 +5,7 @@ extends RefCounted
 signal line_started(who: String, nick: String, persona: String, text: String, duration: float)
 
 const TOWER := "高塔"
+const AWACS := "天眼"
 ## 事件： [優先度, 同一人同事件的冷卻秒數, 在佇列中的保存秒數]
 const RULES := {
 	"start": [2, 0.0, 8.0], "shadow": [5, 0.0, 12.0], "clash": [5, 14.0, 4.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
@@ -46,6 +47,8 @@ func handle(e: Dictionary) -> void:
 		_push(TOWER, "", "tower", text, 8, 4.0, 0.0)
 		return
 	if type == "start":
+		if sim.mission.awacs > 0:
+			_push(AWACS, "", "care", "這裡是預警機天眼，已就位。整片天空我都看得到，放心飛。", 5, 12.0, 1.0)
 		for sq in sim.squads:      # 每個小隊的隊長報到
 			var talkers := sq.members.filter(func(f: Fighter) -> bool: return not f.quiet)
 			if sq.team == 0 and not talkers.is_empty():
@@ -61,6 +64,11 @@ func handle(e: Dictionary) -> void:
 		_push(TOWER, "", "tower", "任務完成。全隊返航，辛苦了。", 5, 9.0, 1.0)
 	elif type == "rail_charge":
 		_push(TOWER, "", "tower", "軌道砲正在充能，瞄準%s！改變航向！" % e.who.callsign, 5, 2.5, 0.0)
+	elif type == "support_call":
+		_push(TOWER, "", "tower", "轟炸機編隊收到，九秒後投彈，注意避開！" if e.kind == BattleSim.Support.BOMB else "遠程飛彈已發射，五秒後抵達！", 6, 5.0, 0.0)
+	elif type == "tailed" and sim.mission.awacs > 0 and e.who.team == 0 and not e.who.quiet and clock - _last_said.get("awacs", -99.0) > 14.0:
+		_last_said["awacs"] = clock
+		_push(AWACS, "", "care", ["%s，六點鐘方向有敵機。", "%s，有人盯上你了，注意後方。", "%s，敵機在你背後，建議急轉。"].pick_random() % e.who.callsign, 3, 2.5, 0.0)
 	elif type == "tired":
 		_push(TOWER, "", "tower", "SHADOW 22 跟不上了！就是現在！", 6, 4.0, 0.0)
 	elif type == "breach":

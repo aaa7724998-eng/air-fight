@@ -8,6 +8,7 @@ signal order_given(order: int, squad: Squad)
 signal follow_requested(f: Fighter)
 signal mode_changed(mode: int)
 signal pause_requested
+signal support_requested(kind: int)
 
 const ALLY := Color("7fd4ff")
 const FOE := Color("ff6b5a")
@@ -37,6 +38,7 @@ var _t := 0.0
 var _cells := {}               ## Fighter -> Rect2
 var _rows := {}                ## Squad -> Rect2（含標題列）
 var _btns: Array[Rect2] = []
+var _aid: Array[Rect2] = []    ## 空中支援：轟炸、飛彈齊射
 var _pause := Rect2()
 var _mode := Rect2()
 var _auto := Rect2()
@@ -141,6 +143,7 @@ func _layout() -> void:
 	_btns.clear()
 	for i in 4:
 		_btns.append(Rect2(size.x - m.y - (4 - i) * 128 + 8, size.y - 112, 120, 92))
+	_aid = [Rect2(size.x - m.y - 248, size.y - 178, 120, 54), Rect2(size.x - m.y - 120, size.y - 178, 120, 54)]
 	_pause = Rect2(size.x - m.y - 72, 16, 72, 64)
 	_mode = Rect2(_pause.position.x - 166, 16, 156, 64)
 	_auto = Rect2(_mode.position.x - 146, 16, 136, 64)
@@ -197,6 +200,13 @@ func _tap_ui(p: Vector2) -> bool:
 	for i in (0 if duel else 4):
 		if _btns[i].has_point(p):
 			_command(i)
+			return true
+	for i in (0 if duel else 2):
+		if _aid[i].has_point(p):
+			if sim.can_support(i):
+				support_requested.emit(i)
+			else:
+				show_toast("支援已用完" if sim.support <= 0 else ("支援準備中，還要 %d 秒" % ceili(sim.support_cd) if sim.support_cd > 0.0 else "現在沒有目標"))
 			return true
 	for f: Fighter in _cells:
 		if _cells[f].grow(2).has_point(p):
@@ -672,6 +682,11 @@ func _draw_buttons() -> void:
 		var fill := Color(0.85, 0.2, 0.12, 0.9) if asking else (Color(0.95, 0.7, 0.2, 0.85) if now else (Color(0.05, 0.2, 0.32, 0.85) if ready else PANEL))
 		_box(r, fill, Color(1, 1, 1, 0.55 if ready or now else 0.15), 3.0)
 		_text(r.position + Vector2(0, 56), "確定？" if asking else NAMES[i], 25, Color(1, 1, 1, 1.0 if ready or now else 0.4), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+	for i in 2:
+		var r := _aid[i]
+		var ready := sim.can_support(i)
+		_box(r, Color(0.32, 0.16, 0.05, 0.88) if ready else PANEL, Color(WARN, 0.8 if ready else 0.2), 2.0)
+		_text(r.position + Vector2(0, 35), "%s %s" % [["轟炸", "飛彈"][i], str(ceili(sim.support_cd)) + "秒" if sim.support_cd > 0.0 and sim.support > 0 else "×%d" % sim.support], 21, Color(1, 1, 1, 1.0 if ready else 0.4), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
 	_text(_btns[0].position + Vector2(0, -14), "%s隊的任務" % sel.name, 24, Color.WHITE)
 
 
