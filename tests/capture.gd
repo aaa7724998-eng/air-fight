@@ -126,8 +126,12 @@ func _world() -> void:
 	await _shot("w_result")
 	await _press("回到世界地圖")
 	await _frames(4)
-	_check(c.owner[goal] == 1 and c.turn == 2, "打贏後領土轉移，過一週")
-	_check(Campaign.load_save().owner == c.owner, "存檔同步")
+	_check(c.owner[goal] != 1 and c.progress(goal, 1) == 1 and c.turn == 2, "打贏一場推進一個階段，過一週")
+	_check(Campaign.load_save().siege == c.siege, "存檔同步")
+	var first := c.attack_mission(goal).kind
+	for i in c.depth(goal) - 1:
+		c.finish_attack(goal, true, 4, [0, 0, 0, 0])
+	_check(c.owner[goal] == 1 and c.siege[goal] == 0 and first != Theater.kind(goal), "攻破所有階段後領土轉移，各階段戰場不同")
 	await _shot("w_after")
 	# 造一個來犯的敵人
 	for i in c.owner.size():
@@ -160,7 +164,7 @@ func _world() -> void:
 	var town: int = c.threat.to
 	await _press("回到世界地圖")
 	await _frames(3)
-	_check(c.threat.is_empty() and c.mine(town) == kept and c.turn == 2, "防衛結果寫回地圖")
+	_check(c.threat.is_empty() and c.mine(town) and c.siege[town] == int(not kept) and c.turn == 2, "防衛結果寫回地圖")
 	for i: int in [14, 12]:              # 沙漠與寒帶戰場
 		main._plan(c.attack_mission(i))
 		main._new_battle()

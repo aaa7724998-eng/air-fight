@@ -16,7 +16,7 @@ func _init() -> void:
 		var dominant := 0
 		for s in n:
 			var c := Campaign.start(nation, s)
-			while c.alive() and c.provinces(nation).size() < Campaign.HEGEMONY and c.turn < 80:
+			while c.alive() and c.provinces(nation).size() < Campaign.HEGEMONY and c.turn < 400:
 				var best := -1
 				var best_p := 0.55
 				var roles := _roles(c, false)
@@ -51,7 +51,7 @@ func _init() -> void:
 						c.defend_by_ground()
 					else:
 						c.finish_defence(c.rng.randf() < m.predict(r), _losses(m.predict_loss(r), r))
-				if c.turn == 10:
+				if c.turn == 40:
 					at10 += c.provinces(nation).size()
 				for i in c.owner.size():
 					bad += int(c.garrison[i] < 1 or c.garrison[i] > 4)
@@ -64,9 +64,9 @@ func _init() -> void:
 			if s == 0:
 				c.save()
 				var d := Campaign.load_save()
-				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat or d.wins != c.wins or d.hired != c.hired)
+				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat or d.wins != c.wins or d.siege != c.siege or d.siege_by != c.siege_by or d.hired != c.hired)
 				Campaign.erase()
-		print("%s 稱霸 %d%% 亡國 %d%% 平均 %d 週，第 10 週 %.1f 省，每場戰役 %.0f 戰、整備 %.0f 週、被攻 %.0f 次，最大敵國 %d 省" % [Campaign.NATIONS[nation].short,
+		print("%s 稱霸 %d%% 亡國 %d%% 平均 %d 週，第 40 週 %.1f 省，每場戰役 %.0f 戰、整備 %.0f 週、被攻 %.0f 次，最大敵國 %d 省" % [Campaign.NATIONS[nation].short,
 			100 * win / n, 100 * dead / n, turns / n, at10 / float(n), fights / float(n), skipped / float(n), threats / float(n), dominant])
 	print("PASS 規則" if bad == 0 else "FAIL 規則 %d" % bad)
 	quit(1 if bad else 0)

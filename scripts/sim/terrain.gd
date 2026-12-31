@@ -18,7 +18,7 @@ static var _coast: Array[PackedVector2Array] = []
 
 
 ## 依世界地圖上的地點產生戰場；戰場中心固定在 BASE，周圍地形依省份的樣式變化
-static func prepare(place: int) -> void:
+static func prepare(place: int, style := "", stage := 0) -> void:
 	_noise = []
 	_coast = []
 	ISLANDS = DEFAULT
@@ -26,9 +26,9 @@ static func prepare(place: int) -> void:
 	shape = "isles"
 	if place < 0:
 		return
-	shape = Theater.style(place)
+	shape = style if style != "" else Theater.style(place)
 	var r := RandomNumberGenerator.new()
-	r.seed = hash([place, 5])
+	r.seed = hash([place, 5]) + stage * 7919
 	var at := Vector2(BASE.x, BASE.z)
 	var list := []
 	var small := 3                     # 周圍再撒幾座小島

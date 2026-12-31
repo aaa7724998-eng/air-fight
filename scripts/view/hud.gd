@@ -32,6 +32,7 @@ var _font: Font
 var _log: Array[Dictionary] = []
 var _calls: Array[Dictionary] = []   ## 飛機旁的 FOX 2 / GUNS 字樣
 var _line_t := 0.0
+var _fps_low := 999.0          ## 這場的最低幀率
 var _t := 0.0
 var _cells := {}               ## Fighter -> Rect2
 var _rows := {}                ## Squad -> Rect2（含標題列）
@@ -92,6 +93,8 @@ func show_toast(text: String) -> void:
 func tick(real: float, a: float) -> void:
 	alpha = a
 	_t += real
+	if _t > 4.0:                   # 剛進場時載入造成的停頓不算
+		_fps_low = minf(_fps_low, Engine.get_frames_per_second())
 	_toast_t -= real
 	_line_t -= real
 	for c in _calls:
@@ -620,6 +623,7 @@ func _progress() -> String:
 func _draw_top() -> void:
 	var left := maxi(0, ceili(sim.time_limit() - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
+	_text(Vector2(size.x * 0.5 + 78, 42), "%d 幀%s" % [Engine.get_frames_per_second(), "　最低 %d" % _fps_low if _fps_low < 999.0 else ""], 17, Color(1, 1, 1, 0.6))
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel and sim.mission.defend:

@@ -49,9 +49,9 @@ func _basic() -> void:
 	var c := Campaign.start(1, 1)
 	c.funds = 5000
 	_check(c.aces() == 1 and not c.hire(0) and not c.available(0), "開局只有一人，還不能招募")
-	for i in 6:
+	for i in 12:
 		c._win()
-	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 4800, "六勝後到齊，可以招募")
+	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 5000 - Campaign.HIRE_COST[0], "十二勝後到齊，可以招募")
 
 
 func _rng(s: int) -> RandomNumberGenerator:
