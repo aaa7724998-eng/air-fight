@@ -1,6 +1,6 @@
 extends SceneTree
 ## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
-## godot --headless -s tests/ace_test.gd -- [basic | shadow | top]，不指定就全部跑
+## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | top]，不指定就全部跑
 
 var bad := 0
 
@@ -12,6 +12,8 @@ func _init() -> void:
 		_basic()
 	if only in ["", "shadow"]:
 		_shadow_rules()
+	if only in ["", "support"]:
+		_support()
 	if only in ["", "top"]:
 		_top()
 	quit(1 if bad else 0)
@@ -25,17 +27,18 @@ func _basic() -> void:
 		var f := sim.fighters[0]
 		_check(sim.result == BattleSim.Result.WIN and f.hp == 100.0, "單機打下強敵機場，毫髮無傷 (%d 秒)" % sim.time)
 		sim.dispose()
-	# 掉頭：原地把機頭甩向後方要多久，途中不掉高度
+	# 掉頭：用完整的 J 轉彎把航向反過來，途中不掉高度
 	var d := BattleSim.new(1, null, [0, 0, 0, 1])
 	var a := d.fighters[0]
-	a.speed = 600.0
+	a.speed = 380.0
 	var from := a.pos
 	var back := a.basis.z
 	var t := 0.0
-	while a.fwd().angle_to(back) > 0.1 and t < 5.0:
-		d._fly_wind(a, back, 1.0, 1.0 / 60.0)
+	d._begin_move(a, Fighter.Move.J_TURN)
+	while a.fwd().angle_to(back) > 0.3 and t < 6.0:
+		d._fly(a, back, BattleSim.TURN_RATE * BattleSim.WIND_TURN, 1.0, 2000.0, 1.0 / 60.0)
 		t += 1.0 / 60.0
-	_check(t < 1.0 and a.pos.y > from.y - 60.0, "%.2f 秒內掉頭，不掉高度" % t)
+	_check(t < 3.0 and t > 0.9 and a.pos.y > from.y - 60.0, "%.2f 秒完成掉頭，看得清楚、不掉高度" % t)
 	d.dispose()
 	var swarm := Mission.new()
 	swarm.defend = true
@@ -52,6 +55,50 @@ func _basic() -> void:
 	for i in 12:
 		c._win()
 	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 5000 - Campaign.HIRE_COST[0], "十二勝後到齊，可以招募")
+
+
+## 空中支援與預警機
+func _support() -> void:
+	var m := Mission.new()
+	m.cap = 2
+	m.reserve = 0
+	m.aaa = 0
+	m.support = 2
+	var sim := BattleSim.new(3, m, [1, 0, 0, 0])
+	sim.armed = false
+	var before := sim.base_left()
+	_check(sim.call_support(BattleSim.Support.BOMB) and not sim.call_support(BattleSim.Support.MISSILES), "支援有間隔，不能連續呼叫")
+	for i in 60 * 26:
+		sim.step(1.0 / 60.0)
+		sim.drain()
+	_check(sim.base_left() < before, "轟炸摧毀 %d 個目標" % (before - sim.base_left()))
+	var foes := sim.team_flying(1).size()
+	var hurt := func() -> float: return sim.squads[1].members.reduce(func(s: float, f: Fighter) -> float: return s + f.hp, 0.0) + sim.squads[2].members.reduce(func(s: float, f: Fighter) -> float: return s + f.hp, 0.0)
+	var hp: float = hurt.call()
+	var called := sim.call_support(BattleSim.Support.MISSILES)
+	for i in 60 * 14:
+		sim.step(1.0 / 60.0)
+		sim.drain()
+	_check(called and hurt.call() < hp and sim.support == 0, "飛彈齊射打掉 %d 點血、擊落 %d 架" % [hp - hurt.call(), foes - sim.team_flying(1).size()])
+	sim.dispose()
+	var c := Campaign.start(0, 1)
+	c.funds = 9999
+	_check(not c.hire_awacs() and c.supports() == 1, "ACE 隊到齊前招募不到預警機")
+	c.wins = 12
+	_check(c.hire_awacs() and c.hire_awacs() and c.supports() == 3, "預警機可招募、升級，每級多一次支援")
+	# 同一隊有沒有預警機的差別
+	var kept := [0, 0]
+	for level in 2:
+		for s in 12:
+			var d := Mission.new()
+			d.defend = true
+			d.cap = 1
+			d.reserve = 0
+			d.awacs = level * 3
+			var b := _play(s, d, [1, 0, 0, 0])
+			kept[level] += b.team_flying(0).size() - b.team_flying(1).size()
+			b.dispose()
+	_check(kept[1] > kept[0], "預警機讓戰力提升（剩餘戰機差 %d → %d）" % kept)
 
 
 func _rng(s: int) -> RandomNumberGenerator:
@@ -106,7 +153,11 @@ func _top() -> void:
 	for s in 8:
 		var sim := BattleSim.new(s, _dogfight(22, 1), [0, 0, 0, 1])
 		var top := sim.squads[1].members[0]
+		for mate: Fighter in sim.squads[1].members.slice(1):      # 真正的一對一
+			mate.fate = Fighter.Fate.WITHDRAWN
+		sim.mission.cap = 0
 		while sim.result == BattleSim.Result.ONGOING and top.flying():
+			sim.front = 100.0
 			sim.step(1.0 / 60.0)
 			for e in sim.drain():
 				clash += int(e.type == "clash")

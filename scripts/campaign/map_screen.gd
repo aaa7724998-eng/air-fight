@@ -349,6 +349,20 @@ func _state_panel(v: VBoxContainer) -> void:
 			b.size_flags_horizontal = Control.SIZE_SHRINK_END
 			b.custom_minimum_size.x = 124
 			b.disabled = not c.can_upgrade(i)
+	if full:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		v.add_child(h)
+		var l := _label(h, "預警機　天眼 %d 級" % c.awacs if c.awacs > 0 else "預警機　待招募", 21, Color.WHITE if c.awacs > 0 else Color(1, 1, 1, 0.6))
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if c.awacs < Campaign.AWACS_COST.size():
+			var b := _button(h, "%s %d" % ["升級" if c.awacs > 0 else "招募", Campaign.AWACS_COST[c.awacs]], Color("8a6a1e") if c.awacs > 0 else BLUE, func() -> void:
+				if c.hire_awacs():
+					c.save()
+					_rebuild(), 44.0)
+			b.size_flags_horizontal = Control.SIZE_SHRINK_END
+			b.custom_minimum_size.x = 124
+			b.disabled = not c.can_awacs()
 	_rule(v)
 	if not c.threat.is_empty():
 		_threat(v)

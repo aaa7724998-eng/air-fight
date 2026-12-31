@@ -83,6 +83,9 @@ func _new_battle() -> void:
 		hud.say(who, nick, persona, text, dur)
 		sfx.speak("vet" if persona == "enemy" else persona, dur))      # 敵人借用低沉的那一種
 	hud.order_given.connect(_on_order)
+	hud.support_requested.connect(func(kind: int) -> void:
+		if sim.call_support(kind):
+			sfx.play("order", -4.0))
 	hud.follow_requested.connect(view.rig.set_follow)
 	hud.pause_requested.connect(_show_pause)
 	_acc = 0.0
@@ -261,6 +264,7 @@ func _show_briefing() -> void:
 			b.disabled = d[1] != Squad.Order.NONE and (grounded or d[1] == Squad.Order.STRIKE and not mission.has_targets() or mission.defend and d[1] == Squad.Order.ESCORT)
 			if b.disabled:
 				b.modulate.a = 0.35
+	_label(v, "空中支援 %d 次（轟炸或飛彈齊射）%s" % [mission.support, "　預警機 天眼 %d 級：全隊技術、閃避、飛彈射程提升" % mission.awacs if mission.awacs > 0 else ""], 21, Color(0.8, 0.88, 0.94))
 	var going := roles.any(func(o: int) -> bool: return o != Squad.Order.NONE)
 	var p := mission.predict(roles)
 	_label(v, "軍力　我方 %d　對　敵方 %d" % [mission.our_power(roles), mission.enemy_power()], 26)

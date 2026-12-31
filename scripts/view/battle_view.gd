@@ -316,6 +316,18 @@ func handle(e: Dictionary) -> void:
 				beam.advance(e.pos.lerp(e.to, i / 23.0), 0.001, cam.global_position)
 			beam.emitting = false
 			_loose.append(beam)
+		"bomb":
+			_explode(e.pos, 1.1)
+		"bomber_run":
+			sfx.play_at("launch", e.to, cam.global_position, 4.0)
+			for i in 3:
+				var n := MeshInstance3D.new()
+				n.mesh = PlaneMeshBuilder.build(false, Color("4a5560"))
+				n.scale = Vector3.ONE * PLANE_SCALE * 2.6
+				n.basis = Basis.looking_at(e.pos.direction_to(e.to)).scaled(n.scale)
+				add_child(n)
+				var back := Vector3(-absf(i - 1) * 190.0, absf(i - 1) * 25.0, (i - 1) * 230.0)
+				_fx.append({"kind": "flyby", "node": n, "pos": e.pos + back, "vel": (e.to - e.pos) / e.secs, "t": 0.0, "life": e.secs, "trail": _ribbon(5.0, Color(1, 1, 1, 0.45), 2.0)})
 		"breach":
 			_explode(e.pos, 1.2)
 		"icbm":
@@ -636,7 +648,7 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 		keep.append(e)
 		var k: float = e.t / e.life
 		e.pos += e.vel * dt
-		if e.kind != "chute":
+		if e.kind not in ["chute", "flyby"]:
 			e.vel *= exp(-0.9 * dt)
 		if e.kind in ["debris", "flare"]:
 			e.vel.y -= 55.0 * dt
@@ -645,7 +657,7 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 		if e.kind == "icbm":
 			e.vel.y += 60.0 * dt
 			e.trail.advance(e.pos, dt, eye)
-		elif e.kind == "debris":
+		elif e.kind in ["debris", "flyby"]:
 			e.trail.advance(e.pos, dt, eye)
 		elif e.kind == "flare":
 			e.mat.albedo_color.a = 1.0 - k * k
