@@ -14,10 +14,35 @@ static var _stores := {}
 
 
 ## 翼尖位置（機體座標，右側），凝結尾從這裡拉出
-static func wingtip(enemy: bool, wind := false, prime := false) -> Vector3:
+static func wingtip(enemy: bool, wind := false, prime := false, sweep := 0.0) -> Vector3:
+	if wind:
+		return wing_pose(1.0, sweep, prime) * (Vector3(4.7, 0.1, 7.4) if prime else Vector3(4.3, 0.1, 5.75))
+	return Vector3(5.8 if enemy else 6.2, 0, 3.4)
+
+
+## ACE 隊的可變後掠翼。活動翼以「收成三角形」的姿勢建模，展開時繞樞軸往前轉。前者是夜燕，後者是其他隊員
+const PIVOTS := [Vector3(1.57, 0.0, 1.21), Vector3(1.385, 0.0, 0.86)]
+const SPREADS := [48.0, 40.0]
+
+
+static func wing_pose(side: float, sweep: float, prime: bool) -> Transform3D:
+	var k := 0 if prime else 1
+	var turn := Basis(Vector3.UP, side * deg_to_rad(SPREADS[k]) * (1.0 - clampf(sweep, 0.0, 1.0)))
+	var at: Vector3 = PIVOTS[k] * Vector3(side, 1, 1)
+	return Transform3D(turn, at - turn * at)
+
+
+static func build_wing(side: float, prime: bool) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	if prime:
-		return Vector3(6.3, -0.1, 4.6)
-	return Vector3(5.6, 0.05, -0.6) if wind else Vector3(5.8 if enemy else 6.2, 0, 3.4)
+		_wing(st, Vector3(side * 2.29, 0.12, -0.01), Vector3(side * 4.9, 0.1, 7.15), Vector3(side * 4.35, 0.1, 7.75), Vector3(side * 0.1, 0.12, 1.85), 0.2, 0.07, PAINT, PAINT, 1.0)
+	else:
+		_wing(st, Vector3(side * 1.86, 0.12, -0.24), Vector3(side * 4.5, 0.1, 5.4), Vector3(side * 4.1, 0.1, 6.1), Vector3(side * 0.12, 0.12, 1.45), 0.2, 0.07, PAINT, PAINT, 1.0)
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _paint(false, true, 0, false, prime))
+	return mesh
 
 
 static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false) -> ArrayMesh:
@@ -38,19 +63,16 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 		_loft(st, nozzle.x, nozzle.y, [[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0],
 			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
 		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
-		if prime:      # 夜燕：鐮刀翼加剪刀狀長尾，像燕子
-			_wing(st, Vector3(s * 0.4, 0.08, -6.6), Vector3(s * 1.7, 0.1, -1.9), Vector3(s * 1.7, 0.1, 0.5), Vector3(s * 0.7, 0.1, 0.5), 0.08, 0.1, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 1.0, 0.05, -2.2), Vector3(s * 3.1, 0.28, -0.3), Vector3(s * 3.1, 0.28, 2.6), Vector3(s * 1.0, 0.05, 4.0), 0.34, 0.2, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 3.1, 0.28, -0.3), Vector3(s * 5.2, 0.12, 2.3), Vector3(s * 5.2, 0.12, 3.7), Vector3(s * 3.1, 0.28, 2.6), 0.2, 0.11, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 5.2, 0.12, 2.3), Vector3(s * 6.3, -0.1, 4.5), Vector3(s * 6.3, -0.1, 4.75), Vector3(s * 5.2, 0.12, 3.7), 0.11, 0.04, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 1.4, -0.05, 4.4), Vector3(s * 2.3, 0.05, 7.6), Vector3(s * 2.3, 0.05, 9.0), Vector3(s * 1.4, -0.05, 7.2), 0.2, 0.13, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 2.3, 0.05, 7.6), Vector3(s * 3.3, 0.15, 11.4), Vector3(s * 3.3, 0.15, 11.6), Vector3(s * 2.3, 0.05, 9.0), 0.13, 0.04, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 1.4, 0.2, 4.2), Vector3(s * 2.2, 1.9, 6.7), Vector3(s * 2.2, 1.9, 7.4), Vector3(s * 1.4, 0.2, 6.6), 0.15, 0.05, PAINT, mark, 0.92)
-		elif wind:     # ACE 隊：前掠翼加前翼，全場唯一的剪影
-			_wing(st, Vector3(s * 1.0, 0.02, 0.4), Vector3(s * 5.6, 0.05, -2.0), Vector3(s * 5.6, 0.05, -0.9), Vector3(s * 1.0, 0.02, 4.9), 0.34, 0.08, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 0.62, 0.2, -5.0), Vector3(s * 2.9, 0.32, -3.7), Vector3(s * 2.9, 0.32, -3.1), Vector3(s * 0.7, 0.2, -3.1), 0.1, 0.04, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.9)
-			_wing(st, Vector3(s * 1.2, -0.5, 5.0), Vector3(s * 1.8, -1.5, 6.5), Vector3(s * 1.8, -1.5, 7.1), Vector3(s * 1.2, -0.5, 6.8), 0.1, 0.04, PAINT, PAINT, 1.0)
+		if prime:      # 夜燕：固定的翼套與水平尾翼，和收起的活動翼（build_wing）拼成一整片三角形
+			_wing(st, Vector3(s * 0.3, 0.14, -5.5), Vector3(s * 2.6, 0.12, 0.835), Vector3(s * 2.6, 0.12, 2.5), Vector3(s * 0.8, 0.14, 3.6), 0.34, 0.26, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.3, -0.02, 3.5), Vector3(s * 4.2, 0.0, 7.35), Vector3(s * 4.35, 0.0, 8.05), Vector3(s * 1.3, -0.02, 7.7), 0.16, 0.05, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.3, 0.25, 3.6), Vector3(s * 2.0, 2.3, 6.4), Vector3(s * 2.0, 2.3, 7.3), Vector3(s * 1.3, 0.25, 6.9), 0.16, 0.05, PAINT, mark, 0.92)
+		elif wind:     # ACE 隊員：同樣是可變後掠翼，但較短小，單片垂尾
+			_wing(st, Vector3(s * 0.4, 0.14, -3.4), Vector3(s * 2.2, 0.12, 0.48), Vector3(s * 2.2, 0.12, 2.0), Vector3(s * 0.8, 0.14, 3.0), 0.34, 0.26, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.3, -0.02, 2.75), Vector3(s * 4.05, 0.0, 5.95), Vector3(s * 4.15, 0.0, 6.7), Vector3(s * 1.3, -0.02, 6.7), 0.16, 0.05, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.2, -0.55, 4.4), Vector3(s * 1.7, -1.5, 6.0), Vector3(s * 1.7, -1.5, 6.7), Vector3(s * 1.2, -0.55, 6.5), 0.1, 0.04, PAINT, PAINT, 1.0)
+			if s > 0.0:
+				_wing(st, Vector3(0, 0.7, 2.0), Vector3(0, 3.5, 6.2), Vector3(0, 3.5, 7.5), Vector3(0, 0.3, 7.0), 0.24, 0.06, PAINT, mark, 0.92)
 		elif shadow:   # SHADOW：鑽石翼、沒有前翼、大幅外傾的 V 形尾
 			_wing(st, Vector3(s * 0.62, 0.1, -4.4), Vector3(s * 1.6, 0.03, -1.9), Vector3(s * 1.6, 0.03, 0.5), Vector3(s * 0.7, 0.1, 0.5), 0.1, 0.1, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.0, 0, -2.5), Vector3(s * 5.8, -0.05, 2.3), Vector3(s * 5.8, -0.05, 3.3), Vector3(s * 1.0, 0, 5.2), 0.32, 0.07, PAINT, PAINT, 1.0)
@@ -110,7 +132,11 @@ static func stores(enemy: bool, aam: int, agm: int, wind := false, prime := fals
 		return _stores[key]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in aam + agm:
+	if wind:       # 機翼會動，飛彈改貼在機腹和翼套下
+		const SLOTS := [Vector3(2.15, -0.16, 1.0), Vector3(-2.15, -0.16, 1.0), Vector3(0.98, -0.88, 0.2), Vector3(-0.98, -0.88, 0.2), Vector3(0.98, -0.88, 3.4), Vector3(-0.98, -0.88, 3.4)]
+		for i in mini(aam + agm, SLOTS.size()):
+			_store(st, SLOTS[i], 0.1, 2.6, Color(0.36, 0.39, 0.43))
+	for i in 0 if wind else aam + agm:
 		var ground := i >= aam
 		var k := i - aam if ground else i
 		var s := -1.0 if k % 2 == 0 else 1.0
@@ -118,11 +144,7 @@ static func stores(enemy: bool, aam: int, agm: int, wind := false, prime := fals
 		if x < 1.3 or x > 5.2:
 			continue
 		var z := lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)
-		if prime:
-			z = lerpf(0.6, 3.0, (x - 1.3) / 4.3)
-		elif wind:
-			z = lerpf(2.4, -0.6, (x - 1.3) / 4.3)      # 跟著前掠翼往前
-		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6, Color(0.36, 0.39, 0.43) if wind else Color(0.78, 0.79, 0.78))
+		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6, Color(0.78, 0.79, 0.78))
 		_box(st, Vector3(s * x, -0.2, z), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
 	st.generate_normals()
 	var mesh := st.commit() if aam + agm > 0 else ArrayMesh.new()

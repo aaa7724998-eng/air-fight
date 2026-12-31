@@ -76,6 +76,9 @@ static func mesh(id: String) -> ArrayMesh:
 			"HELI": _heli(st)
 			"ROTOR": _rotor(st)
 			"DRONE": _drone(st)
+			"BOMBER": _bomber(st)
+			"AWACS": _awacs(st)
+			"DISH": _dish(st)
 		st.generate_normals()
 		_cache[id] = st.commit()
 		_cache[id].surface_set_material(0, material())
@@ -478,3 +481,44 @@ static func _drone(st: SurfaceTool) -> void:
 		_rod(st, Vector3(s * 3.2, -0.5, -2.0), Vector3(s * 3.2, -0.5, 0.6), 0.2, DARK, 5)
 	_lathe(st, Vector3(0, -1.2, -4.0), [[0.0, 0.3], [0.3, 0.5], [0.7, 0.5]], DARK, 8)
 	_rod(st, Vector3(-1.7, 0, 5.8), Vector3(1.7, 0, 5.8), 0.12, DARK, 4)
+
+
+## 重轟炸機，長約 95 公尺：細長機身、大後掠主翼、翼下兩組雙聯發動機
+static func _bomber(st: SurfaceTool) -> void:
+	var c := Color(0.4, 0.43, 0.46)
+	PlaneMeshBuilder._loft(st, 0.0, 0.0, [[-48.0, 0.1, 0.1, 0.1, 2.0], [-45.0, 1.5, 1.3, 1.5, 2.0], [-39.0, 2.9, 2.9, 2.7, 2.1], [-30.0, 3.3, 3.4, 3.2, 2.2], [20.0, 3.3, 3.3, 3.2, 2.3],
+		[36.0, 2.1, 2.8, 1.4, 2.0], [47.0, 0.4, 1.4, 0.0, 2.0]], c, 16)
+	_wedge(st, Vector2(4.2, 5.0), Vector2(3.0, 1.8), 1.7, Vector3(0, 2.1, -38.0), GLASS, 0.9)
+	for s: float in [-1.0, 1.0]:
+		PlaneMeshBuilder._wing(st, Vector3(s * 2.6, 1.2, -16), Vector3(s * 45, 3.0, 17), Vector3(s * 45, 3.0, 21.5), Vector3(s * 2.6, 1.2, 6), 2.2, 0.6, c, c, 1.0)
+		PlaneMeshBuilder._wing(st, Vector3(s * 1.4, 1.6, 33), Vector3(s * 16, 2.4, 43), Vector3(s * 16, 2.4, 47), Vector3(s * 1.4, 1.6, 43.5), 0.9, 0.3, c, c, 1.0)
+		for k: Array in [[13.0, -8.0], [26.0, 2.0]]:
+			for d: float in [-1.55, 1.55]:
+				PlaneMeshBuilder._loft(st, s * float(k[0]) + d, -1.7, [[float(k[1]) - 5.0, 1.0, 1.0, 1.0, 2.0], [float(k[1]) - 3.0, 1.45, 1.45, 1.45, 2.0], [float(k[1]) + 3.0, 1.3, 1.3, 1.3, 2.0], [float(k[1]) + 5.5, 0.8, 0.8, 0.8, 2.0], [float(k[1]) + 5.4, 0.05, 0.05, 0.05, 2.0]], c.darkened(0.2), 10)
+				PlaneMeshBuilder._loft(st, s * float(k[0]) + d, -1.7, [[float(k[1]) - 5.05, 0.9, 0.9, 0.9, 2.0], [float(k[1]) - 5.0, 0.05, 0.05, 0.05, 2.0]], DARK, 10)
+			_wedge(st, Vector2(0.7, 7.0), Vector2(0.7, 8.0), 3.4, Vector3(s * float(k[0]), -1.2, float(k[1]) + 1.5), c.darkened(0.1))
+	PlaneMeshBuilder._wing(st, Vector3(0, 2.4, 27), Vector3(0, 14.5, 42), Vector3(0, 14.5, 47), Vector3(0, 2.0, 44), 1.0, 0.35, c, c, 1.0)
+	_box(st, Vector3(3.6, 0.2, 24), Vector3(0, -3.25, 0), DARK)      # 打開的彈艙
+	for s: float in [-1.0, 1.0]:
+		_box(st, Vector3(0.2, 2.4, 24), Vector3(s * 2.1, -4.1, 0), c.darkened(0.15))
+
+
+## 預警機，長約 48 公尺；旋轉雷達罩是另一份網格 DISH，放在 (0, 9.4, 7)
+static func _awacs(st: SurfaceTool) -> void:
+	var c := Color(0.62, 0.65, 0.67)
+	PlaneMeshBuilder._loft(st, 0.0, 0.0, [[-24.0, 0.1, 0.1, 0.1, 2.0], [-23.0, 1.0, 0.8, 1.0, 2.0], [-20.0, 2.2, 2.1, 2.0, 2.0], [-16.0, 2.6, 2.7, 2.6, 2.0], [10.0, 2.6, 2.7, 2.6, 2.0], [23.0, 0.7, 2.3, -0.4, 2.0], [24.5, 0.1, 1.8, -0.9, 2.0]], c, 16)
+	_wedge(st, Vector2(3.4, 2.6), Vector2(2.7, 0.8), 1.3, Vector3(0, 1.5, -19.2), GLASS, 0.7)
+	for s: float in [-1.0, 1.0]:
+		PlaneMeshBuilder._wing(st, Vector3(s * 2.0, 1.9, -7), Vector3(s * 23, 2.6, -1.5), Vector3(s * 23, 2.6, 1.6), Vector3(s * 2.0, 1.9, 1.5), 1.2, 0.4, c, c, 1.0)
+		PlaneMeshBuilder._wing(st, Vector3(s * 0.8, 1.6, 17), Vector3(s * 9, 2.0, 21), Vector3(s * 9, 2.0, 23.6), Vector3(s * 0.8, 1.6, 22.5), 0.5, 0.2, c, c, 1.0)
+		PlaneMeshBuilder._wing(st, Vector3(s * 9, 0.4, 20.6), Vector3(s * 9, 6.0, 22), Vector3(s * 9, 6.0, 24), Vector3(s * 9, 0.4, 24), 0.4, 0.2, c, c, 1.0)
+		for x: float in [7.5, 14.5]:
+			PlaneMeshBuilder._loft(st, s * x, 0.2, [[-11.5, 0.8, 0.8, 0.8, 2.0], [-10.0, 1.15, 1.15, 1.15, 2.0], [-5.5, 1.0, 1.0, 1.0, 2.0], [-3.0, 0.55, 0.55, 0.55, 2.0], [-3.05, 0.05, 0.05, 0.05, 2.0]], c.darkened(0.12), 10)
+			PlaneMeshBuilder._loft(st, s * x, 0.2, [[-11.55, 0.72, 0.72, 0.72, 2.0], [-11.5, 0.05, 0.05, 0.05, 2.0]], DARK, 10)
+		_rod(st, Vector3(s * 1.3, 2.2, 5), Vector3(s * 0.7, 8.6, 7), 0.45, c.darkened(0.1), 6)
+	_box(st, Vector3(5.3, 0.35, 30), Vector3(0, 0.3, -3), Color(0.25, 0.32, 0.4))      # 機身細飾線
+
+
+static func _dish(st: SurfaceTool) -> void:
+	_lathe(st, Vector3.ZERO, [[-0.9, 0.5], [-0.8, 5.0], [0.0, 8.0], [0.8, 5.0], [0.9, 0.5]], Color(0.3, 0.33, 0.36), 28)
+	_box(st, Vector3(15.4, 0.5, 1.6), Vector3.ZERO, Color(0.72, 0.73, 0.72))

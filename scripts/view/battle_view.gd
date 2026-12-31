@@ -37,6 +37,7 @@ var _last_eye := Vector3.ZERO
 var _clock := 0.0
 var _sites := {}               ## Ground -> Node3D
 var _burn_t := 0.0
+var _awacs: Node3D             ## 預警機，在我方後方高空繞圈，純佈景
 
 
 ## 顏色跟著個性走，任何小隊都看得出誰是菜鳥、誰是狂人
@@ -78,6 +79,12 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind, f.shadow, f.drift, f.prime)
 		mi.scale = Vector3.ONE * PLANE_SCALE
+		if f.wind:       # 可變後掠翼是獨立零件，每幀依 sweep 轉動
+			for side: float in [-1.0, 1.0]:
+				var wing := MeshInstance3D.new()
+				wing.mesh = PlaneMeshBuilder.build_wing(side, f.prime)
+				wing.name = "WingL" if side < 0.0 else "WingR"
+				mi.add_child(wing)
 		var burner := Node3D.new()
 		burner.name = "Burner"
 		for at: Vector3 in PlaneMeshBuilder.NOZZLES:
@@ -122,6 +129,16 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		_smoke[f] = null
 	_build_base()
 	add_child(Scenery.new(sim))
+	if sim.mission.awacs > 0:
+		_awacs = Node3D.new()
+		_awacs.scale = Vector3.ONE * 1.8
+		for id: String in ["AWACS", "DISH"]:
+			var part := MeshInstance3D.new()
+			part.mesh = UnitMesh.mesh(id)
+			part.name = id
+			_awacs.add_child(part)
+		_awacs.get_node("DISH").position = Vector3(0, 9.4, 7)
+		add_child(_awacs)
 	rig = CameraRig.new(sim, cam, self)
 
 
@@ -322,8 +339,8 @@ func handle(e: Dictionary) -> void:
 			sfx.play_at("launch", e.to, cam.global_position, 4.0)
 			for i in 3:
 				var n := MeshInstance3D.new()
-				n.mesh = PlaneMeshBuilder.build(false, Color("4a5560"))
-				n.scale = Vector3.ONE * PLANE_SCALE * 2.6
+				n.mesh = UnitMesh.mesh("BOMBER")
+				n.scale = Vector3.ONE * 1.2
 				n.basis = Basis.looking_at(e.pos.direction_to(e.to)).scaled(n.scale)
 				add_child(n)
 				var back := Vector3(-absf(i - 1) * 190.0, absf(i - 1) * 25.0, (i - 1) * 230.0)
@@ -479,10 +496,13 @@ func render(dt: float, real: float, a: float) -> void:
 			jet.scale = Vector3(1, length, 1)
 			jet.position.z = PlaneMeshBuilder.NOZZLES[0].z + 2.2 * length      # 縮短時仍貼著噴口
 			jet.set_instance_shader_parameter("power", clampf(f.throttle * 1.6 - 0.35, 0.12, 1.25))
+		if f.wind:
+			body.get_node("WingL").transform = PlaneMeshBuilder.wing_pose(-1.0, f.sweep, f.prime)
+			body.get_node("WingR").transform = PlaneMeshBuilder.wing_pose(1.0, f.sweep, f.prime)
 		var stores: MeshInstance3D = body.get_node("Stores")
 		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm, f.wind, f.prime)
 		for i in 2:
-			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime) * PLANE_SCALE
+			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep) * PLANE_SCALE
 			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
 			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind or f.drift else 0.22), dt * 1.5)
@@ -494,6 +514,11 @@ func render(dt: float, real: float, a: float) -> void:
 		if _smoke[f]:
 			_smoke[f].advance(node.transform * Vector3(0, 0, 15), dt, eye)
 	_move_sites(dt)
+	if _awacs:
+		var turn := _clock * 0.07
+		_awacs.position = Vector3(cos(turn) * 1500.0, 3900.0, 6800.0 + sin(turn) * 1500.0)
+		_awacs.rotation = Vector3(0, PI - turn, 0.22)
+		_awacs.get_node("DISH").rotation.y = _clock * 0.6
 	_burn_t -= dt
 	if _burn_t <= 0.0:
 		_burn_t = 0.8
@@ -532,7 +557,7 @@ func _move_sites(dt: float) -> void:
 
 ## 機頭和航跡分開時，氣流從機翼整片剝離
 func _slip_air(f: Fighter, at: Transform3D, dt: float, eye: Vector3) -> void:
-	var slip := smoothstep(0.15, 0.7, f.fwd().angle_to(f.track))
+	var slip := smoothstep(0.35, 0.95, f.fwd().angle_to(f.track))
 	for i in 4:
 		var r: Ribbon = _trails[f][i + 2]
 		r.color.a = move_toward(r.color.a, slip * 0.36, dt * 3.0)
