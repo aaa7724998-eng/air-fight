@@ -2,16 +2,29 @@ class_name World
 extends Node3D
 ## 天空、海面、島嶼、雲。
 
+## 氣候： [天頂, 地平線, 霧, 低地, 高地, 岩石, 沙灘, 陽光]
+const CLIMATES := [
+	[Color(0.09, 0.27, 0.55), Color(0.72, 0.8, 0.86), Color(0.68, 0.77, 0.85), Color(0.2, 0.32, 0.16), Color(0.32, 0.38, 0.2), Color(0.4, 0.37, 0.33), Color(0.72, 0.66, 0.5), Color(1.0, 0.93, 0.82)],
+	[Color(0.16, 0.34, 0.56), Color(0.9, 0.8, 0.66), Color(0.86, 0.77, 0.64), Color(0.62, 0.48, 0.3), Color(0.7, 0.5, 0.32), Color(0.5, 0.33, 0.23), Color(0.82, 0.72, 0.52), Color(1.0, 0.88, 0.7)],
+	[Color(0.2, 0.33, 0.5), Color(0.8, 0.84, 0.88), Color(0.77, 0.82, 0.87), Color(0.72, 0.77, 0.8), Color(0.9, 0.93, 0.96), Color(0.36, 0.38, 0.42), Color(0.5, 0.52, 0.52), Color(0.95, 0.96, 1.0)],
+]
+
 var ocean: MeshInstance3D
+var climate := 0
+
+
+func _init(c := 0) -> void:
+	climate = c
 
 
 func _ready() -> void:
+	var look: Array = CLIMATES[climate]
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.09, 0.27, 0.55)
-	sky_mat.sky_horizon_color = Color(0.72, 0.8, 0.86)
+	sky_mat.sky_top_color = look[0]
+	sky_mat.sky_horizon_color = look[1]
 	sky_mat.sky_curve = 0.11
-	sky_mat.ground_bottom_color = Color(0.6, 0.7, 0.79)   # 海面盡頭以下與霧同色，避免黑帶
-	sky_mat.ground_horizon_color = Color(0.72, 0.8, 0.86)
+	sky_mat.ground_bottom_color = look[1].lerp(Color(0.5, 0.62, 0.74), 0.5)   # 海面盡頭以下與霧同色，避免黑帶
+	sky_mat.ground_horizon_color = look[1]
 	sky_mat.ground_curve = 0.3
 	sky_mat.sun_angle_max = 22.0
 	var sky := Sky.new()
@@ -24,7 +37,7 @@ func _ready() -> void:
 	env.ambient_light_energy = 0.9
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.68, 0.77, 0.85)
+	env.fog_light_color = look[2]
 	env.fog_density = 0.00007
 	env.fog_sky_affect = 0.0
 	env.glow_enabled = true
@@ -36,7 +49,7 @@ func _ready() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-32, 140, 0)
-	sun.light_color = Color(1.0, 0.93, 0.82)
+	sun.light_color = look[7]
 	sun.light_energy = 1.5
 	add_child(sun)
 
@@ -70,6 +83,7 @@ func _island(idx: int) -> void:
 	var radius: float = Terrain.ISLANDS[idx][1]
 	var height: float = Terrain.ISLANDS[idx][2]
 	const RES := 80
+	var look: Array = CLIMATES[climate]
 	var h := PackedFloat32Array()
 	h.resize((RES + 1) * (RES + 1))
 	for z in RES + 1:
@@ -92,11 +106,11 @@ func _island(idx: int) -> void:
 				var c := q[t[2]]
 				var up := absf((b - a).cross(c - a).normalized().y)
 				var y := (a.y + b.y + c.y) / 3.0
-				var col := Color(0.2, 0.32, 0.16).lerp(Color(0.32, 0.38, 0.2), clampf(y / height, 0, 1))
+				var col: Color = look[3].lerp(look[4], clampf(y / height, 0, 1))
 				if up < 0.78:
-					col = Color(0.4, 0.37, 0.33)
+					col = look[5]
 				if y < 10.0:
-					col = Color(0.72, 0.66, 0.5)
+					col = look[6]
 				for v: Vector3 in [a, b, c]:
 					st.set_color(col)
 					st.add_vertex(v)

@@ -77,8 +77,113 @@ func _check(ok: bool, what: String) -> void:
 	print("PASS " if ok else "FAIL ", what)
 
 
+## 世界地圖：選國家、選目標、打贏後領土轉移、被攻擊時防衛
+func _world() -> void:
+	Campaign.erase()
+	var map: MapScreen = main.map
+	map.open(null)
+	await _frames(2)
+	_check(map.visible and map.campaign == null, "開場先選國家")
+	await _tap(map.spot(6))
+	await _frames(2)
+	_check(map.sel == 1, "點地圖選國家")
+	await _shot("w_nations")
+	await _press("以格拉姆開戰")
+	await _frames(3)
+	var c: Campaign = map.campaign
+	_check(c != null and c.nation == 1 and Campaign.has_save(), "開始戰役並存檔")
+	await _shot("w_map")
+	var goal := -1
+	for i in c.owner.size():
+		if c.can_attack(i) and (goal < 0 or c.garrison[i] < c.garrison[goal]):
+			goal = i
+	await _tap(map.spot(goal))
+	await _frames(2)
+	_check(map.sel == goal, "點省份看情報")
+	await _shot("w_target")
+	await _press("擬定作戰")
+	await _frames(2)
+	_check(Campaign.info(goal).name in main.mission.base_name and _find(root, "執行計劃") != null, "進入這個省份的作戰計劃")
+	await _shot("w_brief")
+	await _press("返回地圖")
+	await _frames(2)
+	_check(map.visible and c.turn == 1, "可以反悔回地圖，不算一週")
+	await _tap(map.spot(goal))
+	await _press("擬定作戰")
+	await _frames(1)
+	await _press("執行計劃")
+	await _frames(4)
+	_check(main.sim.mission.place == goal and Terrain.ISLANDS != Terrain.DEFAULT, "戰場地形依省份變化")
+	_skip(6.0)
+	await _frames(3)
+	await _shot("w_fight")
+	for g: Ground in main.sim.grounds:
+		if g.key:
+			main.sim._hit_ground(g, 999.0, null)
+	_skip(20.0)
+	main._end_t = 20.0
+	await _frames(4)
+	await _shot("w_result")
+	await _press("回到世界地圖")
+	await _frames(4)
+	_check(c.owner[goal] == 1 and c.turn == 2, "打贏後領土轉移，過一週")
+	_check(Campaign.load_save().owner == c.owner, "存檔同步")
+	await _shot("w_after")
+	# 造一個來犯的敵人
+	for i in c.owner.size():
+		if not c.mine(i) and Campaign.info(i).near.any(c.mine):
+			c.threat = {"from": i, "to": Campaign.info(i).near.filter(c.mine)[0], "squads": 2}
+			break
+	map.open(c)
+	await _frames(8)
+	await _shot("w_threat")
+	await _press("出擊攔截")
+	await _frames(2)
+	_check(main.mission.defend and main.roles.all(func(o: int) -> bool: return o in [0, 1]), "防衛戰只能攔截")
+	await _shot("w_defend_brief")
+	await _press("執行計劃")
+	await _frames(3)
+	_check(main.sim.grounds.is_empty() and main.sim.team_flying(1).size() == 8, "防衛戰只有空戰")
+	_skip(12.0)
+	await _frames(3)
+	await _shot("w_defend")
+	_skip(150.0)
+	_check(main.sim.result != BattleSim.Result.ONGOING, "防衛戰會結束")
+	main._end_t = 20.0
+	await _frames(4)
+	var kept: bool = main.sim.result == BattleSim.Result.WIN
+	var town: int = c.threat.to
+	await _press("回到世界地圖")
+	await _frames(3)
+	_check(c.threat.is_empty() and c.mine(town) == kept and c.turn == 2, "防衛結果寫回地圖")
+	for i: int in [14, 12]:              # 沙漠與寒帶戰場
+		main._plan(c.attack_mission(i))
+		main._new_battle()
+		main._close_panel()
+		main.view.rig.set_mode(CameraRig.Mode.CHASE)
+		main.view.rig.set_follow(main.sim.squads[1].members[0] if main.sim.squads[1].team == 0 else main.sim.fighters[0])
+		_skip(26.0)
+		await _frames(3)
+		await _shot("w_climate_%d" % Campaign.info(i).climate)
+	main._show_map(c)
+	# 稱霸與滅亡畫面
+	for i in 21:
+		c.owner[i] = 1
+	map.open(c)
+	await _frames(6)
+	_check(_find(root, "繼續征服") != null, "稱霸畫面")
+	await _shot("w_win")
+	Campaign.erase()
+
+
 func _run(scenario: String) -> void:
 	await _frames(4)
+	if scenario == "world":
+		await _world()
+		quit()
+		return
+	main.map.quick_requested.emit()          # 其他情境走單場出擊
+	await _frames(3)
 	if scenario == "orders":
 		await _shot("1_briefing")
 		var before: float = main.mission.predict(main.roles)

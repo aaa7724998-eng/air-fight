@@ -145,7 +145,7 @@ func _layout() -> void:
 
 func _fit_map(k: float) -> void:
 	var box := Rect2(Vector2(Terrain.BASE.x, Terrain.BASE.z), Vector2.ZERO)   # 機場永遠在圖上
-	if duel:
+	if duel or sim.mission.defend:
 		box.position = Vector2(sim.fighters[0].pos.x, sim.fighters[0].pos.z)
 	for f in sim.fighters:
 		if f.flying():
@@ -347,8 +347,11 @@ func _draw_markers() -> void:
 			if goal or view.cam.global_position.distance_to(g.pos) < 3000.0:
 				_text(p + Vector2(-90, -18), g.name, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
 	for m in sim.missiles:
-		if m.target and m.target.team == 0 and not view.cam.is_position_behind(m.pos):
-			var p := view.cam.unproject_position(view.missile_pos(m, alpha))
+		var at := view.missile_pos(m, alpha)
+		if m.target and m.target.team == 0 and not view.cam.is_position_behind(at):
+			var p := view.cam.unproject_position(at)
+			if not screen.has_point(p):          # 貼著鏡頭時座標會爆掉
+				continue
 			draw_colored_polygon([p + Vector2(0, -9), p + Vector2(9, 0), p + Vector2(0, 9), p + Vector2(-9, 0)], FOE)
 
 
@@ -457,7 +460,7 @@ func _draw_map() -> void:
 	for g in sim.grounds:
 		_diamond(_map_point(g.pos), 9.0 if g.key else 6.0, (WARN if g.key else FOE) if g.alive() else Color(0.5, 0.5, 0.5, 0.6))
 	var base := _map_point(Terrain.BASE)
-	if not duel:
+	if not duel and not sim.mission.defend:
 		_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s機場" % sim.mission.base_name, 22, WARN, HORIZONTAL_ALIGNMENT_CENTER, 240)
 	# 誰在追誰：先畫線，圖示蓋在上面
 	for f in sim.fighters:
@@ -595,10 +598,12 @@ func _draw_detail() -> void:
 
 
 func _draw_top() -> void:
-	var left := maxi(0, ceili(BattleSim.TIME_LIMIT - sim.time))
+	var left := maxi(0, ceili((BattleSim.DEFEND_TIME if sim.mission.defend else BattleSim.TIME_LIMIT) - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
+	elif not duel and sim.mission.defend:
+		_text(Vector2(size.x * 0.5 - 300, 80), "防衛%s　來犯敵機剩 %d 架" % [sim.mission.base_name, sim.team_flying(1).size()], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel:
 		var total := sim.base_total()
 		_text(Vector2(size.x * 0.5 - 300, 80), "%s機場　已摧毀 %d/%d　%s" % [sim.mission.base_name, total - sim.base_left(), total,

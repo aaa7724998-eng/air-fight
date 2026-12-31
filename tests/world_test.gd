@@ -1,0 +1,94 @@
+extends SceneTree
+## 戰役規則測試：機器人玩家照預估成功率打，不跑實際空戰。看會不會太快結束、各國消長、存檔往返。
+## godot --headless -s tests/world_test.gd -- [每國場數]
+
+func _init() -> void:
+	var n := int(OS.get_cmdline_user_args()[0]) if OS.get_cmdline_user_args().size() > 0 else 20
+	var bad := 0
+	for nation in Campaign.NATIONS.size():
+		var win := 0
+		var dead := 0
+		var turns := 0
+		var at10 := 0
+		var threats := 0
+		var skipped := 0
+		var fights := 0
+		var dominant := 0
+		for s in n:
+			var c := Campaign.start(nation, s)
+			while c.alive() and c.provinces(nation).size() < Campaign.HEGEMONY and c.turn < 80:
+				var best := -1
+				var best_p := 0.55
+				var roles := _roles(c, false)
+				for i in c.owner.size():
+					if c.can_attack(i):
+						var m := c.attack_mission(i)
+						m.gears = c.gears()
+						var p := m.predict(roles)
+						if p > best_p:
+							best_p = p
+							best = i
+				for q in 3:
+					if c.funds > 250 and c.can_upgrade(q):
+						c.upgrade(q)
+				if best < 0:
+					c.rest()
+					skipped += 1
+				else:
+					var m := c.attack_mission(best)
+					m.gears = c.gears()
+					fights += 1
+					var won := c.rng.randf() < m.predict(roles)
+					c.finish_attack(best, won, 4, _losses(m.predict_loss(roles), roles))
+				c.end_turn()
+				if not c.threat.is_empty():
+					threats += 1
+					var m := c.defend_mission()
+					m.gears = c.gears()
+					var r := _roles(c, true)
+					if r.count(0) == 3:
+						c.defend_by_ground()
+					else:
+						c.finish_defence(c.rng.randf() < m.predict(r), _losses(m.predict_loss(r), r))
+				if c.turn == 10:
+					at10 += c.provinces(nation).size()
+				for i in c.owner.size():
+					bad += int(c.garrison[i] < 1 or c.garrison[i] > 4)
+			turns += c.turn
+			win += int(c.provinces(nation).size() >= Campaign.HEGEMONY)
+			dead += int(not c.alive())
+			for k in Campaign.NATIONS.size():
+				if k != nation:
+					dominant = maxi(dominant, c.provinces(k).size())
+			if s == 0:
+				c.save()
+				var d := Campaign.load_save()
+				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat)
+				Campaign.erase()
+		print("%s 稱霸 %d%% 亡國 %d%% 平均 %d 週，第 10 週 %.1f 省，每場戰役 %.0f 戰、整備 %.0f 週、被攻 %.0f 次，最大敵國 %d 省" % [Campaign.NATIONS[nation].short,
+			100 * win / n, 100 * dead / n, turns / n, at10 / float(n), fights / float(n), skipped / float(n), threats / float(n), dominant])
+	print("PASS 規則" if bad == 0 else "FAIL 規則 %d" % bad)
+	quit(1 if bad else 0)
+
+
+func _roles(c: Campaign, defend: bool) -> Array:
+	var want: Array = [1, 1, 1] if defend else [1, 3, 2]
+	var ready := range(3).filter(func(i: int) -> bool: return c.available(i))
+	var out := [0, 0, 0]
+	if defend:
+		for i: int in ready:
+			out[i] = 1
+	elif ready.size() == 3:
+		out = want
+	elif ready.size() == 2:
+		out[ready[0]] = 1
+		out[ready[1]] = 2
+	return out
+
+
+func _losses(total: float, roles: Array) -> Array:
+	var going := range(3).filter(func(i: int) -> bool: return roles[i] != 0)
+	var out := [0, 0, 0]
+	for k in roundi(total):
+		out[going[k % going.size()]] = mini(4, out[going[k % going.size()]] + 1)
+	return out

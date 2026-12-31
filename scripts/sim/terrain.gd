@@ -3,8 +3,10 @@ extends RefCounted
 ## 島嶼高度。模擬（避免撞山）、3D 地形和小地圖共用同一份資料。
 
 ## [中心 xz, 半徑, 高度, 種子]
-const ISLANDS := [[Vector2(-2300, -1300), 2400.0, 700.0, 3], [Vector2(3900, 1900), 1700.0, 480.0, 8],
+const DEFAULT := [[Vector2(-2300, -1300), 2400.0, 700.0, 3], [Vector2(3900, 1900), 1700.0, 480.0, 8],
 	[Vector2(1300, -6000), 2900.0, 420.0, 14], [Vector2(-6200, 4000), 2200.0, 620.0, 21]]
+
+static var ISLANDS: Array = DEFAULT
 
 ## 敵方機場，位在第 3 座島中央的平地
 const BASE := Vector3(1300, 45, -6000)
@@ -12,6 +14,29 @@ const BASE_ISLAND := 2
 
 static var _noise: Array[FastNoiseLite] = []
 static var _coast: Array[PackedVector2Array] = []
+
+
+## 依世界地圖上的地點產生戰場；機場所在的島位置不變，其他島換位置和形狀
+static func prepare(place: int) -> void:
+	_noise = []
+	_coast = []
+	ISLANDS = DEFAULT
+	if place < 0:
+		return
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([place, 5])
+	var base: Array = DEFAULT[BASE_ISLAND]
+	var list := [null, null, [base[0], r.randf_range(2700.0, 3300.0), base[2], r.randi() % 1000], null]
+	for i: int in [0, 1, 3]:
+		for attempt in 40:
+			var at := Vector2(r.randf_range(-6800, 6800), r.randf_range(-3200, 6500))
+			var radius := r.randf_range(1400.0, 2500.0)
+			if list.all(func(o: Variant) -> bool: return o == null or at.distance_to(o[0]) > (radius + o[1]) * 0.95):
+				list[i] = [at, radius, r.randf_range(380.0, 700.0), r.randi() % 1000]
+				break
+		if list[i] == null:
+			list[i] = [Vector2(-9000 + i * 6000, 9500), 1400.0, 400.0, i]
+	ISLANDS = list
 
 
 static func _setup() -> void:

@@ -1,0 +1,336 @@
+class_name Campaign
+extends RefCounted
+## 世界戰役：誰擁有哪個省份、駐軍、資金、機體等級，以及其他國家的行動。
+## 一回合 = 一週：玩家打一場或整備一次，然後各國行動。
+
+const SAVE := "user://campaign.json"
+## skill 飛行員水準、tier 機型（見 Mission.TIERS）、bold 好戰程度、funds 玩家選它時的起始資金
+const NATIONS := [
+	{"name": "赫利昂聯邦", "short": "赫利昂", "color": Color("4a90e0"), "skill": 0.52, "tier": 1, "bold": 0.3, "funds": 300, "hard": "容易",
+		"desc": "西方工業大國，本土隔海，物產豐富。兩面臨海、戰線單純，適合第一次上手。"},
+	{"name": "格拉姆公國", "short": "格拉姆", "color": Color("c3ccd8"), "skill": 0.6, "tier": 1, "bold": 0.45, "funds": 250, "hard": "普通",
+		"desc": "北方山地小國，飛行員是世界頂尖。土地不多，但夾在東西兩大國之間。"},
+	{"name": "伏洛斯聯盟", "short": "伏洛斯", "color": Color("d24b40"), "skill": 0.47, "tier": 0, "bold": 0.5, "funds": 200, "hard": "困難",
+		"desc": "東方大陸的龐然大物，領土最多、機體老舊。國境線很長，處處要守。"},
+	{"name": "薩維亞王國", "short": "薩維亞", "color": Color("e6b43c"), "skill": 0.52, "tier": 1, "bold": 0.35, "funds": 250, "hard": "普通",
+		"desc": "掌握內海的古老王國，位在世界正中央。四面都是鄰國，也四面都是機會。"},
+	{"name": "艾斯塔共和國", "short": "艾斯塔", "color": Color("3fb98a"), "skill": 0.55, "tier": 1, "bold": 0.25, "funds": 350, "hard": "普通",
+		"desc": "東南海上的貿易國，有錢、機體新。島嶼易守，但離大陸遠、起步慢。"},
+	{"name": "拉岡群島同盟", "short": "拉岡", "color": Color("a86ad8"), "skill": 0.54, "tier": 0, "bold": 0.2, "funds": 200, "hard": "困難",
+		"desc": "海盜與傭兵組成的群島，國小民窮。每一架飛機都很珍貴。"},
+]
+const HEGEMONY := 20            ## 擁有這麼多省份就算稱霸
+const REINFORCE := 0.09         ## 各國每週依產值增加的駐軍
+const PLANE_COST := 30          ## 補一架飛機
+const GEARS := [1.0, 1.08, 1.16, 1.25]
+const GEAR_NAMES := ["標準型", "改良型", "強化型", "王牌型"]
+const GEAR_COST := [250, 500, 900]
+const GROUND_ODDS := 0.35       ## 不出擊、交給守軍時守住的機率
+
+var nation := 0
+var turn := 1
+var funds := 0
+var owner: Array[int] = []
+var garrison: Array[int] = []   ## 駐守的戰機小隊數
+var pool: Array[float] = []     ## 各國累積中的增援
+var gear: Array[int] = [0, 0, 0]
+var lost: Array[int] = [0, 0, 0]          ## 各小隊還沒補的飛機
+var threat := {}                ## 等待玩家處理的進攻：{"to", "from", "squads"}
+var news: Array[String] = []
+var crowned := false            ## 已宣布稱霸，之後可以繼續打
+var rng := RandomNumberGenerator.new()
+
+
+static func start(player: int, game_seed: int = -1) -> Campaign:
+	var c := Campaign.new()
+	c.rng.randomize()
+	if game_seed >= 0:
+		c.rng.seed = game_seed
+	c.nation = player
+	c.funds = NATIONS[player].funds
+	for i in WorldData.PROVINCES.size():
+		var p: Dictionary = WorldData.PROVINCES[i]
+		c.owner.append(p.nation)
+		c.garrison.append(4 if p.capital else 1)
+	for i in c.owner.size():
+		if not WorldData.PROVINCES[i].capital and c.is_border(i) and c.rng.randf() < 0.7:
+			c.garrison[i] = 2
+	for n in NATIONS:
+		c.pool.append(0.0)
+	c.news = ["%s宣布動員，世界大戰開始。" % NATIONS[player].name]
+	return c
+
+
+# ---------------------------------------------------------------- 查詢
+
+static func info(i: int) -> Dictionary:
+	return WorldData.PROVINCES[i]
+
+
+func mine(i: int) -> bool:
+	return owner[i] == nation
+
+
+func provinces(n: int) -> Array:
+	return range(owner.size()).filter(func(i: int) -> bool: return owner[i] == n)
+
+
+func is_border(i: int) -> bool:
+	return info(i).near.any(func(j: int) -> bool: return owner[j] != owner[i])
+
+
+## 敵國省份，而且和我方領土相鄰
+func can_attack(i: int) -> bool:
+	return threat.is_empty() and not mine(i) and info(i).near.any(mine)
+
+
+func income(n: int) -> int:
+	var s := 0
+	for i: int in provinces(n):
+		s += info(i).value
+	return s * 6
+
+
+func gear_value(squad: int) -> float:
+	return GEARS[gear[squad]]
+
+
+func gears() -> Array:
+	return range(3).map(gear_value)
+
+
+func available(squad: int) -> bool:
+	return lost[squad] == 0
+
+
+func can_upgrade(squad: int) -> bool:
+	return gear[squad] < GEAR_COST.size() and funds >= GEAR_COST[gear[squad]]
+
+
+func alive() -> bool:
+	return not provinces(nation).is_empty()
+
+
+## 進攻這個省份的敵情。同一週同一地點內容固定。
+func attack_mission(i: int) -> Mission:
+	var p := info(i)
+	var foe: Dictionary = NATIONS[owner[i]]
+	var m := Mission.new()
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([i, 77])
+	m.base_name = p.name
+	m.climate = p.climate
+	m.place = i
+	m.foe = foe.name
+	m.cap = ceili(garrison[i] / 2.0)
+	m.reserve = garrison[i] - m.cap
+	m.tier = foe.tier
+	m.skill = _skill(owner[i])
+	m.sam = 2 if p.capital else r.randi() % 2
+	m.aaa = 3 if p.capital else 1 + r.randi() % 2
+	if p.landmark != "":
+		m.sam += 1
+	return m
+
+
+func defend_mission() -> Mission:
+	var m := Mission.new()
+	m.defend = true
+	m.place = threat.to
+	m.base_name = info(threat.to).name
+	m.climate = info(threat.to).climate
+	m.foe = NATIONS[owner[threat.from]].name
+	m.cap = threat.squads
+	m.reserve = 0
+	m.tier = NATIONS[owner[threat.from]].tier
+	m.skill = _skill(owner[threat.from])
+	m.sam = 0
+	m.aaa = 0
+	return m
+
+
+## 戰爭越久，各國飛行員越老練
+func _skill(n: int) -> float:
+	return minf(NATIONS[n].skill + turn * 0.004, 0.7)
+
+
+# ---------------------------------------------------------------- 玩家行動
+
+func upgrade(squad: int) -> bool:
+	if not can_upgrade(squad):
+		return false
+	funds -= GEAR_COST[gear[squad]]
+	gear[squad] += 1
+	return true
+
+
+## 進攻結束。downed = 擊落的敵機數
+func finish_attack(i: int, won: bool, downed: int, losses: Array) -> void:
+	_take_losses(losses)
+	if won:
+		_transfer(i, nation, true)
+	else:
+		garrison[i] = maxi(1, garrison[i] - downed / 4)
+		news.append("進攻%s失敗。" % info(i).name)
+
+
+func finish_defence(held: bool, losses: Array) -> void:
+	_take_losses(losses)
+	var from: int = threat.from
+	if held:
+		news.append("%s守住了。" % info(threat.to).name)
+		garrison[from] = maxi(1, garrison[from] - 1)
+	else:
+		_transfer(threat.to, owner[from], true)
+	threat = {}
+
+
+## 不出擊，交給地面守軍
+func defend_by_ground() -> bool:
+	var held := rng.randf() < GROUND_ODDS
+	finish_defence(held, [0, 0, 0])
+	return held
+
+
+func _take_losses(losses: Array) -> void:
+	for i in 3:
+		lost[i] += losses[i]
+
+
+## 整備：這週不出擊，多拿半份收入
+func rest() -> void:
+	funds += income(nation) / 2
+
+
+## 一週結束：收入、補機、各國行動
+func end_turn() -> void:
+	turn += 1
+	news.clear()
+	funds += income(nation)
+	for i in 3:
+		while lost[i] > 0 and funds >= PLANE_COST:
+			lost[i] -= 1
+			funds -= PLANE_COST
+	var order := range(NATIONS.size())
+	for i in range(order.size() - 1, 0, -1):
+		var j := rng.randi() % (i + 1)
+		var tmp: int = order[i]
+		order[i] = order[j]
+		order[j] = tmp
+	for n: int in order:
+		if n != nation and not provinces(n).is_empty():
+			_reinforce(n)
+			_act(n)
+
+
+# ---------------------------------------------------------------- 其他國家
+
+func _reinforce(n: int) -> void:
+	pool[n] += income(n) / 6.0 * REINFORCE
+	while pool[n] >= 1.0:
+		pool[n] -= 1.0
+		var spots := provinces(n).filter(func(i: int) -> bool: return garrison[i] < (4 if info(i).capital or turn > 12 else 3) and is_border(i))
+		if spots.is_empty():
+			return
+		spots.sort_custom(func(a: int, b: int) -> bool: return garrison[a] < garrison[b])
+		garrison[spots[0]] += 1
+
+
+func _act(n: int) -> void:
+	if rng.randf() > NATIONS[n].bold + 0.15:
+		return
+	var spare := not threat.is_empty() or turn <= 3 or rng.randf() < 0.4      # 這次不打玩家，免得每週都要防守
+	var best := {}
+	var best_s := 0.0
+	for a: int in provinces(n):
+		if garrison[a] < 2:
+			continue
+		for b: int in info(a).near:
+			if owner[b] == n or owner[b] == nation and spare:
+				continue
+			var s := float(info(b).value) + (garrison[a] - _defence(b)) * 1.5 + rng.randf() * 4.0
+			if s > best_s:
+				best_s = s
+				best = {"from": a, "to": b, "squads": garrison[a]}
+	if best.is_empty():
+		return
+	var to: int = best.to
+	if owner[to] == nation:
+		best.squads = clampi(garrison[best.from], 1, 3)
+		threat = best
+		return
+	var odds := clampf(0.4 + 0.17 * (garrison[best.from] - garrison[to]) + (NATIONS[n].skill - NATIONS[owner[to]].skill) * 1.5
+		+ (NATIONS[n].tier - NATIONS[owner[to]].tier) * 0.08 - (0.15 if info(to).capital else 0.0), 0.08, 0.8)
+	garrison[best.from] -= 1
+	if rng.randf() < odds:
+		_transfer(to, n, false)
+	else:
+		garrison[to] = maxi(1, garrison[to] - 1)
+
+
+## 玩家的省份看起來有多難打
+func _defence(i: int) -> int:
+	return 2 if mine(i) else garrison[i]
+
+
+func _transfer(i: int, to: int, by_hand: bool) -> void:
+	var from := owner[i]
+	owner[i] = to
+	garrison[i] = 1
+	news.append("%s攻佔%s的%s。" % [NATIONS[to].short, NATIONS[from].short, info(i).name])
+	# 首都陷落：一半的剩餘省份歸順，其餘繼續抵抗
+	if info(i).capital and info(i).nation == from:
+		var rest_of := provinces(from).filter(func(j: int) -> bool: return info(j).near.any(func(k: int) -> bool: return owner[k] == to))
+		var taken := rest_of.slice(0, ceili(rest_of.size() / 2.0))
+		for j: int in taken:
+			owner[j] = to
+			garrison[j] = 1
+		if by_hand or not taken.is_empty():
+			news.append("%s首都陷落，%d 個省份歸順%s。" % [NATIONS[from].short, taken.size(), NATIONS[to].short])
+	if provinces(from).is_empty():
+		news.append("%s滅亡。" % NATIONS[from].name)
+
+
+# ---------------------------------------------------------------- 存檔
+
+func save() -> void:
+	var f := FileAccess.open(SAVE, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"version": 1, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+			"pool": pool, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
+
+
+static func has_save() -> bool:
+	return FileAccess.file_exists(SAVE)
+
+
+static func erase() -> void:
+	if has_save():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
+
+
+## 讀不懂的存檔回傳 null
+static func load_save() -> Campaign:
+	if not has_save():
+		return null
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if not d is Dictionary or d.get("version") != 1 or d.owner.size() != WorldData.PROVINCES.size():
+		return null
+	var c := Campaign.new()
+	c.nation = int(d.nation)
+	c.turn = int(d.turn)
+	c.funds = int(d.funds)
+	for k: String in ["owner", "garrison", "gear", "lost"]:
+		var a: Array[int] = []
+		for x: float in d[k]:
+			a.append(int(x))
+		c.set(k, a)
+	for x: float in d.pool:
+		c.pool.append(x)
+	for k: String in d.threat:
+		c.threat[k] = int(d.threat[k])
+	for s: String in d.news:
+		c.news.append(s)
+	c.crowned = d.crowned
+	c.rng.state = int(d.rng)
+	return c

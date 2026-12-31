@@ -6,7 +6,7 @@ const STEP := 1.0 / 60.0
 const STARTS := ["對頭", "我咬他", "他咬我"]
 const PILOTS := ["鐵砧", "麻雀", "鬼牌", "燈塔"]
 const FOES := [["弱", 0.4], ["相當", 0.6], ["強", 0.8]]
-const STYLES := ["正式版", "上一版", "慣性版"]
+const STYLES := ["最舊版", "上一版", "慣性版"]
 const DEMO_AT := 1.0           ## 開場後幾秒開始示範
 const SPEEDS := [0.25, 0.5, 1.0]
 

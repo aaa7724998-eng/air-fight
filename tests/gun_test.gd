@@ -18,6 +18,8 @@ func _trial(dist: float, turn: float) -> float:
 			f.fate = Fighter.Fate.WITHDRAWN
 	a.skill = 1.0
 	t.fate = Fighter.Fate.FLYING
+	a.inert = false          # 只驗彈道，不管飛行
+	t.inert = false
 	t.hp = 1e9
 	a.pos = Vector3(0, 3000, 0)
 	a.basis = Basis.IDENTITY
@@ -59,6 +61,8 @@ func _missile(at: float) -> float:
 		a.pos = from * 2000.0 + t.pos
 		a.basis = Basis.looking_at(-from)
 		a.speed = 360.0
+		t.track = t.fwd()
+		a.track = a.fwd()
 		sim._launch(a, t)
 		var m := sim.missiles[0]
 		var began := false
@@ -83,7 +87,7 @@ func _missile(at: float) -> float:
 
 func _init() -> void:
 	var lazy := _missile(0.0)
-	var timed := _missile(1.35)
+	var timed := _missile(1.9)
 	var late := _missile(0.4)
 	print("飛彈命中率： 直飛 %.0f%%、抓準時機急轉 %.0f%%、太晚才轉 %.0f%%" % [lazy * 100, timed * 100, late * 100])
 	_check(lazy > 0.8, "不閃的目標躲不掉飛彈")

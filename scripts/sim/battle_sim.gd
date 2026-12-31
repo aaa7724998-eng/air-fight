@@ -5,6 +5,7 @@ extends RefCounted
 const ARENA := 8300.0
 const CEILING := 5500.0
 const TIME_LIMIT := 300.0
+const DEFEND_TIME := 150.0
 
 # 飛行模型（公尺、秒）。改這幾個數字就能調整能量感
 const GRAVITY := 17.0          ## 位能與動能互換的比例，比現實的 9.8 誇張
@@ -86,7 +87,7 @@ var time := 0.0
 var mission: Mission
 var grounds: Array[Ground] = []
 var is_duel := false
-var new_chase := false         ## 新版追擊：搶對方尾後，不再反覆對衝
+var new_chase := true          ## 新版追擊：搶對方尾後，不再反覆對衝
 var armed := true              ## 測試場可關掉武器，只看飛行
 var done := false              ## 機場已摧毀，正在返航
 var done_t := 0.0
@@ -109,6 +110,9 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 			var f := _spawn(sq, i, lane, going)
 			for k: String in ROSTER[g][i]:
 				f.set(k, ROSTER[g][i][k])
+			f.gear = mission.gears[g]
+			f.skill = clampf(f.skill * f.gear, 0.1, 0.95)
+			f.evasion = clampf(f.evasion * f.gear, 0.1, 0.95)
 		lane += 1
 		_loadout(sq, roles[g])
 	for g in mission.cap + mission.reserve:
@@ -127,7 +131,8 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 			f.composure = 1.0
 			if waiting:
 				f.fate = Fighter.Fate.HANGAR
-	_build_base()
+	if not mission.defend:
+		_build_base()
 	_emit("start", null)
 
 
@@ -222,6 +227,8 @@ func _spawn(sq: Squad, slot: int, lane: int, lanes: int) -> Fighter:
 	f.basis = Basis.looking_at(Vector3(0, 0, -1.0 if mine else 1.0))
 	f.prev_pos = f.pos
 	f.prev_basis = f.basis
+	f.inert = true
+	f.track = f.fwd()
 	f.think = rng.randf() * 0.25
 	fighters.append(f)
 	sq.members.append(f)
@@ -278,6 +285,8 @@ func incoming(f: Fighter) -> Missile:
 # ---------------------------------------------------------------- 指令
 
 func can_order(order: Squad.Order, sq: Squad) -> bool:
+	if grounds.is_empty() and order == Squad.Order.STRIKE:
+		return false
 	return result == Result.ONGOING and not done and sq != null and sq.team == 0 and sq.leader() != null \
 		and (sq.order != order or (order == Squad.Order.STRIKE and sq.agm() == 0 and not sq.strafe))
 
@@ -412,6 +421,7 @@ func _update_base(dt: float) -> void:
 				f.prev_pos = f.pos
 				f.speed = 300.0
 				f.basis = Basis.looking_at(Vector3(0, 0.25, 1).normalized())
+				f.track = f.fwd()
 			_emit("reinforce", null, {"group": sq.name})
 	for g in grounds:
 		if not g.alive() or g.kind not in ["SAM", "AAA"]:
@@ -1439,6 +1449,12 @@ func _check_end() -> void:
 	if is_duel:
 		if team_flying(0).is_empty() or team_flying(1).is_empty():
 			result = Result.LOSE if team_flying(0).is_empty() else Result.WIN
+	elif mission.defend:
+		# 打到剩四分之一以下，或撐過時限，來犯的敵機就撤退
+		if team_flying(0).is_empty():
+			result = Result.LOSE
+		elif team_flying(1).size() * 4 <= mission.cap * 4 or time > DEFEND_TIME:
+			result = Result.WIN
 	elif done:
 		done_t += 1.0 / 60.0
 		if team_flying(0).is_empty() or done_t > 16.0:
@@ -1448,7 +1464,7 @@ func _check_end() -> void:
 	elif time > TIME_LIMIT:
 		result = Result.DRAW
 	if result != Result.ONGOING:
-		_emit(["", "win", "lose", "draw"][result], _any_ally(null))
+		_emit(["", "win_defend" if mission.defend else "win", "lose", "draw"][result], _any_ally(null))
 
 
 func _any_ally(exclude: Fighter) -> Fighter:

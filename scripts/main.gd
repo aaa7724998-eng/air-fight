@@ -1,5 +1,5 @@
 extends Node3D
-## 流程控制：作戰計劃 → 戰鬥 → 結算。
+## 流程控制：世界地圖 → 作戰計劃 → 戰鬥 → 結算 → 領土轉移。
 
 const STEP := 1.0 / 60.0
 const INTRO := [
@@ -17,6 +17,11 @@ var sfx := Sfx.new()
 var battle_seed := -1          ## 測試時可指定
 var level := -1                ## 測試時可指定敵情強度 0~2
 var mission: Mission
+var campaign: Campaign          ## null = 單場出擊
+var target := -1               ## 正在進攻的省份
+var map: MapScreen
+var _world: World
+var _land := ""                ## 目前的地形，換戰場才重建
 var roles: Array = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.NONE]
 var _ui := CanvasLayer.new()
 var _panel: Control
@@ -28,12 +33,11 @@ var _cam_mode := 0             ## 換場後保留鏡頭模式
 
 func _ready() -> void:
 	get_tree().quit_on_go_back = false
-	add_child(World.new())
 	add_child(sfx)
 	add_child(_ui)
 	_scout()
 	_new_battle()
-	_show_briefing()
+	_show_map(null)
 
 
 ## 取得一份新的敵情
@@ -48,6 +52,14 @@ func _new_battle() -> void:
 		view.queue_free()
 		hud.queue_free()
 		sim.dispose()
+	var land := "%d/%d" % [mission.place, mission.climate]
+	if land != _land:
+		_land = land
+		Terrain.prepare(mission.place)
+		if _world:
+			_world.queue_free()
+		_world = World.new(mission.climate)
+		add_child(_world)
 	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), mission, roles)
 	radio = RadioDirector.new(sim)
 	view = BattleView.new()
@@ -77,6 +89,10 @@ func _exit_tree() -> void:
 
 func _process(real: float) -> void:
 	real = minf(real, 0.1)
+	var on_map := map != null and map.visible
+	get_viewport().disable_3d = on_map          # 看地圖時不用畫 3D，省電
+	if on_map:
+		return
 	if _paused or _panel:
 		if not _paused:
 			view.render(0.0, real, 1.0)
@@ -130,6 +146,8 @@ func _open_panel(shade: float) -> VBoxContainer:
 	_ui.add_child(bg)
 	_panel = bg
 	hud.hide()
+	if map:
+		map.hide()
 	var c := CenterContainer.new()
 	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.add_child(c)
@@ -190,10 +208,14 @@ func _row(parent: Node) -> HBoxContainer:
 func _show_briefing() -> void:
 	var v := _open_panel(0.72)
 	v.add_theme_constant_override("separation", 12)
-	_label(v, "作戰計劃：攻擊%s機場" % mission.base_name, 44)
+	_label(v, ("防衛計劃：守住%s" if mission.defend else "作戰計劃：攻擊%s機場") % mission.base_name, 44)
 	var tier: String = Mission.TIERS[mission.tier][0]
-	_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
-		mission.pilots(), mission.sam, mission.aaa], 24, Color(0.8, 0.88, 0.94))
+	if mission.defend:
+		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住" % [mission.foe, mission.cap, tier, mission.pilots(),
+			BattleSim.DEFEND_TIME], 24, Color(0.8, 0.88, 0.94))
+	else:
+		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
+			mission.pilots(), mission.sam, mission.aaa], 24, Color(0.8, 0.88, 0.94))
 	if mission.reserve > 0:
 		_label(v, "增援會陸續從機場起飛，炸掉跑道就能阻止", 21, Color(1, 1, 1, 0.6))
 	for i in roles.size():
@@ -210,8 +232,9 @@ func _show_briefing() -> void:
 		names.add_theme_constant_override("separation", 14)
 		for p: Dictionary in BattleSim.ROSTER[i]:
 			_label(names, p.nick, 23, BattleView.ACCENTS[["vet", "rookie", "ace", "care"].find(p.persona)])
-		_label(names, "戰力 %d" % Mission.squad_power(i), 21, Color(1, 1, 1, 0.6))
-		_label(col, INTRO[i], 20, Color(1, 1, 1, 0.75), 500)
+		_label(names, "戰力 %d" % Mission.squad_power(i, mission.gears[i]), 21, Color(1, 1, 1, 0.6))
+		var short := campaign != null and not campaign.available(i)
+		_label(col, "缺 %d 架飛機，補滿前不能出擊。" % campaign.lost[i] if short else INTRO[i], 20, Hud.FOE if short else Color(1, 1, 1, 0.75), 500)
 		for d: Array in ROLES:
 			var b := _button(h, d[0], func() -> void:
 				roles[i] = d[1]
@@ -219,19 +242,27 @@ func _show_briefing() -> void:
 			b.custom_minimum_size = Vector2(142, 66)
 			b.add_theme_font_size_override("font_size", 25)
 			b.name = "Role_%d_%d" % [i, d[1]]
+			var grounded := campaign != null and not campaign.available(i)
+			b.disabled = d[1] != Squad.Order.NONE and (grounded or mission.defend and d[1] != Squad.Order.AIR)
+			if b.disabled:
+				b.modulate.a = 0.35
 	var going := roles.any(func(o: int) -> bool: return o != Squad.Order.NONE)
 	var p := mission.predict(roles)
-	_label(v, "軍力　我方 %d　對　敵方 %d" % [Mission.our_power(roles), mission.enemy_power()], 26)
+	_label(v, "軍力　我方 %d　對　敵方 %d" % [mission.our_power(roles), mission.enemy_power()], 26)
 	var verdict := "沒有小隊出擊"
-	if going and Squad.Order.STRIKE not in roles:
+	if going and Squad.Order.STRIKE not in roles and not mission.defend:
 		verdict = "沒有小隊攻擊機場，任務幾乎不可能達成"
 	elif going:
 		verdict = "預估成功率 %s　預估損失約 %.0f 架" % ["不到 5%" if p < 0.05 else "約 %d%%" % mini(95, roundi(p * 20.0) * 5), mission.predict_loss(roles)]
 	_label(v, verdict, 30, Hud.GOOD if p > 0.65 else (WARN_TEXT if p > 0.35 else Hud.FOE))
 	var foot := _row(v)
-	_button(foot, "放棄，換下一個目標", func() -> void:
-		_scout()
-		_show_briefing(), false)
+	if campaign:
+		_button(foot, "返回地圖", _show_map.bind(campaign), false)
+	else:
+		_button(foot, "回到世界地圖", _show_map.bind(null), false)
+		_button(foot, "放棄，換下一個目標", func() -> void:
+			_scout()
+			_show_briefing(), false)
 	var go := _button(foot, "執行計劃", func() -> void:
 		_new_battle()
 		_close_panel())
@@ -250,13 +281,81 @@ func _show_pause() -> void:
 	_button(v, "開啟聲音" if mute else "關閉聲音", func() -> void:
 		AudioServer.set_bus_mute(0, not mute)
 		_show_pause(), false)
-	_button(v, "放棄這場，回到作戰計劃", _next_mission, false)
+	_button(v, "放棄這場，回到世界地圖" if campaign else "放棄這場，回到作戰計劃", _next_mission, false)
 
 
+## 中途放棄：戰役裡算這場打輸，已經掉的飛機照算
 func _next_mission() -> void:
+	if campaign:
+		_settle(false)
+		_show_map(campaign)
+		return
 	_scout()
 	_new_battle()
 	_show_briefing()
+
+
+# ---------------------------------------------------------------- 世界地圖
+
+func _show_map(c: Campaign) -> void:
+	_close_panel()
+	hud.hide()
+	campaign = c
+	if map == null:
+		map = MapScreen.new()
+		map.campaign = c
+		_ui.add_child(map)
+		map.attack_requested.connect(func(i: int) -> void:
+			campaign = map.campaign
+			target = i
+			_plan(campaign.attack_mission(i)))
+		map.defend_requested.connect(func() -> void:
+			campaign = map.campaign
+			target = -1
+			_plan(campaign.defend_mission()))
+		map.quick_requested.connect(func() -> void:
+			campaign = null
+			_scout()
+			_show_briefing())
+	else:
+		map.open(c)
+	map.show()
+
+
+func _plan(m: Mission) -> void:
+	mission = m
+	mission.gears = campaign.gears()
+	for i in 3:
+		if not campaign.available(i):
+			roles[i] = Squad.Order.NONE
+		elif m.defend and roles[i] != Squad.Order.NONE:
+			roles[i] = Squad.Order.AIR
+	if roles.count(Squad.Order.NONE) == 3:
+		for i in 3:
+			if campaign.available(i):
+				roles[i] = Squad.Order.AIR
+	_show_briefing()
+
+
+## 把戰果記進戰役：領土轉移、損失，然後其他國家行動
+func _settle(won: bool) -> void:
+	var losses := [0, 0, 0]
+	var downed := 0
+	for f in sim.fighters:
+		if f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]:
+			if f.team == 0:
+				losses[f.flight] += 1
+			else:
+				downed += 1
+	campaign.news.clear()
+	if mission.defend:
+		campaign.finish_defence(won, losses)
+	else:
+		campaign.finish_attack(target, won, downed, losses)
+		var headline := campaign.news.duplicate()
+		campaign.end_turn()
+		campaign.news = headline + campaign.news if won else campaign.news
+	campaign.save()
 
 
 func _show_result() -> void:
@@ -266,14 +365,15 @@ func _show_result() -> void:
 	var count := func(fate: Fighter.Fate) -> int: return mine.filter(func(f: Fighter) -> bool: return f.fate == fate).size()
 	var dead: int = count.call(Fighter.Fate.KIA)
 	var lost: int = dead + count.call(Fighter.Fate.EJECTED)
-	var title := "%s機場已摧毀" % mission.base_name
+	var won := sim.result == BattleSim.Result.WIN
+	var title := "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign else "%s機場已摧毀") % mission.base_name
 	if sim.result == BattleSim.Result.DRAW:
 		title = "燃料耗盡，任務失敗"
 	elif sim.result == BattleSim.Result.LOSE:
 		title = "全隊撤離，任務失敗" if count.call(Fighter.Fate.WITHDRAWN) > 0 else "攻擊隊全數被擊落，任務失敗"
 	_label(v, title, 50)
 	var downed := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]).size()
-	_label(v, "摧毀設施 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))
+	_label(v, "擊落敵機 %d" % downed if mission.defend else "摧毀設施 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))
 	_label(v, "損失 %d 架（出擊前預估 %.0f 架）" % [lost, mission.predict_loss(roles)], 32, Hud.GOOD if lost == 0 else WARN_TEXT)
 	var cols := _row(v)
 	cols.add_theme_constant_override("separation", 40)
@@ -293,4 +393,16 @@ func _show_result() -> void:
 			_label(h, "擊落 %d" % f.kills if f.kills > 0 else "", 22, Color.WHITE, 80)
 			_label(h, "救援 %d" % f.saves if f.saves > 0 else "", 22, Color(1, 1, 1, 0.7), 80)
 	_label(v, "所有人都活著回來了。" if dead == 0 else "有 %d 個座位空了。" % dead, 27, WARN_TEXT)
-	_button(_row(v), "下一份敵情", _next_mission)
+	if campaign:
+		var cost := lost * Campaign.PLANE_COST
+		if won and not mission.defend:
+			_label(v, "%s併入我國領土，週收入 +%d。" % [mission.base_name, Campaign.info(target).value * 6], 27, Hud.GOOD)
+		elif mission.defend and not won:
+			_label(v, "%s失守。" % mission.base_name, 27, Hud.FOE)
+		if cost > 0:
+			_label(v, "補充飛機需要 %d，不足時缺額的小隊無法出擊。" % cost, 22, Color(1, 1, 1, 0.7))
+		_button(_row(v), "回到世界地圖", func() -> void:
+			_settle(won)
+			_show_map(campaign))
+	else:
+		_button(_row(v), "下一份敵情", _next_mission)

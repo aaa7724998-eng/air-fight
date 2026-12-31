@@ -1,8 +1,11 @@
 # 空戰指揮官（air-fight）
 
-你是「高塔」：看敵情和雙方軍力，決定要不要打、派哪一隊做什麼。
-例如一隊牽制敵機，讓另一隊不受干擾去打機場。飛行和戰鬥都由小隊自己處理。
+你是「高塔」：在架空世界裡選一個國家，看敵情決定打哪裡、派哪一隊做什麼。
+打贏就奪下那塊領土，其他國家也會互相攻伐、來搶你的地。飛行和戰鬥都由小隊自己處理。
 自用專案，目標機型 POCO X8 Pro Max（Android、arm64），使用 Godot 4.7.2。
+
+一回合是一週：進攻一個相鄰的敵國省份，或整備一次多拿收入；之後各國行動。控制 20 個省份就稱霸。
+攻下首都，接壤的部分省份會跟著歸順。被打下來的飛機要花錢補，缺額的小隊不能出擊。自動存檔。
 
 - **牽制敵機**：帶滿空對空飛彈去纏住敵機，被纏住的敵機沒空攔截攻擊隊
 - **攻擊機場**：帶對地飛彈，摧毀跑道、機庫、塔台、油庫就算成功；跑道一毀敵方增援就上不來
@@ -27,6 +30,9 @@
 | 路徑 | 內容 |
 |---|---|
 | `scripts/sim/` | 空戰模擬與 AI，不依賴畫面；平衡與飛行數值都在 `battle_sim.gd` 開頭 |
+| `scripts/campaign/campaign.gd` | 戰役規則：國家、收入、各國行動、存檔；難度數值在開頭 |
+| `scripts/campaign/map_screen.gd` | 世界地圖畫面 |
+| `tools/make_world.py` | 產生地圖圖檔與 `world_data.gd`（省份、鄰接）；改地圖後重跑 |
 | `scripts/radio/radio_lines.gd` | 無線電台詞庫，檔頭有條件語法說明 |
 | `scripts/radio/radio_director.gd` | 台詞的挑選、優先順序與冷卻 |
 | `scripts/view/camera_rig.gd` | 導播鏡位與座艙視角 |
@@ -38,16 +44,18 @@
 godot --headless --import                      # 第一次或新增檔案後
 tests/run_campaign.sh 45                       # 180 場隨機任務，比較預估與實際，並重新擬合係數
 tests/run_campaign.sh 6 1,1,2                  # 固定分配（1 牽制 2 打機場 3 護航 0 留守）
+DEFEND=1 tests/run_campaign.sh 25                # 防衛戰的擬合
+godot --headless -s tests/world_test.gd -- 16  # 戰役規則與難度（機器人玩家）
 godot --headless -s tests/gun_test.gd          # 彈道、閃避與實戰命中率
 godot --headless -s tests/radio_test.gd        # 台詞缺字、條件拼字，並印出一場紀錄
-godot -s tests/capture.gd -- <輸出資料夾> 7 orders   # 模擬觸控並截圖
+godot -s tests/capture.gd -- <輸出資料夾> 7 world    # orders、cams、crowd、full 也可以； 模擬觸控並截圖
 ```
 
 ## 一對一測試場
 
 `duel.tscn` 是獨立的測試 App（匯出設定 `Duel`，可與正式版並存），用來檢查飛行動作與鏡頭。
 慣性版（`Fighter.inert`）把機頭和航跡分開：有攻角、過失速機動（眼鏡蛇、庫爾比特、J 轉彎），
-能量也有限，會越打越低。編號相同就會重現同一場；`BattleSim.new_chase` 開啟新版追擊、機頭攻角與過肩鏡位，正式版尚未啟用。
+能量也有限，會越打越低。編號相同就會重現同一場；`BattleSim.new_chase` 開啟新版追擊、機頭攻角與過肩鏡位。
 
 ```sh
 godot res://duel.tscn

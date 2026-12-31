@@ -1,0 +1,406 @@
+class_name MapScreen
+extends Control
+## 世界地圖畫面：選國家、選目標、整備、升級。右側面板顯示國情與選中的省份。
+
+signal attack_requested(province: int)
+signal defend_requested
+signal quick_requested
+
+const PANEL_W := 410.0
+const INK := Color(0.02, 0.04, 0.07, 0.94)
+const GOLD := Color("ffc44d")
+
+var campaign: Campaign          ## null = 還在選國家
+var sel := -1                   ## 選中的省份；選國家時是國家編號
+var _font: Font = load("res://assets/fonts/NotoSansTC-subset.ttf")
+var _tex: Texture2D = load("res://assets/world/provinces.png")
+var _ids: Image
+var _pic := TextureRect.new()
+var _mat := ShaderMaterial.new()
+var _over := Control.new()      ## 名稱、航線、箭頭畫在地圖上層
+var _side := PanelContainer.new()
+var _map := Rect2()
+var _t := 0.0
+var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
+var _known: Array[int] = []     ## 上次畫出來的歸屬，用來找出易主的省份
+
+
+func _init() -> void:
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	mouse_filter = MOUSE_FILTER_STOP
+	var bg := ColorRect.new()
+	bg.color = Color(0.018, 0.06, 0.115)
+	bg.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	bg.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(bg)
+	_ids = _tex.get_image()
+	if _ids.is_compressed():
+		_ids.decompress()
+	_mat.shader = load("res://shaders/world_map.gdshader")
+	_mat.set_shader_parameter("tex", _tex)
+	_pic.texture = _tex
+	_pic.material = _mat
+	_pic.stretch_mode = TextureRect.STRETCH_SCALE
+	_pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_pic.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_pic)
+	_over.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_over.mouse_filter = MOUSE_FILTER_IGNORE
+	_over.draw.connect(_draw_over)
+	add_child(_over)
+	var box := StyleBoxFlat.new()
+	box.bg_color = INK
+	box.border_color = Color(1, 1, 1, 0.12)
+	box.border_width_left = 2
+	box.content_margin_left = 20
+	box.content_margin_right = 16
+	box.content_margin_top = 14
+	box.content_margin_bottom = 14
+	_side.add_theme_stylebox_override("panel", box)
+	add_child(_side)
+	resized.connect(_layout)
+	_layout()
+	open(campaign)
+
+
+## 換到某場戰役（或 null = 選國家），易主的省份會閃一下
+func open(c: Campaign) -> void:
+	campaign = c
+	sel = -1
+	var now: Array[int] = []
+	for i in WorldData.PROVINCES.size():
+		now.append(c.owner[i] if c else WorldData.PROVINCES[i].nation)
+	_fresh.clear()
+	if _known.size() == now.size() and c:
+		for i in now.size():
+			if now[i] != _known[i]:
+				_fresh[i] = 5.0
+	_known = now
+	if c == null:
+		sel = 0
+	elif not c.threat.is_empty():
+		sel = c.threat.to
+	_paint()
+	_rebuild()
+
+
+func _layout() -> void:
+	var m := Hud.safe_margins(self)
+	var w := PANEL_W + m.y - 28.0
+	_side.position = Vector2(size.x - w, 0)
+	_side.size = Vector2(w, size.y)
+	var room := Vector2(size.x - w - (m.x - 28.0), size.y)
+	var k := minf(room.x / WorldData.SIZE.x, room.y / WorldData.SIZE.y)
+	var s := Vector2(WorldData.SIZE) * k
+	_map = Rect2(Vector2(m.x - 28.0, 0) + (room - s) * 0.5, s)
+	_pic.position = _map.position
+	_pic.size = _map.size
+
+
+func _process(dt: float) -> void:
+	if not visible:
+		return
+	_t += dt
+	_mat.set_shader_parameter("pulse", 0.5 + 0.5 * sin(_t * 4.0))
+	for i: int in _fresh.keys():
+		_fresh[i] -= dt
+		if _fresh[i] <= 0.0:
+			_fresh.erase(i)
+			_paint()
+	_over.queue_redraw()
+
+
+## 更新各省顏色與發亮狀態
+func _paint() -> void:
+	var colors := PackedColorArray()
+	var owners := PackedInt32Array()
+	var glow := PackedFloat32Array()
+	for i in 32:
+		var n: int = _known[i] if i < _known.size() else 0
+		colors.append(Campaign.NATIONS[n].color)
+		owners.append(n)
+		var g := 0.0
+		if i < _known.size():
+			if campaign == null:
+				g = 2.0 if n == sel else 0.0
+			elif i == sel:
+				g = 2.0
+			elif _fresh.has(i):
+				g = 3.0
+			elif campaign.can_attack(i):
+				g = 1.0
+		glow.append(g)
+	_mat.set_shader_parameter("colors", colors)
+	_mat.set_shader_parameter("owners", owners)
+	_mat.set_shader_parameter("glow", glow)
+
+
+# ---------------------------------------------------------------- 操作
+
+func _gui_input(ev: InputEvent) -> void:
+	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+		var i := province_at(ev.position)
+		if i >= 0:
+			sel = i if campaign else int(WorldData.PROVINCES[i].nation)
+			_paint()
+			_rebuild()
+
+
+## 點到海上時找附近的陸地，小島才點得到
+func province_at(p: Vector2) -> int:
+	var uv := (p - _map.position) / _map.size
+	var c := Vector2i(uv * Vector2(WorldData.SIZE))
+	for r: int in [0, 6, 14, 24]:
+		for k in (1 if r == 0 else 12):
+			var q := c + Vector2i(Vector2.from_angle(TAU * k / 12.0) * r)
+			if Rect2i(Vector2i.ZERO, WorldData.SIZE).has_point(q):
+				var id := roundi(_ids.get_pixelv(q).r * 255.0)
+				if id < WorldData.PROVINCES.size():
+					return id
+	return -1
+
+
+## 省份標籤在畫面上的位置
+func spot(i: int) -> Vector2:
+	return _map.position + WorldData.PROVINCES[i].pos * _map.size.x / WorldData.SIZE.x
+
+
+# ---------------------------------------------------------------- 地圖上層
+
+func _text(p: Vector2, s: String, sz: int, c: Color) -> void:
+	_over.draw_string_outline(_font, p + Vector2(-100, 0), s, HORIZONTAL_ALIGNMENT_CENTER, 200, sz, 6, Color(0, 0.02, 0.05, 0.8))
+	_over.draw_string(_font, p + Vector2(-100, 0), s, HORIZONTAL_ALIGNMENT_CENTER, 200, sz, c)
+
+
+func _draw_over() -> void:
+	for l: Array in WorldData.SEA_LINKS:
+		_over.draw_dashed_line(spot(l[0]), spot(l[1]), Color(0.7, 0.9, 1.0, 0.22), 1.5, 7.0)
+	for i in WorldData.PROVINCES.size():
+		var p: Dictionary = WorldData.PROVINCES[i]
+		var at := spot(i)
+		var hot := campaign != null and campaign.can_attack(i)
+		if p.capital:
+			_star(at + Vector2(0, -18), 11.0, GOLD if p.nation == _known[i] else Color(0.75, 0.75, 0.75))
+		elif p.landmark != "":
+			_over.draw_colored_polygon([at + Vector2(0, -26), at + Vector2(8, -12), at + Vector2(-8, -12)], Color(1, 1, 1, 0.85))
+		_text(at + Vector2(0, 6), p.name, 19 if p.capital else 17, Color.WHITE if i == sel or hot or campaign == null else Color(1, 1, 1, 0.82))
+		if campaign and not campaign.mine(i):        # 駐軍小隊數
+			var n := campaign.garrison[i]
+			for k in n:
+				_over.draw_rect(Rect2(at + Vector2((k - n * 0.5) * 9.0 + 1.0, 13), Vector2(7, 7)), Hud.FOE if hot else Color(1, 1, 1, 0.55))
+	if campaign and not campaign.threat.is_empty():
+		var a := spot(campaign.threat.from)
+		var b := spot(campaign.threat.to)
+		var dir := a.direction_to(b)
+		var tip := b - dir * 18.0
+		_over.draw_line(a, tip, Color(0, 0, 0, 0.6), 11.0)
+		_over.draw_line(a, tip, Hud.FOE, 6.0)
+		var head := a.lerp(tip, fmod(_t * 0.7, 1.0))
+		_over.draw_circle(head, 6.0, Color.WHITE)
+		_over.draw_colored_polygon([tip + dir * 16.0, tip + dir.orthogonal() * 12.0, tip - dir.orthogonal() * 12.0], Hud.FOE)
+
+
+func _star(c: Vector2, r: float, col: Color) -> void:
+	var pts := PackedVector2Array()
+	for i in 10:
+		pts.append(c + Vector2.from_angle(-PI / 2 + TAU * i / 10.0) * (r if i % 2 == 0 else r * 0.45))
+	_over.draw_colored_polygon(pts, col)
+	pts.append(pts[0])
+	_over.draw_polyline(pts, Color(0, 0, 0, 0.7), 1.5)
+
+
+# ---------------------------------------------------------------- 側邊面板
+
+func _label(parent: Node, text: String, sz: int, color := Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", sz)
+	l.add_theme_color_override("font_color", color)
+	l.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(l)
+	return l
+
+
+func _button(parent: Node, text: String, color: Color, action: Callable, h := 72.0) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size.y = h
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size", 26 if h > 60.0 else 21)
+	for state: String in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var s := StyleBoxFlat.new()
+		s.bg_color = color if state != "disabled" else Color(1, 1, 1, 0.06)
+		if state == "pressed":
+			s.bg_color = color.darkened(0.3)
+		s.set_corner_radius_all(8)
+		b.add_theme_stylebox_override(state, s)
+	b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+
+
+const BLUE := Color("1f7fb0")
+const RED := Color("b0382c")
+const GREY := Color(1, 1, 1, 0.12)
+
+
+func _rebuild() -> void:
+	for c in _side.get_children():
+		c.name = "old"
+		c.queue_free()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 7)
+	_side.add_child(v)
+	if campaign == null:
+		_nation_panel(v)
+	else:
+		_state_panel(v)
+
+
+func _gap(v: Node) -> void:
+	var g := Control.new()
+	g.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(g)
+
+
+func _rule(v: Node) -> void:
+	var r := ColorRect.new()
+	r.color = Color(1, 1, 1, 0.14)
+	r.custom_minimum_size.y = 2
+	v.add_child(r)
+
+
+func _nation_panel(v: VBoxContainer) -> void:
+	var n: Dictionary = Campaign.NATIONS[sel]
+	_label(v, "選擇你的國家", 24, Color(1, 1, 1, 0.7))
+	_label(v, n.name, 40, n.color.lightened(0.25))
+	_label(v, "難度　%s" % n.hard, 24, GOLD)
+	_label(v, n.desc, 22, Color(1, 1, 1, 0.88))
+	var homes := WorldData.PROVINCES.filter(func(p: Dictionary) -> bool: return p.nation == sel)
+	var value := 0
+	for p: Dictionary in homes:
+		value += p.value
+	_label(v, "領土 %d 省　週收入 %d\n起始資金 %d" % [homes.size(), value * 6, n.funds], 22, Color(0.75, 0.87, 0.95))
+	_label(v, "首都　%s" % homes.filter(func(p: Dictionary) -> bool: return p.capital)[0].name, 22, Color(0.75, 0.87, 0.95))
+	_gap(v)
+	_label(v, "點地圖上的國家來切換", 19, Color(1, 1, 1, 0.5))
+	_button(v, "以%s開戰" % n.short, BLUE, _begin)
+	if Campaign.has_save():
+		_button(v, "繼續上次的戰役", GREY, func() -> void:
+			var c := Campaign.load_save()
+			if c:
+				open(c), 60.0)
+	_button(v, "單場出擊", GREY, func() -> void: quick_requested.emit(), 52.0)
+
+
+func _begin() -> void:
+	var c := Campaign.start(sel)
+	c.save()
+	open(c)
+
+
+func _state_panel(v: VBoxContainer) -> void:
+	var c := campaign
+	var n: Dictionary = Campaign.NATIONS[c.nation]
+	var own := c.provinces(c.nation).size()
+	_label(v, "%s　第 %d 週" % [n.short, c.turn], 28, n.color.lightened(0.25))
+	_label(v, "領土 %d/%d　資金 %d（+%d）" % [own, WorldData.PROVINCES.size(), c.funds, c.income(c.nation)], 21, Color(0.8, 0.9, 0.96))
+	if not c.alive() or (own >= Campaign.HEGEMONY and not c.crowned):
+		_finale(v, own)
+		return
+	_rule(v)
+	for i in 3:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		v.add_child(h)
+		var text := "%s　%s" % [BattleSim.ALLY_FLIGHTS[i], Campaign.GEAR_NAMES[c.gear[i]]]
+		var l := _label(h, text if c.available(i) else "%s　缺 %d 架" % [BattleSim.ALLY_FLIGHTS[i], c.lost[i]], 21, Color.WHITE if c.available(i) else Hud.FOE)
+		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if c.gear[i] < Campaign.GEAR_COST.size():
+			var b := _button(h, "升級 %d" % Campaign.GEAR_COST[c.gear[i]], Color("8a6a1e"), func() -> void:
+				if c.upgrade(i):
+					c.save()
+					_rebuild(), 44.0)
+			b.size_flags_horizontal = Control.SIZE_SHRINK_END
+			b.custom_minimum_size.x = 124
+			b.disabled = not c.can_upgrade(i)
+	_rule(v)
+	if not c.threat.is_empty():
+		_threat(v)
+	elif sel >= 0:
+		_province(v)
+	else:
+		_label(v, "點閃爍的敵國省份來擬定作戰。\n打下來，它就是你的。", 21, Color(1, 1, 1, 0.75))
+	_gap(v)
+	for s: String in c.news.slice(-5):
+		_label(v, s, 18, Color(1, 1, 1, 0.62))
+	if c.threat.is_empty():
+		_button(v, "整備一週（+%d）" % (c.income(c.nation) * 3 / 2), GREY, func() -> void:
+			c.rest()
+			c.end_turn()
+			c.save()
+			open(c), 58.0)
+	_button(v, "回到選國畫面", Color(1, 1, 1, 0.06), func() -> void: open(null), 44.0)
+
+
+func _threat(v: VBoxContainer) -> void:
+	var c := campaign
+	var foe: Dictionary = Campaign.NATIONS[c.owner[c.threat.from]]
+	_label(v, "%s遭到攻擊！" % Campaign.info(c.threat.to).name, 28, Hud.FOE)
+	_label(v, "%s派出 %d 個小隊，從%s來犯。" % [foe.short, c.threat.squads, Campaign.info(c.threat.from).name], 21)
+	_button(v, "出擊攔截", RED, func() -> void: defend_requested.emit())
+	_button(v, "交給守軍（守住機率 %d%%）" % roundi(Campaign.GROUND_ODDS * 100), GREY, ground_defence, 54.0)
+
+
+func ground_defence() -> void:
+	campaign.defend_by_ground()
+	campaign.save()
+	open(campaign)
+
+
+func _province(v: VBoxContainer) -> void:
+	var c := campaign
+	var p := Campaign.info(sel)
+	var who: Dictionary = Campaign.NATIONS[c.owner[sel]]
+	_label(v, p.name + ("　首都" if p.capital else ("　" + p.landmark if p.landmark != "" else "")), 28)
+	_label(v, "%s　%s　週收入 %d" % [who.short, ["溫帶", "沙漠", "寒帶"][p.climate], p.value * 6], 21, who.color.lightened(0.25))
+	if c.mine(sel):
+		_label(v, "我方領土。" + ("與敵國接壤。" if c.is_border(sel) else ""), 21, Color(1, 1, 1, 0.75))
+		return
+	var m := c.attack_mission(sel)
+	_label(v, "駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
+	if p.capital and p.nation == c.owner[sel]:
+		_label(v, "攻下首都，接壤的部分省份會跟著歸順。", 19, GOLD)
+	if c.can_attack(sel):
+		var target := sel
+		_button(v, "擬定作戰", RED, func() -> void: attack_requested.emit(target))
+	else:
+		_label(v, "沒有和我方領土相鄰，還打不到。", 20, Color(1, 1, 1, 0.55))
+
+
+func _finale(v: VBoxContainer, own: int) -> void:
+	var c := campaign
+	_rule(v)
+	if own == 0:
+		_label(v, "國家滅亡", 40, Hud.FOE)
+		_label(v, "撐了 %d 週。最後一座機場失守，聯隊各自飛向流亡。" % c.turn, 22)
+		_gap(v)
+		_button(v, "重新開始", BLUE, func() -> void:
+			Campaign.erase()
+			open(null))
+		return
+	_label(v, "稱霸世界", 40, GOLD)
+	_label(v, "第 %d 週，%s控制了 %d 個省份，再也沒有國家能單獨對抗你。" % [c.turn, Campaign.NATIONS[c.nation].name, own], 22)
+	_gap(v)
+	_button(v, "繼續征服", BLUE, func() -> void:
+		c.crowned = true
+		c.save()
+		open(c))
+	_button(v, "開始新的戰役", GREY, func() -> void:
+		Campaign.erase()
+		open(null), 58.0)
