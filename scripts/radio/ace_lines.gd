@@ -7,6 +7,10 @@ extends RefCounted
 ## 這裡沒寫到的事件，會退回他們 persona 的通用台詞。
 
 const LINES := {
+	"ack_hold": {"umbrella": ["收到，待命。隊長的手還放在油門上，我會看著他。"]},
+	"adapt_fight": {"umbrella": ["隊長轉頭了，那就是先打飛機。"], "beat": ["換曲子！先打天上的！"], "crane": ["威脅優先。我同意。"]},
+	"adapt_strike": {"umbrella": ["天上沒我們的事了，去地面加班。"], "beat": ["地面缺鼓手，我們去！"], "crane": ["對地效率比較高，轉向。"]},
+	"request_taken": {"umbrella": ["又有人喊救命……知道了，我去。", "別喊了別喊了，隊長已經飛過去了。"], "beat": ["救場時間到！看我的！"], "crane": ["收到求援。四十秒內到。"]},
 	"shadow": {
 		"umbrella": ["SHADOW 啊……今天果然不該起床。大家跟緊我。"],
 		"beat": ["SHADOW！打下他們，一架算兩分！"],

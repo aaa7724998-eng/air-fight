@@ -3,7 +3,17 @@ extends RefCounted
 ## 四機小隊。高塔只指派任務，怎麼執行由隊長決定（見 BattleSim._lead）。
 
 ## AIR 牽制敵機、STRIKE 攻擊機場、ESCORT 護航攻擊隊、WITHDRAW 撤退
-enum Order { NONE, AIR, STRIKE, ESCORT, WITHDRAW }
+enum Order { NONE, AIR, STRIKE, ESCORT, WITHDRAW, HOLD, AUTO }
+## 玩家下的指令。怎麼執行（對空還是對地、打誰、護誰）由隊長依目標和戰況決定
+enum Cmd { HOLD, ATTACK, COVER, WITHDRAW }
+const CMD_NAMES := ["待命", "攻擊", "掩護", "撤退"]
+var cmd := Cmd.ATTACK
+var aim_ground: Ground    ## 玩家指定的地面目標
+var aim_squad: Squad      ## 玩家指定的敵方小隊
+var guard_ground: Ground  ## 指定掩護的部隊、船艦或大型機
+var guard_squad: Squad    ## 指定掩護的小隊
+var post := Vector3.ZERO  ## 待命的位置
+var own_t := 0.0          ## 隊長自己改變作法的剩餘時間
 
 var team := 0
 var index := 0

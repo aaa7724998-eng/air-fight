@@ -10,7 +10,7 @@ const INTRO := [
 	"打擊機。耐打，對地飛彈是別隊的兩倍，但空戰不拿手。",
 	"艦載機。從艦隊起飛，打軍艦特別痛，只能到沿海作戰。",
 ]
-const ROLES := [["牽制敵機", Squad.Order.AIR], ["對地攻擊", Squad.Order.STRIKE], ["護航", Squad.Order.ESCORT], ["留守", Squad.Order.NONE]]
+const ROLES := [["攻擊", Squad.Order.AUTO], ["掩護", Squad.Order.ESCORT], ["待命", Squad.Order.HOLD], ["留守", Squad.Order.NONE]]
 
 var sim: BattleSim
 var radio: RadioDirector
@@ -26,7 +26,7 @@ var target := -1               ## 正在進攻的省份
 var map: MapScreen
 var _world: World
 var _land := ""                ## 目前的地形，換戰場才重建
-var roles: Array = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.NONE, Squad.Order.AIR, Squad.Order.NONE, Squad.Order.NONE]
+var roles: Array = [Squad.Order.AUTO, Squad.Order.AUTO, Squad.Order.NONE, Squad.Order.AUTO, Squad.Order.NONE, Squad.Order.NONE]
 var _ui := CanvasLayer.new()
 var _panel: Control
 var _acc := 0.0
@@ -120,7 +120,12 @@ func _new_battle() -> void:
 	radio.line_started.connect(func(who: String, nick: String, persona: String, text: String, dur: float) -> void:
 		hud.say(who, nick, persona, text, dur)
 		sfx.radio(dur))
-	hud.order_given.connect(_on_order)
+	hud.command_given.connect(func(cmd: int, squad: Squad, aim: Object) -> void:
+		if sim.command(cmd, squad, aim):
+			sfx.play("order", -4.0))
+	hud.request_answered.connect(func(squad: Squad) -> void:
+		if sim.answer_request(squad):
+			sfx.play("order", -4.0))
 	hud.support_requested.connect(func(kind: int) -> void:
 		if sim.call_support(kind):
 			sfx.play("order", -4.0))
@@ -168,11 +173,6 @@ func _process(real: float) -> void:
 	radio.update(real)
 	view.render(dt, real, a)
 	hud.tick(real, a)
-
-
-func _on_order(order: int, squad: Squad) -> void:
-	if sim.give_order(order, squad):
-		sfx.play("order", -4.0)
 
 
 func _notification(what: int) -> void:
@@ -314,7 +314,7 @@ func _show_briefing() -> void:
 			b.add_theme_font_size_override("font_size", 21 if tight else 25)
 			b.name = "Role_%d_%d" % [i, d[1]]
 			var grounded := campaign != null and not campaign.ready(i, mission.place)
-			b.disabled = d[1] != Squad.Order.NONE and (grounded or d[1] == Squad.Order.STRIKE and not mission.has_targets() or mission.defend and d[1] == Squad.Order.ESCORT)
+			b.disabled = d[1] != Squad.Order.NONE and grounded
 			if b.disabled:
 				b.modulate.a = 0.35
 	var notes := []
@@ -342,9 +342,7 @@ func _show_briefing() -> void:
 	if not tight:
 		_label(v, "軍力　我方 %d　對　敵方 %d" % [mission.our_power(roles), mission.enemy_power()], 26)
 	var verdict := "沒有小隊出擊"
-	if going and Squad.Order.STRIKE not in roles and not mission.defend:
-		verdict = "沒有小隊對地攻擊，任務幾乎不可能達成"
-	elif going:
+	if going:
 		verdict = "預估成功率 %s　預估損失約 %.0f 架" % ["不到 5%" if p < 0.05 else "約 %d%%" % mini(95, roundi(p * 20.0) * 5), mission.predict_loss(roles)]
 	_label(v, verdict, 30, Hud.GOOD if p > 0.65 else (WARN_TEXT if p > 0.35 else Hud.FOE))
 	var foot := _row(v)
@@ -432,12 +430,10 @@ func _plan(m: Mission) -> void:
 	for i in roles.size():
 		if not campaign.ready(i, m.place):
 			roles[i] = Squad.Order.NONE
-		elif m.defend and roles[i] != Squad.Order.NONE:
-			roles[i] = Squad.Order.STRIKE if i == 1 and m.has_targets() else Squad.Order.AIR
+		elif roles[i] in [Squad.Order.AIR, Squad.Order.STRIKE]:
+			roles[i] = Squad.Order.AUTO
 	if roles.count(Squad.Order.NONE) == roles.size() and campaign.ready(BattleSim.ACE_SQUAD, m.place):
-		roles[BattleSim.ACE_SQUAD] = Squad.Order.AIR
-	if m.has_targets() and Squad.Order.STRIKE not in roles and campaign.ready(BattleSim.ACE_SQUAD, m.place):
-		roles[BattleSim.ACE_SQUAD] = Squad.Order.STRIKE      # 總得有人去打機場
+		roles[BattleSim.ACE_SQUAD] = Squad.Order.AUTO
 	_show_briefing()
 
 
