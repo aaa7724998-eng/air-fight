@@ -521,6 +521,8 @@ func render(dt: float, real: float, a: float) -> void:
 			continue
 		node.position = pose(f, a)
 		node.basis = plane_basis(f, a)
+		if f.npc and eye.distance_squared_to(f.pos) > 3.0e7 and _trails[f][0].emitting:      # 5.5 公里外的正規軍只剩一個小點，細節不更新
+			continue
 		var body: Node3D = node.get_child(0)
 		if sim.new_chase and not f.inert:      # 拉桿時機頭先抬起來，航跡才跟上，不會像在軌道上滑
 			var aoa := clampf(f.turn_accel.dot(f.basis.y) / maxf(f.speed, 1.0) / BattleSim.TURN_RATE, -0.3, 1.2) * 0.2

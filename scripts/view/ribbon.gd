@@ -1,83 +1,111 @@
 class_name Ribbon
 extends MeshInstance3D
-## 面向鏡頭的拖尾（凝結尾、飛彈煙）。
+## 面向鏡頭的拖尾（凝結尾、飛彈煙）。只有長出新的一段時才重建網格，其餘交給 ribbon.gdshader。
 
-var max_points := 36
-var spacing := 14.0
+var max_points := 26
+var spacing := 26.0
 var width := 1.2
 var grow := 0.0          ## 尾端額外變寬
 var color := Color.WHITE
 var fade_time := 2.0
 var emitting := true
 var _pts: PackedVector3Array = []
-var _age: PackedFloat32Array = []
-var _im := ImmediateMesh.new()
+var _born: PackedFloat32Array = []
+var _clock := 0.0
+var _live := false       ## 網格目前是否含有跟著機身走的端點
+var _tint := Color(0, 0, 0, -1)
+var _mesh := ArrayMesh.new()
 
-static var _mat: StandardMaterial3D
+static var _mat: ShaderMaterial
 
 
 func _init() -> void:
 	if _mat == null:
-		_mat = StandardMaterial3D.new()
-		_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_mat.vertex_color_use_as_albedo = true
-		_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		var soft := Gradient.new()      # 兩側柔邊，看起來是水氣而不是紙帶
-		soft.offsets = [0.0, 0.25, 0.5, 0.75, 1.0]
-		soft.colors = [Color(1, 1, 1, 0), Color(1, 1, 1, 0.5), Color.WHITE, Color(1, 1, 1, 0.5), Color(1, 1, 1, 0)]
-		var tex := GradientTexture1D.new()
-		tex.gradient = soft
-		tex.width = 64
-		_mat.albedo_texture = tex
-		_mat.texture_repeat = false
-	mesh = _im
+		_mat = ShaderMaterial.new()
+		_mat.shader = load("res://shaders/ribbon.gdshader")
+	mesh = _mesh
 	material_override = _mat
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	extra_cull_margin = 16384.0
+	custom_aabb = AABB(Vector3.ONE * -20000.0, Vector3.ONE * 40000.0)
 
 
-## 重用前清空
+## 重用前清空；之後再設定寬度、顏色等屬性
 func reset() -> void:
 	_pts.clear()
-	_age.clear()
-	_im.clear_surfaces()
-	max_points = 36
-	spacing = 14.0
+	_born.clear()
+	_mesh.clear_surfaces()
+	_clock = 0.0
+	_live = false
+	_tint = Color(0, 0, 0, -1)
+	max_points = 26
+	spacing = 26.0
 	emitting = true
 	show()
 
 
 ## 回傳 false 代表已完全消散
-func advance(head: Vector3, dt: float, cam: Vector3) -> bool:
-	for i in _age.size():
-		_age[i] += dt
-	while not _age.is_empty() and (_age[0] > fade_time or _pts.size() > max_points):
-		_age.remove_at(0)
-		_pts.remove_at(0)
-	if emitting and (_pts.is_empty() or _pts[-1].distance_to(head) > spacing):
-		_pts.append(head)
-		_age.append(0.0)
-	_im.clear_surfaces()
-	var n := _pts.size()
-	if n < 2:
-		return emitting or n > 0
-	_im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	var total := n + (1 if emitting else 0)
-	for i in total:
-		var p := head if i == n else _pts[i]
-		var q := head if i + 1 >= n and emitting else _pts[mini(i + 1, n - 1)]
-		var o := _pts[maxi(i - 1, 0)]
-		var side := (q - o).cross(cam - p).normalized()
-		var k := 0.0 if i == n else clampf(_age[i] / fade_time, 0.0, 1.0)
-		var w := (width + grow * k) * 0.75      # 柔邊會顯得細，補寬一點
-		var c := color
-		c.a *= (1.0 - k) * (0.0 if i == 0 else 1.0) * smoothstep(45.0, 190.0, cam.distance_to(p))   # 貼近鏡頭時淡出
-		_im.surface_set_color(c)
-		_im.surface_set_uv(Vector2(0, 0.5))
-		_im.surface_add_vertex(p + side * w)
-		_im.surface_set_color(c)
-		_im.surface_set_uv(Vector2(1, 0.5))
-		_im.surface_add_vertex(p - side * w)
-	_im.surface_end()
+func advance(head: Vector3, dt: float, _cam: Vector3) -> bool:
+	_clock += dt
+	var dirty := _live != emitting
+	if emitting:
+		var far := INF if _pts.is_empty() else _pts[-1].distance_to(head)
+		if far > spacing or far > 4.0 and _clock - _born[-1] > 0.12:      # 飛得慢的碎片改看時間
+			_pts.append(head)
+			_born.append(_clock)
+			dirty = true
+	elif _pts.is_empty() or _clock - _born[-1] > fade_time:
+		return false
+	if dirty:
+		var old := maxi(0, _pts.size() - max_points)
+		while old < _born.size() - 1 and _clock - _born[old + 1] > fade_time:
+			old += 1
+		if old > 0:
+			_pts = _pts.slice(old)
+			_born = _born.slice(old)
+		_rebuild()
+	if emitting:
+		set_instance_shader_parameter("head", head)
+	set_instance_shader_parameter("now", _clock)
+	if color != _tint:
+		_tint = color
+		set_instance_shader_parameter("tint", color)
+		set_instance_shader_parameter("shape", Vector3(width, grow, fade_time))
 	return true
+
+
+func _rebuild() -> void:
+	_live = emitting
+	_mesh.clear_surfaces()
+	var n := _pts.size()
+	var total := n + int(emitting)
+	if total < 2 or n == 0:
+		return
+	var pos := PackedVector3Array()
+	var dir := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	pos.resize(total * 2)
+	dir.resize(total * 2)
+	uv.resize(total * 2)
+	uv2.resize(total * 2)
+	for i in total:
+		var tip := i == n
+		var p := _pts[n - 1] if tip else _pts[i]
+		var d := Vector3.UP if tip else _pts[mini(i + 1, n - 1)] - _pts[maxi(i - 1, 0)]
+		if d == Vector3.ZERO:
+			d = Vector3.UP
+		var at := 0.0 if tip else _born[i]
+		var mark := Vector2(1.0 if tip else 0.0, 1.0 if i == 0 else 0.0)
+		for s in 2:
+			var v := i * 2 + s
+			pos[v] = p
+			dir[v] = d
+			uv[v] = Vector2(s, at)
+			uv2[v] = mark
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = pos
+	data[Mesh.ARRAY_NORMAL] = dir
+	data[Mesh.ARRAY_TEX_UV] = uv
+	data[Mesh.ARRAY_TEX_UV2] = uv2
+	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, data)
