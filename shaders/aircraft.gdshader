@@ -7,7 +7,7 @@ uniform vec3 paint_a : source_color = vec3(0.47, 0.51, 0.55);
 uniform vec3 paint_b : source_color = vec3(0.33, 0.37, 0.42);
 uniform vec3 belly : source_color = vec3(0.6, 0.63, 0.66);
 uniform float splinter = 0.0;     // 0 = 柔邊雲狀迷彩，1 = 硬邊折線迷彩
-uniform float gale = 0.0;         // 1 = 疾風隊：珍珠白底、墨筆風紋、翡翠細線
+uniform float gale = 0.0;         // 1 = ACE 隊：珍珠白底、墨筆風紋、翡翠細線
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 varying vec3 at;
 varying vec3 face;

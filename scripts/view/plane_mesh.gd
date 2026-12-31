@@ -36,7 +36,7 @@ static func build(enemy: bool, accent: Color, wind := false) -> ArrayMesh:
 		_loft(st, nozzle.x, nozzle.y, [[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0],
 			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
 		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
-		if wind:       # 疾風隊：前掠翼加前翼，全場唯一的剪影
+		if wind:       # ACE 隊：前掠翼加前翼，全場唯一的剪影
 			_wing(st, Vector3(s * 1.0, 0.02, 0.4), Vector3(s * 5.6, 0.05, -2.0), Vector3(s * 5.6, 0.05, -0.9), Vector3(s * 1.0, 0.02, 4.9), 0.34, 0.08, PAINT, mark, 0.9)
 			_wing(st, Vector3(s * 0.62, 0.2, -5.0), Vector3(s * 2.9, 0.32, -3.7), Vector3(s * 2.9, 0.32, -3.1), Vector3(s * 0.7, 0.2, -3.1), 0.1, 0.04, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.6)

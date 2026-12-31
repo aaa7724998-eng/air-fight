@@ -5,7 +5,7 @@ extends Node3D
 const PLANE_SCALE := 2.4
 const ACCENTS := [Color("4fb3ff"), Color("ffd34f"), Color("ff5a4a"), Color("6fe08a")]
 
-const JADE := Color(0.45, 0.95, 0.78, 0.42)      ## 疾風隊的氣流
+const JADE := Color(0.45, 0.95, 0.78, 0.42)      ## ACE 隊的氣流
 
 var sim: BattleSim
 var sfx: Sfx
