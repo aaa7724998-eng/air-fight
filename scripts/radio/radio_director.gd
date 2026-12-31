@@ -28,6 +28,7 @@ var _busy_until := 0.0
 var _last_said := {}      ## 事件+人 -> 時間
 var _recent: Array[String] = []
 var _next_chatter := 14.0
+var _next_ask := 9.0       ## 下次有人向沉默隊長問話的時間
 var _seq := 0
 
 
@@ -44,8 +45,9 @@ func handle(e: Dictionary) -> void:
 		return
 	if type == "start":
 		for sq in sim.squads:      # 每個小隊的隊長報到
-			if sq.team == 0:
-				_say("start", sq.members[0], e)
+			var talkers := sq.members.filter(func(f: Fighter) -> bool: return not f.quiet)
+			if sq.team == 0 and not talkers.is_empty():
+				_say("start", talkers[0], e)
 		return
 	if type == "reinforce":
 		_push(TOWER, "", "tower", "注意，%s隊從機場起飛！" % e.group, 5, 6.0, 0.0)
@@ -69,6 +71,11 @@ func handle(e: Dictionary) -> void:
 
 func update(dt: float) -> void:
 	clock += dt
+	if clock > _next_ask and sim.result == BattleSim.Result.ONGOING:
+		_next_ask = clock + randf_range(14.0, 22.0)
+		var askers := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.quiet)
+		if not askers.is_empty():
+			_ask(askers[randi() % askers.size()])
 	if clock < _busy_until:
 		return
 	_queue = _queue.filter(func(q: Dictionary) -> bool: return q.expire > clock)
@@ -79,7 +86,7 @@ func update(dt: float) -> void:
 	if best.is_empty():
 		if _queue.is_empty() and clock > _next_chatter and sim.result == BattleSim.Result.ONGOING:
 			_next_chatter = clock + 12.0
-			var pool := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.in_danger())
+			var pool := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.in_danger() and not f.quiet)
 			if not pool.is_empty():
 				_say("chatter", pool[randi() % pool.size()], {})
 		return
@@ -88,13 +95,37 @@ func update(dt: float) -> void:
 	_busy_until = clock + dur + 0.15
 	_next_chatter = maxf(_next_chatter, clock + 9.0)
 	line_started.emit(best.who, best.nick, best.persona, best.text, dur)
+	if best.has("reply"):         # 問完才輪到他回答，不會答非所問
+		var f: Fighter = best.reply[0]
+		if f.flying():
+			_push(f.callsign, f.nick, f.persona, best.reply[1], 5, 5.0, 0.0)
 
 
 func idle() -> bool:
 	return _queue.is_empty() and clock >= _busy_until
 
 
+## 隊友向沉默的隊長問話；答案照當下的實際情況
+func _ask(asker: Fighter) -> bool:
+	var quiet := sim.team_flying(0).filter(func(f: Fighter) -> bool: return f.quiet)
+	if quiet.is_empty():
+		return false
+	var f: Fighter = quiet[0]
+	var truth := {"yes": true, "no": false, "kills": f.kills > 0, "strike": f.squad.order == Squad.Order.STRIKE,
+		"tailed": f.threat != null, "empty": f.missiles == 0, "few": sim.team_flying(1).size() <= 3}
+	var pool := RadioLines.ASKS.filter(func(a: Array) -> bool: return a[0] not in _recent)
+	if pool.is_empty():
+		pool = RadioLines.ASKS
+	var a: Array = pool[randi() % pool.size()]
+	_recent.append(a[0])
+	_push(asker.callsign, asker.nick, asker.persona, _fill(a[0], "{n}", f.nick), 4, 5.0, 0.0)
+	_queue.back()["reply"] = [f, "是。" if truth[a[1]] else "不是。"]
+	return true
+
+
 func _say(type: String, f: Fighter, e: Dictionary) -> void:
+	if f.quiet:
+		return
 	var rule: Array = RULES[type]
 	var key := type + f.callsign
 	if rule[1] > 0.0 and clock - _last_said.get(key, -999.0) < rule[1]:

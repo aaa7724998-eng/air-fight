@@ -47,9 +47,9 @@ const AAA_RANGE := 1500.0
 
 enum Result { ONGOING, WIN, LOSE, DRAW }
 
-const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹", "疾風"]
+const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹", "ACE"]
 const ACE_SQUAD := 3
-# 疾風隊的飛行：機頭想指哪就指哪，航跡隨後跟上，不受重力、不掉速
+# ACE 隊的飛行：機頭想指哪就指哪，航跡隨後跟上，不受重力、不掉速
 const WIND_NOSE := 5.0          ## 機頭轉速（弧度/秒）
 const WIND_TURN := 2.4          ## 航跡轉速
 const WIND_THRUST := 260.0
@@ -85,7 +85,7 @@ const ROSTER := [[
 	{"nick": "豆花", "persona": "rookie", "tag": "菜鳥", "skill": 0.42, "evasion": 0.45,
 		"composure": 0.3, "aggression": 0.45, "obedience": 1.0},
 ], [
-	{"nick": "燕子", "persona": "ace", "tag": "王牌", "skill": 0.95, "evasion": 0.95,
+	{"nick": "燕子", "persona": "ace", "tag": "王牌", "quiet": true, "skill": 0.95, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.95, "obedience": 1.0},
 	{"nick": "雨傘", "persona": "care", "tag": "守護者", "skill": 0.9, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.6, "obedience": 1.0},
@@ -1055,7 +1055,7 @@ func _fly(f: Fighter, want: Vector3, turn: float, throttle: float, room: float, 
 	f.pos.y = maxf(f.pos.y, Terrain.height(f.pos) + 40.0)
 
 
-## 疾風隊的飛行：機頭先瞬間轉過去，機身側著或倒著滑行，再像風一樣改變航向
+## ACE 隊的飛行：機頭先瞬間轉過去，機身側著或倒著滑行，再像風一樣改變航向
 func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
 	var old_vel := f.vel()
 	var nose := f.fwd()
@@ -1093,7 +1093,7 @@ func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
 	f.pos.y = maxf(f.pos.y, Terrain.height(f.pos) + 40.0)
 
 
-## 疾風隊邊飛邊補飛彈；飛彈逼近時側閃讓它落空
+## ACE 隊邊飛邊補飛彈；飛彈逼近時側閃讓它落空
 func _wind(f: Fighter, dt: float) -> void:
 	f.stunt_cd -= dt
 	f.stress = 0.0

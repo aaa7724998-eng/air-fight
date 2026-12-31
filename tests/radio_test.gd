@@ -21,6 +21,11 @@ func _init() -> void:
 					if not font.has_char(text.unicode_at(i)):
 						bad += 1
 						print("缺字: ", text[i], " in ", text)
+	for a: Array in RadioLines.ASKS:
+		for i in a[0].length():
+			if not font.has_char(a[0].unicode_at(i)):
+				bad += 1
+				print("缺字: ", a[0][i])
 	for path: String in ["res://scripts/view/hud.gd", "res://scripts/main.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		for i in src.length():
@@ -59,5 +64,39 @@ func _init() -> void:
 		if s == 0:
 			print("\n".join(log))
 		sim.dispose()
+	bad += _quiet(4) + _quiet(1)
 	print("平均每 %.1f 秒一句" % (secs / said))
 	quit(1 if bad else 0)
+
+
+## 燕子只會在隊友問話後立刻答「是」或「不是」；單飛時完全不說話
+func _quiet(aces: int) -> int:
+	var bad := 0
+	var replies := 0
+	for s in 6:
+		var m := Mission.new()
+		m.aces = aces
+		m.reserve = 2
+		var sim := BattleSim.new(s, m, [0, 0, 0, 2])
+		var radio := RadioDirector.new(sim)
+		var log: Array[String] = []
+		radio.line_started.connect(func(_w: String, nick: String, _p: String, text: String, _d: float) -> void:
+			log.append(nick + "：" + text))
+		while (sim.result == BattleSim.Result.ONGOING or not radio.idle()) and radio.clock < 300.0:
+			sim.step(1.0 / 60.0)
+			for e in sim.drain():
+				radio.handle(e)
+			radio.update(1.0 / 60.0)
+		for i in log.size():
+			if log[i].begins_with("燕子"):
+				replies += 1
+				if log[i] not in ["燕子：是。", "燕子：不是。"] or i == 0 or not log[i - 1].contains("：燕子，"):
+					bad += 1
+					print("燕子說錯話: ", log[i])
+				elif replies <= 4:
+					print(log[i - 1], " → ", log[i])
+		sim.dispose()
+	if aces == 1 and replies > 0 or aces == 4 and replies == 0:
+		bad += 1
+	print("%s 燕子（%d 人編隊）回答 %d 次" % ["FAIL" if bad else "PASS", aces, replies])
+	return bad

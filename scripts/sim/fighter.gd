@@ -13,6 +13,7 @@ var callsign := ""       ## 小隊呼號加編號，例如「蒼鷺2」
 var nick := ""           ## 綽號，隊友私下用
 var persona := ""        ## 對應無線電台詞的個性
 var tag := ""
+var quiet := false       ## 從不主動開口，隊友問話才答「是」或「不是」
 
 # 能力 (0~1)
 var skill := 0.5
@@ -36,7 +37,7 @@ var move_cd := 0.0
 var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
-var wind := false        ## 疾風隊：不會被擊落，飛行不受重力和能量限制
+var wind := false        ## ACE 隊：不會被擊落，飛行不受重力和能量限制
 var rearm_t := 0.0
 var stunt_cd := 0.0
 var inert := false       ## 有慣性：機頭先動，航跡慢慢跟上

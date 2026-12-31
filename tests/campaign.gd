@@ -30,7 +30,7 @@ func _init() -> void:
 			while not m.defend and Squad.Order.STRIKE not in roles:
 				roles = [rng.randi() % 4, rng.randi() % 4, rng.randi() % 4]
 		if a.size() <= 2:
-			# 三分之一只有疾風隊，三分之一混編，三分之一沒有疾風隊
+			# 三分之一只有 ACE 隊，三分之一混編，三分之一沒有 ACE 隊
 			if s / 3 % 3 == 0:
 				roles = [0, 0, 0, 1 if m.defend else 2]
 			else:

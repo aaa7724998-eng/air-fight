@@ -25,9 +25,9 @@ const PLANE_COST := 30          ## 補一架飛機
 const GEARS := [1.0, 1.08, 1.16, 1.25]
 const GEAR_NAMES := ["標準型", "改良型", "強化型", "王牌型"]
 const GEAR_COST := [250, 500, 900]
-const SQUADS := 4               ## 三支可招募的小隊，加上疾風隊（BattleSim.ACE_SQUAD）
+const SQUADS := 4               ## 三支可招募的小隊，加上 ACE 隊（BattleSim.ACE_SQUAD）
 const HIRE_COST := [200, 350, 500]
-const ACE_WINS := [0, 2, 4, 6]  ## 累積打贏這麼多場，疾風隊的第幾人歸隊
+const ACE_WINS := [0, 2, 4, 6]  ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
 const GROUND_ODDS := 0.35       ## 不出擊、交給守軍時守住的機率
 
 var nation := 0
@@ -108,12 +108,12 @@ func available(squad: int) -> bool:
 	return hired[squad] == 1 and lost[squad] == 0
 
 
-## 疾風隊目前的人數
+## ACE 隊目前的人數
 func aces() -> int:
 	return ACE_WINS.filter(func(w: int) -> bool: return wins >= w).size()
 
 
-## 疾風隊到齊後才開始招募
+## ACE 隊到齊後才開始招募
 func can_hire(squad: int) -> bool:
 	return hired[squad] == 0 and aces() == 4 and funds >= hire_cost()
 
@@ -189,9 +189,9 @@ func _win() -> void:
 	var before := aces()
 	wins += 1
 	if aces() > before:
-		news.append("%s歸隊，疾風隊現在有 %d 人。" % [BattleSim.ROSTER[BattleSim.ACE_SQUAD][before].nick, aces()])
+		news.append("%s歸隊，ACE 隊現在有 %d 人。" % [BattleSim.ROSTER[BattleSim.ACE_SQUAD][before].nick, aces()])
 		if aces() == 4:
-			news.append("疾風隊到齊，各地飛官慕名而來，可以招募小隊了。")
+			news.append("ACE 隊到齊，各地飛官慕名而來，可以招募小隊了。")
 
 
 func upgrade(squad: int) -> bool:
@@ -373,7 +373,7 @@ static func load_save() -> Campaign:
 		c.threat[k] = int(d.threat[k])
 	for s: String in d.news:
 		c.news.append(s)
-	if int(d.version) == 1:          # 舊存檔：原本三支小隊都留著，再加入疾風隊
+	if int(d.version) == 1:          # 舊存檔：原本三支小隊都留著，再加入 ACE 隊
 		c.hired = [1, 1, 1, 1]
 		c.gear.append(0)
 		c.lost.append(0)

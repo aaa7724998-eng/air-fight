@@ -315,9 +315,9 @@ func _state_panel(v: VBoxContainer) -> void:
 		return
 	_rule(v)
 	var full := c.aces() == 4
-	_label(v, "疾風隊　%d/4　不死王牌" % c.aces() if full else "疾風隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
+	_label(v, "ACE 隊　%d/4　不死王牌" % c.aces() if full else "ACE 隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
 	if not full:
-		_label(v, "疾風隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
+		_label(v, "ACE 隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
 	for i in (3 if full or c.hired.count(1) > 1 else 0):
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
