@@ -113,6 +113,11 @@ func _mark_speed() -> void:
 		_speed_btns[i].modulate = Color.WHITE if i == speed else Color(1, 1, 1, 0.45)
 
 
+func pause() -> void:
+	speed = 0
+	_mark_speed()
+
+
 ## 換到某場戰役（或 null = 選國家），易主的省份會閃一下
 func open(c: Campaign) -> void:
 	campaign = c
@@ -569,7 +574,9 @@ func _nation_panel(v: VBoxContainer) -> void:
 	_gap(v)
 	_label(v, "點地圖上的國家來切換", 19, Color(1, 1, 1, 0.5))
 	_button(v, "以%s開戰" % n.short, BLUE, _begin)
-	if Campaign.has_save():
+	if Campaign.has_save() and Campaign.load_save() == null:
+		_label(v, "手機裡是舊版的戰役存檔，新版世界規則不同，無法接續。", 17, Hud.FOE)
+	elif Campaign.has_save():
 		_button(v, "繼續上次的戰役", GREY, func() -> void:
 			var c := Campaign.load_save()
 			if c:

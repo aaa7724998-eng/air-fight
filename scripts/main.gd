@@ -195,6 +195,9 @@ func _process(real: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if map and map.visible and map.campaign:      # 在世界地圖上離開：先存檔，回來時停在原地
+			map.campaign.save()
+			map.pause()
 		if _paused and what == NOTIFICATION_WM_GO_BACK_REQUEST:
 			_close_panel()
 		elif _panel == null and hud and hud.visible:
