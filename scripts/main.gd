@@ -40,7 +40,7 @@ func _new_battle() -> void:
 		view.queue_free()
 		hud.queue_free()
 		sim.dispose()
-	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), 0.5, flights)
+	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), 0.55, flights)
 	radio = RadioDirector.new(sim)
 	view = BattleView.new()
 	add_child(view)
@@ -220,6 +220,8 @@ func _show_result() -> void:
 	var title: String = {BattleSim.Result.WIN: "空域淨空", BattleSim.Result.LOSE: "聯隊失聯",
 		BattleSim.Result.DRAW: "燃料耗盡，雙方脫離"}[sim.result]
 	if sim.result == BattleSim.Result.LOSE:
+		if not sim.fighters.any(func(f: Fighter) -> bool: return f.team == 0 and f.fate == Fighter.Fate.KIA):
+			title = "任務失敗，搜救隊已出動"
 		for f in sim.fighters:
 			if f.fate == Fighter.Fate.WITHDRAWN:
 				title = "全隊撤離，任務失敗"

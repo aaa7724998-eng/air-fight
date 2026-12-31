@@ -141,7 +141,7 @@ func _run(scenario: String) -> void:
 			rig = main.view.rig
 			if main.sim.result != BattleSim.Result.ONGOING or got.size() == 3:
 				break
-			if not got.has("guns") and rig.subject.firing and rig.subject.burst_t > 0.45 and rig.subject.target.pos.distance_to(rig.subject.pos) < 800.0:
+			if not got.has("guns") and rig.subject.firing and rig.subject.burst_t > 0.25 and rig.subject.target.pos.distance_to(rig.subject.pos) < 800.0:
 				got["guns"] = true
 				for k in 3:
 					await _frames(1)
@@ -174,7 +174,7 @@ func _run(scenario: String) -> void:
 				break
 			if not rig.in_cockpit():
 				continue
-			widest = maxf(widest, rig.head.get_angle())
+			widest = maxf(widest, rig.head.angle_to(Quaternion.IDENTITY))
 			if not gaze.has(rig._gaze) and rig._gaze_t < 0.9 and (rig._gaze == 0 or rig.head.get_angle() > 0.4):
 				gaze[rig._gaze] = true
 				await _frames(2)

@@ -13,6 +13,8 @@
 
 飛行有能量概念：急轉掉速，爬升換高度，俯衝換速度，轉彎率在 330 m/s 左右最好。
 
+機砲是真的彈道：子彈射出後方向固定，射手靠預判抓提前量，目標變向就會落空。
+
 ## 結構
 
 | 路徑 | 內容 |
@@ -28,6 +30,7 @@
 ```sh
 godot --headless --import                      # 第一次或新增檔案後
 tests/run_balance.sh 40                        # 160 場批次對戰，比較有無下令的勝率
+godot --headless -s tests/gun_test.gd          # 彈道、閃避與實戰命中率
 godot --headless -s tests/radio_test.gd        # 台詞缺字、條件拼字，並印出一場紀錄
 godot -s tests/capture.gd -- <輸出資料夾> 7 orders   # 模擬觸控並截圖
 ```

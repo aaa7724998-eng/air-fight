@@ -138,7 +138,7 @@ func handle(e: Dictionary) -> void:
 			_drop_trails(e.who)
 		"gun_hit":
 			var f: Fighter = e.who
-			var at := f.pos + Vector3(randf_range(-9, 9), randf_range(-3, 3), randf_range(-9, 9))
+			var at: Vector3 = f.pos + (e.pos - f.pos).limit_length(10.0)
 			_add_ball(at, f.vel() * 0.9, Color(1.0, 0.6, 0.2), randf_range(12, 20), 0.2, 2.0, false)
 	rig.handle(e)
 
@@ -329,23 +329,21 @@ func _update_tracers(dt: float, a: float, eye: Vector3) -> void:
 	var shot := _gun_t <= 0.0
 	if shot:
 		_gun_t = 0.075
+	if shot:
+		for f in sim.fighters:
+			if f.firing and f.flying():
+				sfx.play_at("gun", f.pos, eye, -7.0)
+	# 每條曳光就是一發真的子彈，沿自己的直線飛
 	var begun := false
-	for f in sim.fighters:
-		if not f.firing or not f.flying() or f.target == null:
-			continue
-		if shot:
-			sfx.play_at("gun", f.pos, eye, -7.0)
+	for b in sim.bullets:
 		if not begun:
 			_tracer_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 			begun = true
-		var from := pose(f, a) + f.fwd() * 18.0
-		var dir := (pose(f.target, a) + f.target.vel() * (f.pos.distance_to(f.target.pos) / BattleSim.BULLET_SPEED) - from).normalized().lerp(f.fwd(), 0.25).normalized()
-		for i in 12:
-			var d := fmod(_clock * 2600.0 + i * 108.0, 1300.0)
-			var p := from + dir * d
-			var side := dir.cross(eye - p).normalized() * clampf(eye.distance_to(p) * 0.0055, 0.9, 3.4)   # 遠處也看得清楚
-			var q := p + dir * 70.0
-			for v: Vector3 in [p - side, p + side, q]:
-				_tracer_mesh.surface_add_vertex(v)
+		var head := b.prev_pos.lerp(b.pos, a)
+		var dir := b.vel.normalized()
+		var tail := head - dir * 34.0
+		var side := dir.cross(eye - head).normalized() * clampf(eye.distance_to(head) * 0.0045, 0.6, 3.2)
+		for v: Vector3 in [head - side, head + side, tail]:
+			_tracer_mesh.surface_add_vertex(v)
 	if begun:
 		_tracer_mesh.surface_end()

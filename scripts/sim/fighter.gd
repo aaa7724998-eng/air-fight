@@ -52,6 +52,8 @@ var panic_t := 0.0
 var defend_t := 0.0
 var extend_t := 0.0      ## 放掉急轉、補回速度的剩餘時間
 var burst_t := 0.0
+var turn_accel := Vector3.ZERO  ## 目前的速度變化，射手用來預判
+var aim_err := Vector3.ZERO     ## 瞄準誤差（弧度），技術越差越大
 var firing := false
 
 var kills := 0
