@@ -17,10 +17,12 @@ var foe := ""             ## 敵國名稱
 var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶
 var place := -1           ## 世界地圖上的省份，決定戰場地形
 var gears: Array = [1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
+var shadows: Array = []   ## 敵方前幾隊是 SHADOW：各隊的起始編號，例如 [22, 101]
 var aces := 4             ## ACE 隊目前有幾個人
 
 
 const ACE_POWER := 450.0
+const TOP_SHADOW := 22
 
 
 static func generate(rng: RandomNumberGenerator, level: int) -> Mission:
@@ -47,7 +49,32 @@ static func power(skill_value: float, evade: float, gear_value: float) -> float:
 
 ## 敵方空中戰力；待命小隊來得晚，跑道被炸就來不了，所以打折
 func air_power() -> float:
-	return 4.0 * power(skill, skill, gear()) * (cap + reserve * 0.6)
+	var s := 0.0
+	for i in cap + reserve:
+		var each := power(skill, skill, gear())
+		if i < shadows.size():
+			var k := shadow_rank(shadows[i])
+			each = power(shadow_skill(k), shadow_skill(k), shadow_gear(k)) * (1.5 if shadows[i] == TOP_SHADOW else 1.0)
+		s += 4.0 * each * (1.0 if i < cap else 0.6)
+	return s
+
+
+## SHADOW 的實力（0~1）：22 最強，三位數越大越弱
+static func shadow_rank(number: int) -> float:
+	return 1.0 if number == TOP_SHADOW else clampf(0.92 - (number - 23) / 500.0 * 0.6, 0.3, 0.92)
+
+
+static func shadow_skill(rank: float) -> float:
+	return lerpf(0.55, 0.92, rank)
+
+
+static func shadow_gear(rank: float) -> float:
+	return lerpf(1.05, 1.35, rank)
+
+
+## 「SHADOW 22 編隊、SHADOW 101 編隊」
+func shadow_text() -> String:
+	return "、".join(shadows.map(func(n: int) -> String: return "SHADOW %d 編隊" % n))
 
 
 func ground_power() -> float:

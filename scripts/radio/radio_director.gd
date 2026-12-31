@@ -7,7 +7,7 @@ signal line_started(who: String, nick: String, persona: String, text: String, du
 const TOWER := "高塔"
 ## 事件： [優先度, 同一人同事件的冷卻秒數, 在佇列中的保存秒數]
 const RULES := {
-	"start": [2, 0.0, 8.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
+	"start": [2, 0.0, 8.0], "shadow": [5, 0.0, 12.0], "clash": [5, 14.0, 4.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
 	"saved": [4, 0.0, 9.0], "tailed": [1, 16.0, 2.5], "missile_in": [1, 14.0, 1.5], "hit": [2, 8.0, 3.0],
 	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_air": [5, 0.0, 5.0], "ack_strike": [5, 0.0, 5.0], "ack_escort": [5, 0.0, 5.0],
 	"ack_withdraw": [5, 0.0, 6.0], "refuse_support": [5, 0.0, 6.0], "refuse_withdraw": [5, 0.0, 6.0],
@@ -48,9 +48,11 @@ func handle(e: Dictionary) -> void:
 			var talkers := sq.members.filter(func(f: Fighter) -> bool: return not f.quiet)
 			if sq.team == 0 and not talkers.is_empty():
 				_say("start", talkers[0], e)
+		_warn_shadow(sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and q.launch_at < 0.0))
 		return
 	if type == "reinforce":
 		_push(TOWER, "", "tower", "注意，%s隊從機場起飛！" % e.group, 5, 6.0, 0.0)
+		_warn_shadow(sim.squads.filter(func(q: Squad) -> bool: return q.name == e.group))
 	elif type == "runway_down":
 		_push(TOWER, "", "tower", "確認跑道癱瘓，敵方增援上不來了。", 5, 8.0, 0.0)
 	elif type == "base_down":
@@ -67,6 +69,19 @@ func handle(e: Dictionary) -> void:
 		_queue = _queue.filter(func(q: Dictionary) -> bool: return q.who != e.who.callsign)
 	if e.who and e.who.team == 0 and RULES.has(type):
 		_say(type, e.who, e)
+
+
+## 高塔點名 SHADOW，再由一位隊友反應
+func _warn_shadow(list: Array) -> void:
+	for q: Squad in list:
+		var n := q.members[0].shadow
+		if n == 0:
+			continue
+		_push(TOWER, "", "tower", "全機警戒！是 SHADOW 22！" if n == Mission.TOP_SHADOW else "警告，確認 SHADOW %d 編隊！" % n, 6, 10.0, 0.5)
+		var mates := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.quiet)
+		if not mates.is_empty():
+			_say("shadow", mates.pick_random(), {"target": q.members[0]})
+		return
 
 
 func update(dt: float) -> void:
@@ -129,6 +144,11 @@ func _ask(asker: Fighter) -> bool:
 
 
 func _say(type: String, f: Fighter, e: Dictionary) -> void:
+	if type == "clash":           # 被逼退的人不說話，由旁邊的隊友驚呼
+		var near := sim.team_flying(0).filter(func(m: Fighter) -> bool: return m != f and not m.quiet)
+		if near.is_empty():
+			return
+		f = near.pick_random()
 	if f.quiet:                   # 隊長不開口，由副隊長代為回報；單飛時就沒人說話
 		if not (type.begins_with("ack_") or type in ["win", "win_defend", "base_down", "lead_cover", "ally_eject", "ally_kia"]):
 			return

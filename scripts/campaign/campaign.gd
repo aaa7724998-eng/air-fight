@@ -8,8 +8,8 @@ const SAVE := "user://campaign.json"
 const NATIONS := [
 	{"name": "赫利昂聯邦", "short": "赫利昂", "color": Color("4a90e0"), "skill": 0.52, "tier": 1, "bold": 0.3, "funds": 300, "hard": "容易",
 		"desc": "西方工業大國，本土隔海，物產豐富。兩面臨海、戰線單純，適合第一次上手。"},
-	{"name": "格拉姆公國", "short": "格拉姆", "color": Color("c3ccd8"), "skill": 0.6, "tier": 1, "bold": 0.45, "funds": 250, "hard": "普通",
-		"desc": "北方山地小國，飛行員是世界頂尖。土地不多，但夾在東西兩大國之間。"},
+	{"name": "格拉姆公國", "short": "格拉姆", "color": Color("c3ccd8"), "skill": 0.64, "tier": 2, "bold": 0.45, "funds": 250, "hard": "普通",
+		"desc": "北方山地小國，空軍世界第一，王牌部隊 SHADOW 令各國聞風喪膽。土地不多，夾在東西兩大國之間。"},
 	{"name": "伏洛斯聯盟", "short": "伏洛斯", "color": Color("d24b40"), "skill": 0.47, "tier": 0, "bold": 0.5, "funds": 200, "hard": "困難",
 		"desc": "東方大陸的龐然大物，領土最多、機體老舊。國境線很長，處處要守。"},
 	{"name": "薩維亞王國", "short": "薩維亞", "color": Color("e6b43c"), "skill": 0.52, "tier": 1, "bold": 0.35, "funds": 250, "hard": "普通",
@@ -28,12 +28,16 @@ const GEAR_COST := [250, 500, 900]
 const SQUADS := 4               ## 三支可招募的小隊，加上 ACE 隊（BattleSim.ACE_SQUAD）
 const HIRE_COST := [200, 350, 500]
 const ACE_WINS := [0, 2, 4, 6]  ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
+const SHADOW_HOME := 1          ## SHADOW 屬於格拉姆；玩家自己選格拉姆時，他們叛逃到伏洛斯
+## 每隊四個連號：22~25、34~37……
+const SHADOWS := [22, 34, 54, 101, 211, 305, 452]
 const GROUND_ODDS := 0.35       ## 不出擊、交給守軍時守住的機率
 
 var nation := 0
 var turn := 1
 var funds := 0
 var owner: Array[int] = []
+var shadows: Array[int] = []    ## 還在服役的 SHADOW 編隊（起始編號），全滅就除名
 var garrison: Array[int] = []   ## 駐守的戰機小隊數
 var pool: Array[float] = []     ## 各國累積中的增援
 var gear: Array[int] = [0, 0, 0, 0]
@@ -62,7 +66,10 @@ static func start(player: int, game_seed: int = -1) -> Campaign:
 			c.garrison[i] = 2
 	for n in NATIONS:
 		c.pool.append(0.0)
+	c.shadows.assign(SHADOWS)
 	c.news = ["%s宣布動員，世界大戰開始。" % NATIONS[player].name]
+	if player == SHADOW_HOME:
+		c.news.append("王牌部隊 SHADOW 叛逃，投靠%s。" % NATIONS[c.shadow_nation()].short)
 	return c
 
 
@@ -87,6 +94,32 @@ func is_border(i: int) -> bool:
 ## 敵國省份，而且和我方領土相鄰
 func can_attack(i: int) -> bool:
 	return threat.is_empty() and not mine(i) and info(i).near.any(mine)
+
+
+func shadow_nation() -> int:
+	return SHADOW_HOME if nation != SHADOW_HOME else 2
+
+
+## 這支敵軍裡有哪些 SHADOW 編隊。首都一定有最強的；別處通常是三位數，戰爭越久越常遇到強的
+func _shadows_at(i: int, squads: int, attacking := false) -> Array:
+	if owner[i] != shadow_nation() or shadows.is_empty():
+		return []
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([i, turn / 4, attacking, 91])      # 同一地點每四週換防一次
+	var by_rank := shadows.duplicate()
+	by_rank.sort()
+	if info(i).capital and not attacking:
+		return by_rank.slice(0, mini(2, squads))
+	if r.randf() > 0.65:
+		return []
+	var from := maxi(0, by_rank.size() - 4 - turn / 4)
+	return [by_rank[from + r.randi() % (by_rank.size() - from)]]
+
+
+## 四架全被打下來的 SHADOW 編隊就此除名
+func shadow_down(number: int) -> void:
+	shadows.erase(number)
+	news.append("SHADOW %d 編隊全滅！%s" % [number, "天空換了主人。" if number == Mission.TOP_SHADOW else ""])
 
 
 func income(n: int) -> int:
@@ -150,6 +183,7 @@ func attack_mission(i: int) -> Mission:
 	m.aaa = 3 if p.capital else 1 + r.randi() % 2
 	if p.landmark != "":
 		m.sam += 1
+	m.shadows = _shadows_at(i, garrison[i])
 	return m
 
 
@@ -167,6 +201,7 @@ func defend_mission() -> Mission:
 	m.skill = _skill(owner[threat.from])
 	m.sam = 0
 	m.aaa = 0
+	m.shadows = _shadows_at(threat.from, m.cap, true)
 	return m
 
 
@@ -338,7 +373,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
 			"pool": pool, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
@@ -382,6 +417,8 @@ static func load_save() -> Campaign:
 		for i in SQUADS:
 			c.hired[i] = int(d.hired[i])
 		c.wins = int(d.wins)
+	for x: float in d.get("shadows", SHADOWS):
+		c.shadows.append(int(x))
 	c.crowned = d.crowned
 	c.rng.state = int(d.rng)
 	return c

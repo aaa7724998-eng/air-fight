@@ -135,7 +135,8 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 		lane += 1
 		_loadout(sq, roles[g])
 	for g in mission.cap + mission.reserve:
-		var sq := _squad(1, g, ENEMY_FLIGHTS[g])
+		var number: int = mission.shadows[g] if g < mission.shadows.size() else 0
+		var sq := _squad(1, g, "SHADOW %d" % number if number else ENEMY_FLIGHTS[g])
 		var waiting := g >= mission.cap
 		if waiting:
 			sq.launch_at = 45.0 + 40.0 * (g - mission.cap)
@@ -148,11 +149,28 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 			f.evasion = clampf(mission.skill * f.gear + rng.randf_range(-0.1, 0.1), 0.1, 0.95)
 			f.aggression = 0.6
 			f.composure = 1.0
+			if number:
+				_make_shadow(f, number + i)
 			if waiting:
 				f.fate = Fighter.Fate.HANGAR
 	if not mission.defend:
 		_build_base()
 	_emit("start", null)
+
+
+## SHADOW：編號越小越強，22 能和 ACE 隊較量
+func _make_shadow(f: Fighter, number: int) -> void:
+	var k := Mission.shadow_rank(number)
+	f.shadow = number
+	f.drift = number == Mission.TOP_SHADOW
+	f.callsign = "SHADOW %d" % number
+	f.nick = f.callsign
+	f.skill = Mission.shadow_skill(k)
+	f.evasion = f.skill
+	f.gear = Mission.shadow_gear(k)
+	f.aggression = 0.8
+	f.missiles = 8 if f.drift else 6
+	f.flares = 6 if k > 0.8 else 4
 
 
 ## 一對一測試場：start 0 對頭、1 我咬他、2 他咬我；who 是蒼鷺隊的第幾人
@@ -578,6 +596,8 @@ func _update_fighter(f: Fighter, dt: float) -> void:
 		_decide(f)
 	if f.wind:
 		_wind(f, dt)
+	elif f.drift:
+		_drift(f, dt)
 	_steer(f, dt)
 	_weapons(f, dt)
 
@@ -602,7 +622,7 @@ func _decide(f: Fighter) -> void:
 
 	if f.state == Fighter.State.RETREAT:
 		return
-	if f.wind:                        # 沒有什麼好怕的，永遠在進攻
+	if f.wind or f.drift:             # 沒有什麼好怕的，永遠在進攻
 		f.aim_err = Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.002
 		if f.squad.order == Squad.Order.STRIKE and grounds.any(func(g: Ground) -> bool: return g.alive()):
 			f.state = Fighter.State.STRIKE
@@ -873,7 +893,7 @@ func _steer(f: Fighter, dt: float) -> void:
 	# 進入機砲距離時收緊瞄準，否則機頭會一直落後提前點
 	var aiming: bool = f.state in [Fighter.State.ATTACK, Fighter.State.COVER] and f.target != null \
 		and f.target.pos.distance_to(f.pos) < 1300.0
-	if f.wind:
+	if f.wind or f.drift:
 		_fly_wind(f, want.normalized(), throttle, dt)
 		return
 	if f.inert:
@@ -1057,6 +1077,7 @@ func _fly(f: Fighter, want: Vector3, turn: float, throttle: float, room: float, 
 
 ## ACE 隊的飛行：機頭先瞬間轉過去，機身側著或倒著滑行，再像風一樣改變航向
 func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
+	var k := 0.4 if f.stagger_t > 0.0 else (0.8 if f.drift else 1.0)
 	var old_vel := f.vel()
 	var nose := f.fwd()
 	var ang := nose.angle_to(want)
@@ -1067,7 +1088,7 @@ func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
 	if ang > 0.0005:
 		var axis := nose.cross(want)
 		axis = b.x if axis.length() < 0.001 else axis.normalized()
-		b = b.rotated(axis, minf(ang, WIND_NOSE * clampf(ang / 0.25, 0.04, 1.0) * dt))
+		b = b.rotated(axis, minf(ang, k * WIND_NOSE * clampf(ang / 0.25, 0.04, 1.0) * dt))
 	nose = -b.z
 	# 滾轉：機背朝轉彎方向傾，直飛時回到水平
 	var bank := want - f.track * f.track.dot(want)
@@ -1080,7 +1101,7 @@ func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
 	if off > 0.0005:
 		var axis := f.track.cross(want)
 		axis = f.basis.x if axis.length() < 0.001 else axis.normalized()
-		f.track = f.track.rotated(axis, minf(off, WIND_TURN * clampf(off / 0.15, 0.05, 1.0) * dt)).normalized()
+		f.track = f.track.rotated(axis, minf(off, k * WIND_TURN * clampf(off / 0.15, 0.05, 1.0) * dt)).normalized()
 	f.throttle = move_toward(f.throttle, throttle, 4.0 * dt)
 	var goal := remap(clampf(f.throttle, -1.0, 1.0), -1.0, 1.0, 120.0, WIND_TOP)
 	if off > 1.2:
@@ -1096,6 +1117,7 @@ func _fly_wind(f: Fighter, want: Vector3, throttle: float, dt: float) -> void:
 ## ACE 隊邊飛邊補飛彈；飛彈逼近時側閃讓它落空
 func _wind(f: Fighter, dt: float) -> void:
 	f.stunt_cd -= dt
+	f.stagger_t -= dt
 	f.stress = 0.0
 	f.rearm_t += dt
 	if f.rearm_t > WIND_REARM:
@@ -1104,12 +1126,38 @@ func _wind(f: Fighter, dt: float) -> void:
 		f.agm = mini(f.agm + 1, 6)
 	for m in missiles:
 		if m.target == f and m.pos.distance_to(f.pos) < 260.0:
-			m.target = null
-			m.life = minf(m.life, 1.2)
-			var side := m.dir.cross(Vector3.UP).normalized() * (1.0 if rng.randf() < 0.5 else -1.0)
-			f.track = (f.track * 0.5 + side).normalized()
-			f.roll_v = ROLL_RATE * 2.0 * signf(side.dot(f.basis.x))
-			_emit("evaded", f)
+			if m.owner and m.owner.drift and rng.randf() < 0.6:
+				_stagger(f, m.owner)
+			_slip(f, m)
+
+
+## 側閃，讓飛彈從旁邊飛過去
+func _slip(f: Fighter, m: Missile) -> void:
+	m.target = null
+	m.life = minf(m.life, 1.2)
+	var side := m.dir.cross(Vector3.UP).normalized() * (1.0 if rng.randf() < 0.5 else -1.0)
+	f.track = (f.track * 0.5 + side).normalized()
+	f.roll_v = ROLL_RATE * 2.0 * signf(side.dot(f.basis.x))
+	_emit("evaded", f)
+
+
+## SHADOW 22：也會側閃，但要喘口氣才能再閃，所以連續攻勢打得到他
+func _drift(f: Fighter, dt: float) -> void:
+	f.stunt_cd -= dt
+	f.dodge_cd -= dt
+	for m in missiles:
+		if m.target == f and f.dodge_cd <= 0.0 and m.pos.distance_to(f.pos) < 260.0:
+			f.dodge_cd = 5.0
+			_slip(f, m)
+
+
+## ACE 不會被擊落，但會被 SHADOW 22 逼退：一時轉不動，也開不了火
+func _stagger(f: Fighter, by: Fighter) -> void:
+	if f.stagger_t > -5.0:            # 逼退後有幾秒緩衝，不會被連續壓制
+		return
+	f.stagger_t = 2.5
+	f.lock = 0.0
+	_emit("clash", f, {"target": by})
 
 
 ## 過失速機動直接控制機頭，航跡靠慣性繼續往前
@@ -1204,7 +1252,7 @@ func _defensive_move(f: Fighter, power := 1.15) -> void:
 
 ## 過失速機動只有王牌做得來，而且要有高度、不能太快
 func _can_stall(f: Fighter) -> bool:
-	return f.persona == "ace" and f.speed > 230.0 and f.speed < 430.0 and f.pos.y - Terrain.height(f.pos) > 900.0
+	return (f.persona == "ace" or f.shadow > 0 and f.shadow < 100) and f.speed > 230.0 and f.speed < 430.0 and f.pos.y - Terrain.height(f.pos) > 900.0
 
 
 func _can_split(f: Fighter) -> bool:
@@ -1282,7 +1330,7 @@ func _move_dir(f: Fighter, dt: float) -> Vector3:
 
 func _weapons(f: Fighter, dt: float) -> void:
 	f.firing = false
-	if not armed:
+	if not armed or f.stagger_t > 0.0:
 		return
 	if f.state == Fighter.State.STRIKE and f.goal and f.egress_t <= 0.0:
 		_strike_weapons(f)
@@ -1417,7 +1465,7 @@ func _update_bullets(dt: float) -> void:
 
 func _launch(f: Fighter, t: Fighter) -> void:
 	f.missiles -= 1
-	f.missile_cd = 3.0 if f.wind else 7.0
+	f.missile_cd = 3.0 if f.wind else (4.5 if f.drift else 7.0)
 	f.lock = 0.0
 	var m := Missile.new()
 	_mid += 1
@@ -1477,8 +1525,14 @@ func _update_missile(m: Missile, dt: float) -> void:
 
 
 func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
-	if not t.flying() or t.wind:
+	if not t.flying():
 		return
+	if t.wind:
+		if by and by.drift and rng.randf() < 0.12:
+			_stagger(t, by)
+		return
+	if t.drift:
+		amount *= 0.6                 # 22 總能避開要害
 	var before := t.hp
 	t.hp -= amount
 	t.stress += amount * 0.9 * (1.0 - t.composure)

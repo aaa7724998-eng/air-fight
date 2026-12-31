@@ -222,6 +222,8 @@ func _show_briefing() -> void:
 	else:
 		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
 			mission.pilots(), mission.sam, mission.aaa], 24, Color(0.8, 0.88, 0.94))
+	if not mission.shadows.is_empty():
+		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 能和 ACE 正面較量" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
 	if mission.reserve > 0:
 		_label(v, "增援會陸續從機場起飛，炸掉跑道就能阻止", 21, Color(1, 1, 1, 0.6))
 	for i in _lineup():
@@ -361,6 +363,9 @@ func _settle(won: bool) -> void:
 		var headline := campaign.news.duplicate()
 		campaign.end_turn()
 		campaign.news = headline + campaign.news if won else campaign.news
+	for sq in sim.squads:
+		if sq.members[0].shadow and sq.members.all(func(f: Fighter) -> bool: return f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]):
+			campaign.shadow_down(sq.members[0].shadow)
 	campaign.save()
 
 

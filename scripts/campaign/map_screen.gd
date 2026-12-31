@@ -367,6 +367,9 @@ func _threat(v: VBoxContainer) -> void:
 	var foe: Dictionary = Campaign.NATIONS[c.owner[c.threat.from]]
 	_label(v, "%s遭到攻擊！" % Campaign.info(c.threat.to).name, 28, Hud.FOE)
 	_label(v, "%s派出 %d 個小隊，從%s來犯。" % [foe.short, c.threat.squads, Campaign.info(c.threat.from).name], 21)
+	var seen := c.defend_mission().shadow_text()
+	if seen != "":
+		_label(v, "確認 %s！" % seen, 21, GOLD)
 	_button(v, "出擊攔截", RED, func() -> void: defend_requested.emit())
 	_button(v, "交給守軍（守住機率 %d%%）" % roundi(Campaign.GROUND_ODDS * 100), GREY, ground_defence, 54.0)
 
@@ -388,6 +391,8 @@ func _province(v: VBoxContainer) -> void:
 		return
 	var m := c.attack_mission(sel)
 	_label(v, "駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
+	if not m.shadows.is_empty():
+		_label(v, "確認 %s" % m.shadow_text(), 21, Hud.FOE)
 	if p.capital and p.nation == c.owner[sel]:
 		_label(v, "攻下首都，接壤的部分省份會跟著歸順。", 19, GOLD)
 	if c.can_attack(sel):

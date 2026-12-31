@@ -40,6 +40,7 @@ func _init() -> void:
 	for i in 6:
 		c._win()
 	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 4800, "六勝後到齊，可以招募")
+	_shadow_rules()
 	quit(1 if bad else 0)
 
 
@@ -60,3 +61,51 @@ func _play(s: int, m: Mission, roles: Array) -> BattleSim:
 func _check(ok: bool, what: String) -> void:
 	bad += int(not ok)
 	print(("PASS " if ok else "FAIL ") + what)
+
+
+func _shadow_rules() -> void:
+	var ok := true
+	for n: int in Campaign.SHADOWS:
+		ok = ok and n / 10 == (n + 3) / 10 and n >= 22
+	_check(ok, "SHADOW 每隊四個連號、開頭相同，最小 22")
+	var c := Campaign.start(0, 3)
+	var cap := range(30).filter(func(i: int) -> bool: return Campaign.info(i).capital and c.owner[i] == 1)[0] as int
+	_check(Mission.TOP_SHADOW in c.attack_mission(cap).shadows and c.attack_mission(cap).shadows == c.attack_mission(cap).shadows, "格拉姆首都由 SHADOW 22 把守")
+	_check(range(30).all(func(i: int) -> bool: return c.owner[i] == 1 or c.attack_mission(i).shadows.is_empty()), "別的國家沒有 SHADOW")
+	_check(Campaign.start(1, 3).shadow_nation() == 2, "玩家選格拉姆時 SHADOW 叛逃")
+	# 強度：同樣四架對蒼鷺隊，編號越小贏越多；22 能逼退 ACE
+	var rates := []
+	for n: int in [452, 101, 22]:
+		var w := 0
+		for s in 8:
+			var sim := _play(s, _dogfight(n, 4), [1, 0, 0, 0])
+			w += sim.team_flying(1).size() - sim.team_flying(0).size()
+			sim.dispose()
+		rates.append(w)
+	_check(rates[0] < rates[1] and rates[1] < rates[2], "編號越小越強（剩餘戰機差 %s）" % [rates])
+	var clash := 0
+	var hurt := 0
+	var fell := 0
+	var secs := 0.0
+	for s in 6:
+		var sim := BattleSim.new(s, _dogfight(22, 1), [0, 0, 0, 1])
+		var top := sim.squads[1].members[0]
+		while sim.result == BattleSim.Result.ONGOING and top.flying():
+			sim.step(1.0 / 60.0)
+			for e in sim.drain():
+				clash += int(e.type == "clash")
+		secs += sim.time / 6.0
+		fell += int(not top.flying())
+		hurt += int(sim.fighters[0].hp < 100.0 or not sim.fighters[0].flying())
+		sim.dispose()
+	_check(clash > 0 and hurt == 0, "SHADOW 22 對燕子：6 場逼退 %d 次、被擊落 %d 次、平均纏鬥 %d 秒，燕子無傷" % [clash, fell, secs])
+
+
+func _dogfight(number: int, aces: int) -> Mission:
+	var m := Mission.new()
+	m.defend = true
+	m.cap = 1
+	m.reserve = 0
+	m.shadows = [number]
+	m.aces = aces
+	return m

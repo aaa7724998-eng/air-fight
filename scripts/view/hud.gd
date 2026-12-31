@@ -74,6 +74,7 @@ func handle(e: Dictionary) -> void:
 		"rifle": _call(e.who, "RIFLE", 1.6)
 		"flare": _call(e.who, "FLARE", 1.2)
 		"evaded": _call(e.who, "閃過", 1.4)
+		"clash": _call(e.who, "被逼退", 2.2)
 
 
 func _call(f: Fighter, text: String, life: float) -> void:
@@ -478,7 +479,7 @@ func _draw_map() -> void:
 		_arrow(p, Vector2(f.fwd().x, f.fwd().z).normalized(), 13.0, c)
 		# 隊長標隊名，其他人只標編號，飛機多也不會糊成一團
 		var chief := f == f.squad.leader()
-		_text(p + Vector2(17, -8), f.squad.name if chief else str(f.slot + 1), 22 if chief else 17,
+		_text(p + Vector2(17, -8), f.squad.name if chief else str(f.shadow if f.shadow else f.slot + 1), 22 if chief else 17,
 			WARN if chief and f.squad == sel else (FOE if f.team == 0 and f.in_danger() else Color.WHITE))
 
 
@@ -544,11 +545,12 @@ func _draw_strips() -> void:
 			edge = Color.WHITE
 		_box(r, fill, edge, 3.0 if edge.a > 0.5 else 2.0)
 		var dim := 1.0 if alive else 0.4
-		_text(r.position + Vector2(6, 25), str(f.slot + 1), 24, Color(BattleView.accent(f), dim))
+		_text(r.position + Vector2(6, 25), str(f.shadow if f.shadow else f.slot + 1), 24 if f.shadow < 100 else 17, Color(BattleView.accent(f), dim))
 		if f == f.squad.leader():      # 隊長：左上角三角
 			draw_colored_polygon([r.position, r.position + Vector2(14, 0), r.position + Vector2(0, 14)], WARN)
 		var st := _short(f)
-		_text(r.position + Vector2(18, 24), st[0], 18, Color(st[1], maxf(dim, 0.6)), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 23)
+		var short_text: String = st[0] if f.shadow == 0 else st[0].left(1)      # 編號佔位，狀態只留一個字
+		_text(r.position + Vector2(18, 24), short_text, 18, Color(st[1], maxf(dim, 0.6)), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 23)
 		if alive:
 			draw_rect(Rect2(r.position + Vector2(6, 35), Vector2(r.size.x - 12, 7)), Color(1, 1, 1, 0.14))
 			draw_rect(Rect2(r.position + Vector2(6, 35), Vector2((r.size.x - 12) * f.hp / f.max_hp, 7)), _hp_color(f))
