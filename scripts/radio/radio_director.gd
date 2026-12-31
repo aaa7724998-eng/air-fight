@@ -65,13 +65,13 @@ func handle(e: Dictionary) -> void:
 	elif type == "runway_down":
 		_push(TOWER, "", "tower", "確認航空母艦沉沒，艦載機飛不起來了。" if sim.mission.kind == Theater.Kind.FLEET else "確認跑道癱瘓，敵方增援上不來了。", 5, 8.0, 0.0)
 	elif type == "base_down":
-		_push(TOWER, "", "tower", "任務完成。全隊返航，辛苦了。", 5, 9.0, 1.0)
+		_push(TOWER, "", "tower", "目標全部達成！要返航還是繼續打，由你決定。", 5, 9.0, 1.0)
 	elif type == "rail_charge":
 		_push(TOWER, "", "tower", "軌道砲正在充能，瞄準%s！改變航向！" % e.who.callsign, 5, 2.5, 0.0)
 	elif type == "airship_down":
 		_push(TOWER, "", "tower", "蒼穹號受損嚴重，正在脫離戰場！", 6, 6.0, 0.0)
 	elif type == "support_call":
-		_push(TOWER, "", "tower", "轟炸機編隊收到，九秒後投彈，注意避開！" if e.kind == BattleSim.Support.BOMB else "遠程飛彈已發射，五秒後抵達！", 6, 5.0, 0.0)
+		_push(TOWER, "", "tower", "轟炸機編隊出發，抵達目標要半分鐘。清掉防空、護送它們！" if e.kind == BattleSim.Support.BOMB else "遠程飛彈鎖定完成，五秒後齊射！", 6, 5.0, 0.0)
 	elif type == "tailed" and sim.mission.awacs > 0 and e.who.team == 0 and not e.who.quiet and clock - _last_said.get("awacs", -99.0) > 14.0:
 		_last_said["awacs"] = clock
 		_push(AWACS, "", "care", ["%s，六點鐘方向有敵機。", "%s，有人盯上你了，注意後方。", "%s，敵機在你背後，建議急轉。"].pick_random() % e.who.callsign, 3, 2.5, 0.0)
@@ -81,6 +81,10 @@ func handle(e: Dictionary) -> void:
 		_push(TOWER, "", "tower", "%s突破防線！" % e.group, 5, 3.0, 0.0)
 	elif type == "icbm":
 		_push(TOWER, "", "tower", "洲際飛彈升空了……我們失敗了。", 7, 30.0, 0.0)
+	elif type == "homebound":
+		_push(TOWER, "", "tower", "任務完成。全隊返航，辛苦了。", 6, 9.0, 0.0)
+	elif type == "bomber_down":
+		_push(TOWER, "", "tower", "一架轟炸機被擊落！需要護航！", 5, 4.0, 0.0)
 	if type == "withdrawn" and sim.done:
 		return
 	if type == "lose":

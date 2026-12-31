@@ -348,7 +348,7 @@ func _state_panel(v: VBoxContainer) -> void:
 	_rule(v)
 	var full := c.aces() == 4
 	var roster := sel < 0 and c.threat.is_empty()      # 選了省份就把版面讓給省份資訊
-	_label(v, "ACE 隊　%d/4　不死王牌" % c.aces() if full else "ACE 隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
+	_label(v, "ACE 隊　全員到齊　不死王牌" if full else "ACE 隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
 	if not full and roster:
 		_label(v, "ACE 隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
 	if muster and roster:
@@ -367,7 +367,7 @@ func _state_panel(v: VBoxContainer) -> void:
 		_label(v, "預備隊 %d　本週還能調動 %d 次\n點我方省份部署陸海空軍、讓精英移防。" % [c.reserve, c.shifts], 20, Color(0.8, 0.9, 0.96))
 		_label(v, "點閃爍的敵國省份來擬定作戰。\n一階段一階段推進，全部攻破就能拿下。", 21, Color(1, 1, 1, 0.75))
 	_gap(v)
-	for s: String in c.news.slice(-5 if sel < 0 else -2):
+	for s: String in c.news.slice(-5) if sel < 0 else ([] if c.mine(sel) else c.news.slice(-2)):
 		_label(v, s, 18, Color(1, 1, 1, 0.62))
 	if c.threat.is_empty():
 		_button(v, "整備一週（+%d）" % (c.income(c.nation) * 3 / 2), GREY, func() -> void:

@@ -4,7 +4,7 @@ extends RefCounted
 ## -z 是前方，y = 0 是地面或海面，單位為公尺。
 
 const KINDS := ["CRANE", "DEPOT", "BUNKER", "RADAR", "POWER", "RAILGUN", "SILO", "TANK", "SPAA", "TRUCK",
-	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP"]
+	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP", "BOMBER"]
 const OLIVE := Color(0.3, 0.31, 0.2)
 const NAVY := Color(0.42, 0.46, 0.49)
 const DARK := Color(0.09, 0.095, 0.1)

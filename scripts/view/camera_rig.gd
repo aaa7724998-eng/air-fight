@@ -89,6 +89,10 @@ func handle(e: Dictionary) -> void:
 			if mode == Mode.DIRECTOR and e.who == subject and _shot_t > 2.0 and not e.who.in_danger() and randf() < 0.55:
 				_missile = sim.missiles[-1]
 				_begin(Shot.MISSILE)
+		"salvo":              # 飛彈齊射：鏡頭跟著其中一枚飛過去
+			if mode == Mode.DIRECTOR:
+				_missile = e.missile
+				_begin(Shot.MISSILE)
 		"stunt":              # 花式機動從側面看，機頭和航跡分開才看得出來
 			if e.who == subject and mode != Mode.COCKPIT and shot != Shot.WRECK:
 				_begin(Shot.STUNT)

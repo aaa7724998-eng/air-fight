@@ -32,10 +32,13 @@ func _init() -> void:
 ## 重用前清空
 func reset() -> void:
 	_pts.clear()
-	_age.clear()
-	_im.clear_surfaces()
-	max_points = 36
-	spacing = 14.0
+	_born.clear()
+	_mesh.clear_surfaces()
+	_live = false
+	_clock = 0.0
+	_tint = Color(0, 0, 0, -1)      # 寬度和顏色也要重新送給著色器
+	max_points = 26
+	spacing = 26.0
 	emitting = true
 	show()
 

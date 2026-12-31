@@ -1,6 +1,6 @@
 extends SceneTree
 ## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
-## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | units | top]，不指定就全部跑
+## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | flak | units | top]，不指定就全部跑
 
 var bad := 0
 
@@ -14,6 +14,8 @@ func _init() -> void:
 		_shadow_rules()
 	if only in ["", "support"]:
 		_support()
+	if only in ["", "flak"]:
+		_flak()
 	if only in ["", "units"]:
 		_units()
 	if only in ["", "top"]:
@@ -53,13 +55,50 @@ func _basic() -> void:
 	lost.dispose()
 	var c := Campaign.start(1, 1)
 	c.funds = 5000
-	_check(c.aces() == 1 and not c.hire(0) and not c.available(0), "開局只有一人，還不能招募")
-	for i in 12:
-		c._win()
-	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 5000 - Campaign.HIRE_COST[0], "十二勝後到齊，可以招募")
+	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 5000 - Campaign.HIRE_COST[0], "開局 ACE 隊就到齊，可以招募")
 
 
 ## 空中支援與預警機
+## 防空有沒有用：同一座機場，防空重的要打比較久，而且會攔下飛彈、逼退 ACE
+func _flak() -> void:
+	var secs := [0.0, 0.0]
+	var stopped := 0
+	var pushed := 0
+	for heavy in 2:
+		for s in 5:
+			var m := Mission.new()
+			m.cap = 1
+			m.reserve = 0
+			m.aces = 1
+			m.sam = heavy * 3
+			m.aaa = heavy * 3
+			var sim := BattleSim.new(s, m, [0, 0, 0, Squad.Order.STRIKE])
+			while not sim.done and sim.result == BattleSim.Result.ONGOING:
+				sim.step(1.0 / 60.0)
+				for e in sim.drain():
+					stopped += int(e.type == "intercept")
+					pushed += int(e.type == "driven_off")
+			secs[heavy] += sim.time / 5.0
+			sim.dispose()
+	_check(secs[1] > secs[0] * 1.3 and secs[1] < secs[0] * 3.2 and stopped > 5 and pushed > 5, "防空有阻止效果：沒防空 %d 秒、重防空 %d 秒，攔下 %d 枚飛彈、逼退 ACE %d 次" % (secs + [stopped, pushed]))
+	# 目標達成後空戰繼續，按返航才結算
+	var m := Mission.new()
+	m.cap = 2
+	m.reserve = 0
+	var sim := BattleSim.new(1, m, [1, 0, 0, 0])
+	for g in sim.grounds:
+		if g.key:
+			sim._hit_ground(g, 999.0, null)
+	for i in 60 * 5:
+		sim.step(1.0 / 60.0)
+	var going := sim.done and sim.result == BattleSim.Result.ONGOING and not sim.homebound
+	sim.go_home()
+	for i in 60 * 12:
+		sim.step(1.0 / 60.0)
+	_check(going and sim.result == BattleSim.Result.WIN, "目標達成後可以繼續打，按返航才結算")
+	sim.dispose()
+
+
 func _units() -> void:
 	# 打擊機對地、艦載機打船
 	var hit := func(squad: int, place: int, kind: Theater.Kind) -> float:
@@ -126,14 +165,35 @@ func _support() -> void:
 	m.reserve = 0
 	m.aaa = 0
 	m.support = 2
+	# 防空越密，轟炸機活得越少、炸得越少
+	var bombed := []
+	for guns: int in [0, 3]:
+		var hit := 0
+		var alive := 0
+		for s in 4:
+			var q := Mission.new()
+			q.cap = 1
+			q.reserve = 0
+			q.support = 1
+			q.sam = guns
+			q.aaa = guns
+			var b := BattleSim.new(s, q, [1, 0, 0, 0])
+			b.armed = false
+			b.call_support(BattleSim.Support.BOMB)
+			for i in 60 * 45:
+				b.step(1.0 / 60.0)
+				b.drain()
+			hit += b.base_total() - b.base_left()
+			alive += b.grounds.filter(func(g: Ground) -> bool: return g.kind == "BOMBER" and g.hp > 0.0).size()
+			b.dispose()
+		bombed.append([hit, alive])
+	_check(bombed[0][0] > bombed[1][0] and bombed[0][1] > bombed[1][1] and bombed[0][0] >= 6, "轟炸會被防空擋下：沒防空炸毀 %d、剩 %d/12 架；重防空炸毀 %d、剩 %d/12 架" % (bombed[0] + bombed[1]))
 	var sim := BattleSim.new(3, m, [1, 0, 0, 0])
 	sim.armed = false
-	var before := sim.base_left()
 	_check(sim.call_support(BattleSim.Support.BOMB) and not sim.call_support(BattleSim.Support.MISSILES), "支援有間隔，不能連續呼叫")
 	for i in 60 * 26:
 		sim.step(1.0 / 60.0)
 		sim.drain()
-	_check(sim.base_left() < before, "轟炸摧毀 %d 個目標" % (before - sim.base_left()))
 	var foes := sim.team_flying(1).size()
 	var hurt := func() -> float: return sim.squads[1].members.reduce(func(s: float, f: Fighter) -> float: return s + f.hp, 0.0) + sim.squads[2].members.reduce(func(s: float, f: Fighter) -> float: return s + f.hp, 0.0)
 	var hp: float = hurt.call()
@@ -145,8 +205,6 @@ func _support() -> void:
 	sim.dispose()
 	var c := Campaign.start(0, 1)
 	c.funds = 9999
-	_check(not c.hire_awacs() and c.supports() == 1, "ACE 隊到齊前招募不到預警機")
-	c.wins = 12
 	_check(c.hire_awacs() and c.hire_awacs() and c.supports() == 3, "預警機可招募、升級，每級多一次支援")
 	# 同一隊有沒有預警機的差別
 	var kept := [0, 0]
@@ -174,6 +232,8 @@ func _play(s: int, m: Mission, roles: Array) -> BattleSim:
 	while sim.result == BattleSim.Result.ONGOING:
 		sim.step(1.0 / 60.0)
 		sim.drain()
+		if sim.done:                  # 測試只看目標，不等空戰打完
+			sim.go_home()
 	return sim
 
 

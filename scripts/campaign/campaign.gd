@@ -37,7 +37,7 @@ const DEPTH := 3
 const CAPITAL_DEPTH := 6
 const HOME_DEPTH := 2           ## 敵人攻破我方省份需要的次數
 const RECOVER := 6              ## 幾週沒人進攻，守方就收復一個階段
-const ACE_WINS := [0, 3, 7, 12] ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
+const ACE_WINS := [0, 0, 0, 0]  ## 累積打贏這麼多場，ACE 隊的第幾人歸隊；全是 0 = 開局就到齊
 const AWACS_COST := [600, 1500, 3200]      ## 預警機「天眼」：招募、升級
 ## 正規軍：每省各有陸海空兵力（0~5），玩家用預備隊增援、每週調動幾次；精英小隊則要駐紮在航程內才能出擊
 enum Force { LAND, SEA, AIR }
@@ -395,10 +395,10 @@ func attack_mission(i: int) -> Mission:
 	m.reserve = garrison[i] - m.cap
 	m.tier = foe.tier
 	m.skill = _skill(owner[i])
-	m.sam = 2 if p.capital else r.randi() % 2
-	m.aaa = 3 if p.capital else 1 + r.randi() % 2
+	m.sam = 3 if p.capital else 1 + r.randi() % 2
+	m.aaa = 3 if p.capital else 2 + r.randi() % 2
 	if p.landmark != "":
-		m.sam += 1
+		m.sam = mini(3, m.sam + 1)
 	m.shadows = _shadows_at(i, garrison[i])
 	m.stage = progress(i, nation)
 	m.allies = mini(8, 2 * support_from(Force.AIR, i))

@@ -4,9 +4,10 @@ extends RefCounted
 
 const ARENA := 8300.0
 const CEILING := 5500.0
-const TIME_LIMIT := 300.0
-const DEFEND_TIME := 150.0
-const ICBM_TIME := 180.0         ## 洲際飛彈倒數
+const TIME_LIMIT := 600.0
+const DEFEND_TIME := 240.0
+const ICBM_TIME := 300.0         ## 洲際飛彈倒數
+const AFTER_TIME := 300.0        ## 目標達成後最多再打幾秒
 const FRONT_DAMAGE := 0.22       ## 每架沒被纏住的敵機每秒對防線的傷害
 
 # 飛行模型（公尺、秒）。改這幾個數字就能調整能量感
@@ -43,21 +44,24 @@ const MISSILE_DAMAGE := 52.0     ## 滿血 100，兩發擊落
 const INGRESS := Vector3(5600, 1200, -2600)   ## 攻擊隊的側翼航點
 const AGM_DAMAGE := 50.0
 const AGM_RANGE := 2600.0
+const COVER_RANGE := 1100.0      ## 防空武器能掩護多遠的友軍
 const SAM_RANGE := 3800.0
 const AAA_RANGE := 1500.0
 
 ## 空中支援：轟炸機編隊沿目標投彈；遠程飛彈從戰場外齊射敵機
 enum Support { BOMB, MISSILES }
-const SUPPORT_DELAY := [9.0, 5.0]      ## 呼叫後幾秒抵達
+const SUPPORT_DELAY := [3.0, 5.0]      ## 呼叫後幾秒進場
 const AWACS_SKILL := 0.05       ## 預警機每一級給全隊的技術與閃避加成
 const AWACS_RANGE := 0.12       ## 每一級增加的飛彈射程
 const AIRSHIP_HP := 700.0
 const AIRSHIP_HEIGHT := 1900.0
 const AIRSHIP_WEAR := 2.2       ## 每架靠近的敵機每秒造成的損傷
 const SUPPORT_WAIT := 25.0             ## 兩次呼叫之間的間隔
-const BOMBS := 16
-const BOMB_RADIUS := 130.0
-const BOMB_DAMAGE := 60.0
+const BOMBS_EACH := 6
+const BOMB_LANE := 330.0
+const BOMBER_HEIGHT := 1000.0
+const BOMB_RADIUS := 170.0
+const BOMB_DAMAGE := 100.0
 const SALVO := 8
 
 enum Result { ONGOING, WIN, LOSE, DRAW }
@@ -158,9 +162,14 @@ var _rail_target: Fighter
 var support := 0               ## 剩餘的支援次數
 var support_cd := 0.0
 var _sent_home := false
+var salvo_marks: Array = []      ## 飛彈齊射鎖定的敵機，給介面標示
+var salvo_hits := 0
+var _salvo_left := 0
 var _inbound: Array[Dictionary] = []   ## 正在路上的支援
-var done := false              ## 機場已摧毀，正在返航
+var done := false              ## 任務目標已達成；空戰可以繼續，直到玩家返航或敵機清光
+var homebound := false         ## 已下令返航，準備結算
 var done_t := 0.0
+var home_t := 0.0
 var result := Result.ONGOING
 var failure := ""              ## 特殊的失敗原因，給結算畫面
 var squads: Array[Squad] = []
@@ -433,7 +442,7 @@ func incoming(f: Fighter) -> Missile:
 func can_order(order: Squad.Order, sq: Squad) -> bool:
 	if base_total() == 0 and order == Squad.Order.STRIKE:
 		return false
-	return result == Result.ONGOING and not done and sq != null and sq.team == 0 and sq.leader() != null \
+	return result == Result.ONGOING and not homebound and sq != null and sq.team == 0 and sq.leader() != null \
 		and (sq.order != order or (order == Squad.Order.STRIKE and sq.agm() == 0 and not sq.strafe))
 
 
@@ -582,7 +591,7 @@ func _agm_in_air(sq: Squad) -> bool:
 # ---------------------------------------------------------------- 空中支援
 
 func can_support(kind: Support) -> bool:
-	if result != Result.ONGOING or done or support <= 0 or support_cd > 0.0:
+	if result != Result.ONGOING or homebound or support <= 0 or support_cd > 0.0:
 		return false
 	return enemy_grounds() if kind == Support.BOMB else not team_flying(1).is_empty()
 
@@ -592,7 +601,9 @@ func call_support(kind: Support) -> bool:
 		return false
 	support -= 1
 	support_cd = SUPPORT_WAIT
-	_inbound.append({"kind": kind, "t": SUPPORT_DELAY[kind], "left": 0, "shown": false})
+	_inbound.append({"kind": kind, "t": SUPPORT_DELAY[kind], "left": 0})
+	if kind == Support.MISSILES:
+		salvo_marks = _salvo_targets()
 	_emit("support_call", null, {"kind": kind})
 	return true
 
@@ -606,7 +617,7 @@ func _bomb_spot() -> Vector3:
 			continue
 		var n := 0.0
 		for o in grounds:
-			if o.team == 1 and o.alive() and absf(o.pos.x - g.pos.x) < 700.0 and absf(o.pos.z - g.pos.z) < BOMB_RADIUS:
+			if o.team == 1 and o.alive() and absf(o.pos.x - g.pos.x) < BOMB_LANE + BOMB_RADIUS and absf(o.pos.z - g.pos.z) < 300.0:
 				n += 2.0 if o.key else 1.0
 		if n > best_n:
 			best_n = n
@@ -618,53 +629,106 @@ func _update_support(dt: float) -> void:
 	support_cd -= dt
 	for s in _inbound:
 		s.t -= dt
-		if s.kind == Support.MISSILES:
-			if s.t <= 0.0:
-				_salvo()
-				s.t = INF
+		if s.t > 0.0:
 			continue
-		if s.t <= 4.0 and not s.shown:         # 投彈前 4 秒轟炸機進入畫面，由西向東飛越
-			s.shown = true
-			s.at = _bomb_spot()
-			s.left = BOMBS
-			_emit("bomber_run", null, {"pos": s.at + Vector3(-2600, 900, 0), "to": s.at + Vector3(2600, 900, 0), "secs": 9.0})
-		if s.shown and s.t <= 0.0 and s.left > 0:
-			s.t = 0.16
-			var x: float = (BOMBS * 0.5 - s.left + 0.5) * 95.0
-			s.left -= 1
-			var at: Vector3 = s.at + Vector3(x, 0, rng.randf_range(-45, 45))
-			at.y = maxf(Terrain.height(at), 0.0) + 5.0
-			_emit("bomb", null, {"pos": at})
-			for g in grounds:
-				if g.team == 1 and g.alive() and Vector2(g.pos.x - at.x, g.pos.z - at.z).length() < BOMB_RADIUS:
-					_hit_ground(g, BOMB_DAMAGE, null)
-	_inbound = _inbound.filter(func(s: Dictionary) -> bool: return s.t != INF and (not s.shown or s.left > 0) if s.kind == Support.BOMB else s.t != INF)
+		if s.kind == Support.MISSILES:
+			_salvo()
+		else:
+			_send_bombers()
+	_inbound = _inbound.filter(func(s: Dictionary) -> bool: return s.t > 0.0)
+	for g in grounds:
+		if g.kind == "BOMBER" and g.alive():
+			_bomber(g, dt)
+
+
+## 三架轟炸機從我方那側飛進戰場，要一路飛到目標上空；途中會被防空火力和敵機攔截
+func _send_bombers() -> void:
+	var at := _bomb_spot()
+	for i in 3:
+		var g := Ground.make("BOMBER")
+		g.team = 0
+		var side := (i - 1) * BOMB_LANE     # 三架並排，各炸一條
+		g.goal = Vector3(at.x + side, 0, at.z)
+		g.pos = Vector3(at.x + side, BOMBER_HEIGHT + absf(i - 1) * -40.0, at.z + 7200.0 + absf(i - 1) * 220.0)
+		g.home = g.pos
+		g.burst = BOMBS_EACH
+		g.moving = true
+		g.heading = Vector3(g.goal.x - g.pos.x, 0, g.goal.z - g.pos.z).normalized()
+		grounds.append(g)
+		_emit("unit_spawn", null, {"ground": g})
+	_emit("bombers_in", null)
+
+
+func bombers() -> Array:
+	return grounds.filter(func(g: Ground) -> bool: return g.kind == "BOMBER" and g.alive())
+
+
+func _bomber(g: Ground, dt: float) -> void:
+	g.pos += g.heading * g.speed * dt
+	for f in fighters:                # 敵機靠近就會開火，附近有我方護航時傷害減半
+		if f.team == 1 and f.flying() and f.pos.distance_squared_to(g.pos) < 1690000.0:
+			g.hp -= dt * (2.0 if f.npc else 5.0) * (0.5 if f.threat else 1.0)
+	for o in grounds:
+		if o.team == 1 and o.weapon == "AAA" and o.alive() and Vector2(o.pos.x - g.pos.x, o.pos.z - g.pos.z).length() < AAA_RANGE:
+			g.hp -= dt * 7.0
+			if rng.randf() < dt * 4.0:
+				_emit("flak", null, {"pos": g.pos + Vector3(rng.randf_range(-60, 60), rng.randf_range(-40, 40), rng.randf_range(-60, 60))})
+	if g.hp <= 0.0:
+		_emit("bomber_down", null, {"pos": g.pos})
+		return
+	var left := (g.goal - g.pos).dot(g.heading)
+	if g.burst > 0 and left < (BOMBS_EACH * 0.5 - (BOMBS_EACH - g.burst)) * 85.0 + 40.0:
+		g.burst -= 1
+		var at := g.pos + Vector3(rng.randf_range(-35, 35), 0, 0)
+		at.y = maxf(Terrain.height(at), 0.0) + 5.0
+		_emit("bomb", null, {"pos": at})
+		for o in grounds:
+			if o.team == 1 and o.alive() and Vector2(o.pos.x - at.x, o.pos.z - at.z).length() < BOMB_RADIUS:
+				_hit_ground(o, BOMB_DAMAGE, null)
+	if left < -5000.0:
+		g.gone = true
 
 
 ## 遠程飛彈齊射：分散打不同的敵機
-func _salvo() -> void:
+func _salvo_targets() -> Array:
 	var foes := team_flying(1)
-	if foes.is_empty():
+	foes.sort_custom(func(a: Fighter, b: Fighter) -> bool: return a.hp < b.hp)
+	return foes.slice(0, SALVO / 2)
+
+
+## 每架鎖定的敵機兩枚，從我方這側同一個方向齊飛過來
+func _salvo() -> void:
+	var marks := salvo_marks.filter(func(f: Fighter) -> bool: return f.flying())
+	if marks.is_empty():
+		marks = _salvo_targets()
+	if marks.is_empty():
 		return
+	salvo_marks = marks
+	salvo_hits = 0
+	var mid := Vector3.ZERO
+	for f: Fighter in marks:
+		mid += f.pos / marks.size()
 	for i in SALVO:
-		var t: Fighter = foes[i % foes.size()]
+		var t: Fighter = marks[i % marks.size()]
 		var m := Missile.new()
 		_mid += 1
 		m.id = _mid
 		m.team = 0
 		m.target = t
-		m.pos = t.pos + Vector3((i - SALVO * 0.5) * 120.0, 700.0, 2600.0)
+		m.salvo = true
+		m.pos = mid + Vector3((i - SALVO * 0.5) * 90.0, 500.0 + absf(i - SALVO * 0.5) * 25.0, 3000.0)
 		m.prev_pos = m.pos
 		m.dir = m.pos.direction_to(t.pos)
-		m.speed = 800.0
+		m.speed = 700.0
 		missiles.append(m)
-	_emit("salvo", null, {"pos": foes[0].pos})
+	_salvo_left = SALVO
+	_emit("salvo", null, {"missile": missiles[-SALVO / 2], "count": SALVO})
 
 
 # ---------------------------------------------------------------- 機場
 
 func _update_base(dt: float) -> void:
-	if done and not _sent_home:       # 任務完成，正規軍也收兵
+	if homebound and not _sent_home:       # 任務完成，正規軍也收兵
 		_sent_home = true
 		for f in fighters:
 			if f.npc:
@@ -689,6 +753,8 @@ func _update_base(dt: float) -> void:
 			continue
 		if g.kind == "AIRSHIP":
 			_airship(g, dt)
+			continue
+		if g.kind == "BOMBER":        # 由空中支援那邊推進
 			continue
 		if g.moving or g.kind in ["HELI", "DRONE"]:
 			_move_ground(g, dt)
@@ -836,7 +902,7 @@ func _ground_fire(g: Ground, dt: float) -> void:
 	if best == null:
 		return
 	_emit("shell", null, {"pos": g.pos + Vector3.UP * 4.0, "to": best.pos})
-	if rng.randf() < (0.4 if g.team == 0 else 0.75):      # 沒有空中支援，我方戰車打不過
+	if rng.randf() < (0.42 if g.team == 0 else 0.6):      # 沒有空中支援，我方戰車打不過
 		_hit_ground(best, 9.0, null)
 
 
@@ -871,6 +937,25 @@ func _railgun(g: Ground, dt: float) -> void:
 	_emit("rail_charge", _rail_target, {"pos": g.pos})
 
 
+## 目標附近還活著的防空武器，攔下對地飛彈的機率
+func _cover(at: Ground) -> float:
+	var miss := 1.0
+	for o in grounds:
+		if o.team == 1 and o.weapon != "" and o.alive() and o.pos.distance_to(at.pos) < COVER_RANGE:
+			miss *= 1.0 - (0.16 if o.weapon == "AAA" else 0.1)
+	return minf(1.0 - miss, 0.5)
+
+
+## 被防空火力逼得放棄這次進場，繞一圈再來
+func _driven_off(f: Fighter) -> void:
+	if f.state != Fighter.State.STRIKE or f.egress_t > 0.0 or f.shy_t > 0.0:
+		return
+	f.egress_t = 3.0
+	f.shy_t = 14.0
+	f.jink = f.basis.x * (1.0 if rng.randf() < 0.5 else -1.0)
+	_emit("driven_off", f)
+
+
 func _flak(g: Ground, dt: float) -> void:
 	g.cd -= dt
 	if g.cd > 0.0:
@@ -884,10 +969,30 @@ func _flak(g: Ground, dt: float) -> void:
 			if d < best_d and f.pos.y > g.pos.y + 100.0:
 				best_d = d
 				best = f
-	if best == null:
+	var bomber: Ground                # 轟炸機又大又慢，防空飛彈優先打它
+	if g.weapon == "SAM":
+		for o in grounds:
+			if o.kind == "BOMBER" and o.alive() and o.pos.distance_to(g.pos) < reach:
+				bomber = o
+				break
+	if bomber:
+		g.cd = 7.0
+		var b := Missile.new()
+		_mid += 1
+		b.id = _mid
+		b.team = 1
+		b.ground = bomber
+		b.life = 14.0
+		b.pos = g.pos + Vector3.UP * 8.0
+		b.prev_pos = b.pos
+		b.dir = b.pos.direction_to(bomber.pos)
+		b.speed = 400.0
+		missiles.append(b)
+		_emit("sam", null, {"pos": b.pos})
+	elif best == null:
 		g.cd = 0.5
 	elif g.weapon == "SAM":
-		g.cd = 13.0
+		g.cd = 9.0
 		var m := Missile.new()
 		_mid += 1
 		m.id = _mid
@@ -936,6 +1041,17 @@ func _finish() -> void:
 		return
 	done = true
 	_emit("base_down", _any_ally(null))
+	for sq in squads:                 # 對地任務結束，剩下的時間打空戰
+		if sq.team == 0 and sq.leader() and sq.order in [Squad.Order.STRIKE, Squad.Order.ESCORT]:
+			_assign(sq, Squad.Order.AIR)
+
+
+## 目標達成後，玩家決定收兵
+func go_home() -> void:
+	if not done or homebound:
+		return
+	homebound = true
+	_emit("homebound", _any_ally(null))
 	for sq in squads:
 		if sq.team == 0 and sq.leader():
 			_assign(sq, Squad.Order.WITHDRAW)
@@ -953,8 +1069,10 @@ func _pick_ground(f: Fighter) -> Ground:
 			s -= 500.0
 		elif g.weapon == "SAM":
 			s -= 450.0 if f.slot % 2 == 0 else 0.0
-		elif not g.key:
+		elif not g.key and g.weapon == "":
 			s += 700.0
+		elif not g.key:                # 防空砲會攔截飛彈，先清掉一部分
+			s += 100.0 if f.slot % 2 == 1 else 500.0
 		if g.moving:                  # 先攔最接近目的地的
 			s += minf(Vector2(g.goal.x - g.pos.x, g.goal.z - g.pos.z).length() * 0.25, 1200.0)
 		for a in f.squad.members:
@@ -988,6 +1106,11 @@ func step(dt: float) -> void:
 	_update_bullets(dt)
 	for m in missiles:
 		_update_missile(m, dt)
+	if _salvo_left > 0:
+		_salvo_left = missiles.filter(func(m: Missile) -> bool: return m.salvo and not m.dead and m.target != null).size()
+		if _salvo_left == 0:
+			salvo_marks = []
+			_emit("salvo_end", null, {"kills": salvo_hits})
 	missiles = missiles.filter(func(m: Missile) -> bool: return not m.dead)
 	_check_end()
 
@@ -1559,6 +1682,7 @@ func _wind_move(f: Fighter) -> void:
 ## ACE 隊邊飛邊補飛彈；飛彈逼近時側閃讓它落空
 func _wind(f: Fighter, dt: float) -> void:
 	f.stagger_t -= dt
+	f.shy_t -= dt
 	f.stress = 0.0
 	f.rearm_t += dt
 	if f.rearm_t > (PRIME_REARM if f.prime else WIND_REARM):
@@ -1570,6 +1694,8 @@ func _wind(f: Fighter, dt: float) -> void:
 			if m.owner and m.owner.drift and rng.randf() < (0.15 if f.prime else 0.7):
 				_stagger(f, m.owner)
 			_slip(f, m)
+			if m.owner == null:       # 地面發射的防空飛彈：閃得掉，但得放棄這次進場
+				_driven_off(f)
 
 
 ## 側閃，讓飛彈從旁邊飛過去
@@ -1968,6 +2094,12 @@ func _update_missile(m: Missile, dt: float) -> void:
 		m.dead = true
 		return
 	if m.ground:
+		if m.ground.team == 1 and not m.checked and m.pos.distance_to(m.ground.pos) < 900.0:
+			m.checked = true
+			if rng.randf() < _cover(m.ground):      # 防空火網把對地飛彈打下來
+				m.dead = true
+				_emit("intercept", m.owner, {"pos": m.pos})
+				return
 		if m.ground.gone:
 			m.ground = null
 			m.dead = true
@@ -1999,7 +2131,9 @@ func _update_missile(m: Missile, dt: float) -> void:
 	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 18.0:
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})
-		_damage(m.target, MISSILE_DAMAGE, m.owner, true)
+		var struck := m.target
+		_damage(struck, MISSILE_DAMAGE, m.owner, true)
+		salvo_hits += int(m.salvo and not struck.flying())
 
 
 func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
@@ -2008,6 +2142,8 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 	if t.wind:
 		if by and by.drift and rng.randf() < (0.02 if t.prime else 0.15):
 			_stagger(t, by)
+		elif by == null and rng.randf() < 0.1:      # 防空砲打不下 ACE，但逼得他拉開
+			_driven_off(t)
 		return
 	if t.tired_t > 0.0 and by and by.prime:
 		amount *= 2.5                 # 露出破綻時，ACE1 一擊就能分出勝負
@@ -2088,13 +2224,22 @@ func _check_end() -> void:
 				loose += 1
 		if time > 20.0:
 			front = maxf(0.0, front - loose * FRONT_DAMAGE / 60.0 / (1.0 + 0.25 * mission.fortify))
+		if base_left() == 0 and team_flying(1).size() <= mission.cap:      # 剩四分之一就潰退，追不追隨你
+			for e in team_flying(1):
+				e.state = Fighter.State.RETREAT
 		if team_flying(0).is_empty() or front <= 0.0:
 			result = Result.LOSE
-		elif base_left() == 0 and team_flying(1).size() <= mission.cap or time > DEFEND_TIME and base_left() == 0 or time > DEFEND_TIME + 60.0:
+		elif base_left() == 0 and team_flying(1).is_empty() or time > DEFEND_TIME and base_left() == 0 or time > DEFEND_TIME + 60.0:
 			result = Result.WIN
 	elif done:
 		done_t += 1.0 / 60.0
-		if team_flying(0).is_empty() or done_t > 16.0:
+		var clear := team_flying(1).is_empty() and squads.all(func(q: Squad) -> bool: return q.launch_at < 0.0 or not runway_ok())
+		if not homebound and (clear or done_t > AFTER_TIME):      # 天上清空了，或打太久，自動返航
+			go_home()
+			done_t = 0.0
+		elif homebound:
+			home_t += 1.0 / 60.0
+		if team_flying(0).is_empty() or home_t > 10.0:
 			result = Result.WIN
 	elif team_flying(0).is_empty():
 		result = Result.LOSE

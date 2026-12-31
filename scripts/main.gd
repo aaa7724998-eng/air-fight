@@ -237,29 +237,27 @@ func _absent() -> String:
 ## 作戰計劃：看敵情、分配任務、決定打不打
 func _show_briefing() -> void:
 	var v := _open_panel(0.72)
-	v.add_theme_constant_override("separation", 12)
+	var tight := _lineup().size() > 3       # 小隊多時縮排版，才放得進一個畫面
+	v.add_theme_constant_override("separation", 4 if tight else 12)
 	var step := "（第 %d/%d 階段）" % [mission.stage + 1, campaign.depth(target)] if campaign and not mission.defend else ""
-	_label(v, "%s：%s%s" % [mission.base_name, mission.title(), step], 44)
-	_label(v, mission.help(), 23, WARN_TEXT)
+	_label(v, "%s：%s%s" % [mission.base_name, mission.title(), step], 34 if tight else 44)
+	_label(v, mission.help(), 20 if tight else 23, WARN_TEXT)
 	var tier: String = Mission.TIERS[mission.tier][0]
 	if mission.defend:
 		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住，防線歸零就失守" % [mission.foe, mission.cap, tier, mission.pilots(),
-			BattleSim.DEFEND_TIME], 24, Color(0.8, 0.88, 0.94))
+			BattleSim.DEFEND_TIME], 20 if tight else 24, Color(0.8, 0.88, 0.94))
 	else:
 		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
-			mission.pilots(), mission.sam, mission.aaa], 24, Color(0.8, 0.88, 0.94))
+			mission.pilots(), mission.sam, mission.aaa], 20 if tight else 24, Color(0.8, 0.88, 0.94))
 	if not mission.shadows.is_empty():
 		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 實力僅次於燕子" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
-	if mission.reserve > 0 and mission.kind not in [Theater.Kind.AIRFIELD, Theater.Kind.FLEET]:
+	if not tight and mission.reserve > 0 and mission.kind not in [Theater.Kind.AIRFIELD, Theater.Kind.FLEET]:
 		_label(v, "敵方增援會從戰場外陸續趕到", 21, Color(1, 1, 1, 0.6))
-	var tight := _lineup().size() > 3       # 小隊多時省略說明文字，才放得進一個畫面
-	if tight:
-		v.add_theme_constant_override("separation", 6)
 	for i in _lineup():
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
 		h.add_theme_constant_override("separation", 10)
-		_label(h, BattleSim.ALLY_FLIGHTS[i], 32, Hud.ALLY, 84)
+		_label(h, BattleSim.ALLY_FLIGHTS[i], 25 if tight else 32, Hud.ALLY, 84)
 		var col := VBoxContainer.new()
 		col.custom_minimum_size.x = 500
 		col.add_theme_constant_override("separation", 0)
@@ -278,26 +276,36 @@ func _show_briefing() -> void:
 					return            # 最多四隊同時出擊，要先讓別隊留守
 				roles[i] = d[1]
 				_show_briefing(), roles[i] == d[1])
-			b.custom_minimum_size = Vector2(142, 48 if tight else 66)
-			b.add_theme_font_size_override("font_size", 25)
+			b.custom_minimum_size = Vector2(142, 44 if tight else 66)
+			b.add_theme_font_size_override("font_size", 21 if tight else 25)
 			b.name = "Role_%d_%d" % [i, d[1]]
 			var grounded := campaign != null and not campaign.ready(i, mission.place)
 			b.disabled = d[1] != Squad.Order.NONE and (grounded or d[1] == Squad.Order.STRIKE and not mission.has_targets() or mission.defend and d[1] == Squad.Order.ESCORT)
 			if b.disabled:
 				b.modulate.a = 0.35
+	var notes := []
 	if tight:
-		_label(v, "一場最多 %d 隊精英出擊，要換隊請先讓別隊留守" % BattleSim.MAX_SORTIE, 19, Color(1, 1, 1, 0.6))
-	if _absent() != "":
-		_label(v, "無法出擊：" + _absent(), 19, Color(Hud.FOE, 0.9))
+		notes.append("一場最多 %d 隊出擊" % BattleSim.MAX_SORTIE)
 	if mission.airship > 0:
-		_label(v, "空中戰艦 蒼穹號 %d 級隨隊出擊" % mission.airship, 21, Hud.GOOD)
+		notes.append("空中戰艦蒼穹號 %d 級隨隊" % mission.airship)
+	if mission.awacs > 0:
+		notes.append("預警機天眼 %d 級" % mission.awacs)
+	notes.append("空中支援 %d 次" % mission.support)
 	if mission.allies + mission.foes > 0:
-		_label(v, "正規軍　我方戰機 %d　敵方戰機 %d%s%s" % [mission.allies, mission.foes, "　我方戰車 %d" % mission.tanks if mission.kind == Theater.Kind.PUSH else "",
-			"　陸軍讓防線更堅固" if mission.fortify > 0 else ("　艦隊先行砲擊" if mission.fleet > 0 and not mission.defend else "")], 21, Color(0.8, 0.88, 0.94))
-	_label(v, "空中支援 %d 次（轟炸或飛彈齊射）%s" % [mission.support, "　預警機 天眼 %d 級：全隊技術、閃避、飛彈射程提升" % mission.awacs if mission.awacs > 0 else ""], 21, Color(0.8, 0.88, 0.94))
+		notes.append("正規戰機 我方 %d、敵方 %d" % [mission.allies, mission.foes])
+	if mission.kind == Theater.Kind.PUSH:
+		notes.append("我方戰車 %d" % mission.tanks)
+	if mission.fortify > 0:
+		notes.append("陸軍加固防線")
+	elif mission.fleet > 0 and not mission.defend:
+		notes.append("艦隊先行砲擊")
+	_label(v, "　".join(notes), 20, Color(0.8, 0.88, 0.94))
+	if _absent() != "":
+		_label(v, "無法出擊：" + _absent(), 18, Color(Hud.FOE, 0.9))
 	var going := roles.any(func(o: int) -> bool: return o != Squad.Order.NONE)
 	var p := mission.predict(roles)
-	_label(v, "軍力　我方 %d　對　敵方 %d" % [mission.our_power(roles), mission.enemy_power()], 26)
+	if not tight:
+		_label(v, "軍力　我方 %d　對　敵方 %d" % [mission.our_power(roles), mission.enemy_power()], 26)
 	var verdict := "沒有小隊出擊"
 	if going and Squad.Order.STRIKE not in roles and not mission.defend:
 		verdict = "沒有小隊對地攻擊，任務幾乎不可能達成"
@@ -305,6 +313,7 @@ func _show_briefing() -> void:
 		verdict = "預估成功率 %s　預估損失約 %.0f 架" % ["不到 5%" if p < 0.05 else "約 %d%%" % mini(95, roundi(p * 20.0) * 5), mission.predict_loss(roles)]
 	_label(v, verdict, 30, Hud.GOOD if p > 0.65 else (WARN_TEXT if p > 0.35 else Hud.FOE))
 	var foot := _row(v)
+	foot.add_theme_constant_override("separation", 24)
 	if campaign:
 		_button(foot, "返回地圖", _show_map.bind(campaign), false)
 	else:
@@ -316,6 +325,9 @@ func _show_briefing() -> void:
 		_new_battle()
 		_close_panel())
 	go.disabled = not going
+	if tight:
+		for c: Button in foot.get_children():
+			c.custom_minimum_size.y = 64
 
 
 const WARN_TEXT := Color("ffc44d")

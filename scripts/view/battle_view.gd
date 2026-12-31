@@ -348,16 +348,16 @@ func handle(e: Dictionary) -> void:
 			_loose.append(beam)
 		"bomb":
 			_explode(e.pos, 1.1)
-		"bomber_run":
-			sfx.play_at("launch", e.to, cam.global_position, 4.0)
-			for i in 3:
-				var n := MeshInstance3D.new()
-				n.mesh = UnitMesh.mesh("BOMBER")
-				n.scale = Vector3.ONE * 1.2
-				n.basis = Basis.looking_at(e.pos.direction_to(e.to)).scaled(n.scale)
-				add_child(n)
-				var back := Vector3(-absf(i - 1) * 190.0, absf(i - 1) * 25.0, (i - 1) * 230.0)
-				_fx.append({"kind": "flyby", "node": n, "pos": e.pos + back, "vel": (e.to - e.pos) / e.secs, "t": 0.0, "life": e.secs, "trail": _ribbon(5.0, Color(1, 1, 1, 0.45), 2.0)})
+		"unit_spawn":
+			var n := Node3D.new()
+			n.position = e.ground.pos - Vector3.UP * 6.0
+			UnitMesh.build(n, e.ground)
+			add_child(n)
+			_sites[e.ground] = n
+		"flak", "intercept":
+			_add_ball(e.pos, Vector3.ZERO, Color(0.12, 0.115, 0.11), 34.0, 1.4, 1.0, false)
+		"bomber_down", "airship_down":
+			_explode(e.pos, 2.2)
 		"breach":
 			_explode(e.pos, 1.2)
 		"icbm":
