@@ -9,11 +9,12 @@ const TOWER := "高塔"
 const RULES := {
 	"start": [2, 0.0, 8.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
 	"saved": [4, 0.0, 9.0], "tailed": [1, 16.0, 2.5], "missile_in": [1, 14.0, 1.5], "hit": [2, 8.0, 3.0],
-	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_attack": [5, 0.0, 5.0], "ack_support": [5, 0.0, 5.0],
+	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_air": [5, 0.0, 5.0], "ack_strike": [5, 0.0, 5.0], "ack_escort": [5, 0.0, 5.0],
 	"ack_withdraw": [5, 0.0, 6.0], "refuse_support": [5, 0.0, 6.0], "refuse_withdraw": [5, 0.0, 6.0],
-	"supported": [3, 0.0, 7.0], "order_done": [4, 0.0, 8.0], "take_lead": [6, 0.0, 9.0],
+	"rifle": [3, 6.0, 1.8], "ground_down": [4, 0.0, 4.0], "base_down": [6, 0.0, 9.0], "no_agm": [4, 0.0, 8.0],
+	"sam": [2, 12.0, 1.8], "take_lead": [6, 0.0, 9.0],
 	"lead_cover": [3, 8.0, 3.0], "lead_home": [4, 0.0, 5.0], "ack_retreat": [3, 0.0, 6.0],
-	 "withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
+	"withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
 	"eject": [6, 0.0, 9.0], "kia": [6, 0.0, 9.0], "ally_eject": [5, 0.0, 12.0], "ally_kia": [5, 0.0, 14.0],
 	"alone": [4, 0.0, 14.0], "last_enemy": [2, 0.0, 6.0], "win": [7, 0.0, 30.0], "draw": [7, 0.0, 30.0],
 	"guns": [2, 9.0, 1.2], "low_energy": [0, 30.0, 2.0],
@@ -37,16 +38,27 @@ func _init(battle: BattleSim) -> void:
 func handle(e: Dictionary) -> void:
 	var type: String = e.type
 	if type == "order":
-		var text: String = ["", "%s，攻擊%s隊！" % [e.squad, e.group], "%s，去支援%s！" % [e.squad, e.group],
-			"%s全隊，脫離戰區！" % e.squad][e.order]
+		var text: String = ["", "%s，纏住敵機！" % e.squad, "%s，去打機場！" % e.squad, "%s，掩護%s！" % [e.squad, e.group],
+			"%s全隊，撤退！" % e.squad][e.order]
 		_push(TOWER, "", "tower", text, 8, 4.0, 0.0)
 		return
 	if type == "start":
 		for sq in sim.squads:      # 每個小隊的隊長報到
-			if sq.team == 0 and sq.index < 2:
+			if sq.team == 0:
 				_say("start", sq.members[0], e)
 		return
+	if type == "reinforce":
+		_push(TOWER, "", "tower", "注意，%s隊從機場起飛！" % e.group, 5, 6.0, 0.0)
+	elif type == "runway_down":
+		_push(TOWER, "", "tower", "確認跑道癱瘓，敵方增援上不來了。", 5, 8.0, 0.0)
+	elif type == "base_down":
+		_push(TOWER, "", "tower", "任務完成。全隊返航，辛苦了。", 5, 9.0, 1.0)
+	if type == "withdrawn" and sim.done:
+		return
 	if type == "lose":
+		if sim.fighters.any(func(f: Fighter) -> bool: return f.fate == Fighter.Fate.WITHDRAWN):
+			_push(TOWER, "", "tower", "全隊已脫離，任務中止。人回來就好。", 7, 30.0, 0.0)
+			return
 		_push(TOWER, "", "tower", "……全隊請回答。任何人，請回答。", 7, 30.0, 2.0)
 		return
 	if type in ["eject", "kia"]:   # 離開的人不會再說原本排隊中的話

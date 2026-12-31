@@ -4,7 +4,11 @@ extends RefCounted
 
 ## [中心 xz, 半徑, 高度, 種子]
 const ISLANDS := [[Vector2(-2300, -1300), 2400.0, 700.0, 3], [Vector2(3900, 1900), 1700.0, 480.0, 8],
-	[Vector2(1300, -6000), 2900.0, 950.0, 14], [Vector2(-6200, 4000), 2200.0, 620.0, 21]]
+	[Vector2(1300, -6000), 2900.0, 420.0, 14], [Vector2(-6200, 4000), 2200.0, 620.0, 21]]
+
+## 敵方機場，位在第 3 座島中央的平地
+const BASE := Vector3(1300, 45, -6000)
+const BASE_ISLAND := 2
 
 static var _noise: Array[FastNoiseLite] = []
 static var _coast: Array[PackedVector2Array] = []
@@ -30,7 +34,10 @@ static func island_height(i: int, x: float, z: float) -> float:
 		return -18.0
 	var n := _noise[i]
 	var fall := clampf(1.0 - len * (1.0 + 0.25 * n.get_noise_2d(x * 0.5, 999.0)), 0.0, 1.0)
-	return fall * fall * (3.0 - 2.0 * fall) * (0.75 + 0.5 * n.get_noise_2d(x, z)) * ISLANDS[i][2] - 18.0
+	var h: float = fall * fall * (3.0 - 2.0 * fall) * (0.75 + 0.5 * n.get_noise_2d(x, z)) * ISLANDS[i][2] - 18.0
+	if i == BASE_ISLAND:
+		h = lerpf(BASE.y, h, smoothstep(0.32, 0.5, len))
+	return h
 
 
 static func height(p: Vector3) -> float:

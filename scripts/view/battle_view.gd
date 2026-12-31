@@ -24,6 +24,8 @@ var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
 var _gun_t := 0.0
 var _clock := 0.0
+var _sites := {}               ## Ground -> Node3D
+var _burn_t := 0.0
 
 
 ## 顏色跟著個性走，任何小隊都看得出誰是菜鳥、誰是狂人
@@ -85,7 +87,76 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		_planes[f] = pivot
 		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
 		_smoke[f] = null
+	_build_base()
 	rig = CameraRig.new(sim, cam, self)
+
+
+func _block(parent: Node3D, sz: Vector3, at: Vector3, c: Color) -> void:
+	var mi := MeshInstance3D.new()
+	var b := BoxMesh.new()
+	b.size = sz
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 1.0
+	b.material = m
+	mi.mesh = b
+	mi.position = at
+	parent.add_child(mi)
+
+
+func _build_base() -> void:
+	var grey := Color(0.62, 0.63, 0.62)
+	for g in sim.grounds:
+		var n := Node3D.new()
+		n.position = Vector3(g.pos.x, Terrain.BASE.y, g.pos.z)
+		add_child(n)
+		_sites[g] = n
+		match g.kind:
+			"RUNWAY":
+				_block(n, Vector3(1250, 3, 70), Vector3(0, 1, 0), Color(0.17, 0.18, 0.2))
+				_block(n, Vector3(900, 2.4, 40), Vector3(0, 1, 105), Color(0.24, 0.25, 0.26))
+				for i in 13:
+					_block(n, Vector3(46, 1, 4), Vector3((i - 6) * 92.0, 3.0, 0), Color(0.9, 0.9, 0.86))
+			"HANGAR":
+				for i in 3:
+					_block(n, Vector3(46, 24, 60), Vector3((i - 1) * 56.0, 12, 0), grey)
+					_block(n, Vector3(38, 6, 60), Vector3((i - 1) * 56.0, 26, 0), Color(0.36, 0.42, 0.46))
+			"TOWER":
+				_block(n, Vector3(50, 14, 34), Vector3(0, 7, 14), grey)
+				_block(n, Vector3(13, 62, 13), Vector3(0, 31, 0), Color(0.8, 0.8, 0.77))
+				_block(n, Vector3(26, 11, 26), Vector3(0, 66, 0), Color(0.12, 0.22, 0.28))
+			"FUEL":
+				for i in 4:
+					var mi := MeshInstance3D.new()
+					var c := CylinderMesh.new()
+					c.top_radius = 17.0
+					c.bottom_radius = 17.0
+					c.height = 24.0
+					c.radial_segments = 14
+					var m := StandardMaterial3D.new()
+					m.albedo_color = Color(0.86, 0.85, 0.8)
+					c.material = m
+					mi.mesh = c
+					mi.position = Vector3((i % 2) * 44.0 - 22.0, 12, (i / 2) * 44.0 - 22.0)
+					n.add_child(mi)
+			_:
+				_block(n, Vector3(26, 8, 26), Vector3(0, 4, 0), Color(0.3, 0.33, 0.22))
+				for i in 2:
+					_block(n, Vector3(4, 26 if g.kind == "SAM" else 16, 4), Vector3(i * 10.0 - 5.0, 18, 0), Color(0.75, 0.75, 0.7))
+
+
+## 摧毀後燻黑壓扁，持續冒煙
+func _wreck_site(g: Ground) -> void:
+	for mi: MeshInstance3D in _sites[g].get_children():
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.07, 0.065, 0.06)
+		mi.material_override = m
+	if g.kind == "RUNWAY":
+		for i in 4:
+			_explode(g.pos + Vector3((i - 1.5) * 260.0, 10, 0), 0.7)
+	else:
+		_sites[g].scale.y = 0.45
+	_explode(g.pos + Vector3.UP * 20.0, 2.2 if g.kind == "FUEL" else 1.5)
 
 
 func _ribbon(width: float, color: Color, fade: float, grow := 0.0) -> Ribbon:
@@ -119,7 +190,15 @@ func handle(e: Dictionary) -> void:
 	match e.type:
 		"launch":
 			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
-		"missile_in":
+		"rifle":
+			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
+		"ground_down":
+			_wreck_site(e.ground)
+		"ground_hit":
+			_add_ball(e.pos, Vector3.UP * 20.0, Color(1.0, 0.7, 0.35), randf_range(10, 18), 0.25, 1.5, false)
+		"missile_in", "sam":
+			if e.type == "sam":
+				sfx.play_at("launch", e.pos, cam.global_position, 0.0)
 			if e.who == rig.subject and e.who.team == 0:
 				sfx.play("alarm", -12.0)
 		"boom":
@@ -246,6 +325,13 @@ func render(dt: float, real: float, a: float) -> void:
 			_smoke[f] = _ribbon(4.0, Color(0.12, 0.12, 0.12, 0.7), 2.4, 16.0)
 		if _smoke[f]:
 			_smoke[f].advance(node.transform * Vector3(0, 0, 15), dt, eye)
+	_burn_t -= dt
+	if _burn_t <= 0.0:
+		_burn_t = 0.8
+		for g: Ground in _sites:
+			if not g.alive():
+				_add_ball(g.pos + Vector3(randf_range(-15, 15), 15, randf_range(-15, 15)), Vector3(18, 60, 6), Color(0.09, 0.085, 0.085),
+					170.0 if g.kind != "SAM" and g.kind != "AAA" else 80.0, 5.5, 1.0, false)
 	_update_missiles(dt, a, eye)
 	_loose = _loose.filter(func(r: Ribbon) -> bool:
 		if r.advance(Vector3.ZERO, dt, eye):

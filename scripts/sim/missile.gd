@@ -2,7 +2,9 @@ class_name Missile
 extends RefCounted
 
 var id := 0
-var owner: Fighter
+var owner: Fighter       ## 防空陣地發射的為 null
+var team := 0
+var ground: Ground       ## 對地飛彈的目標
 var target: Fighter      ## null 代表已失去目標
 var pos := Vector3.ZERO
 var prev_pos := Vector3.ZERO

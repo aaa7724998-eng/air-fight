@@ -1,7 +1,7 @@
 extends SceneTree
 ## 用真實輸入事件操作遊戲並截圖： godot -s tests/capture.gd -- <輸出資料夾> <種子> <情境>
-## 情境： orders = 下三種指令；full = 快轉打完整場到結算再重來；
-##       cams = 每種鏡位與座艙轉頭；crowd = 每方三個小隊，檢查介面擠不擠
+## 情境： orders = 作戰計劃與戰鬥中改派任務；full = 快轉打完整場到結算；
+##       cams = 每種鏡位與座艙轉頭；crowd = 三隊出擊對上強敵，檢查介面擠不擠
 
 var main: Node3D
 var out := ""
@@ -12,7 +12,7 @@ func _initialize() -> void:
 	seed(int(a[1]))
 	main = load("res://main.tscn").instantiate()
 	main.battle_seed = int(a[1])
-	main.flights = 3 if a[2] == "crowd" else 2
+	main.level = 2 if a[2] == "crowd" else (0 if a[2] == "full" else 1)
 	root.add_child(main)
 	_run(a[2])
 
@@ -67,6 +67,13 @@ func _press(text: String) -> void:
 	await _tap(b.get_global_rect().get_center())
 
 
+func _role(i: int, order: int) -> Vector2:
+	for b in root.find_children("Role_%d_%d*" % [i, order], "Button", true, false):
+		if not b.is_queued_for_deletion():
+			return b.get_global_rect().get_center()
+	return Vector2.ZERO
+
+
 func _check(ok: bool, what: String) -> void:
 	print("PASS " if ok else "FAIL ", what)
 
@@ -75,7 +82,27 @@ func _run(scenario: String) -> void:
 	await _frames(4)
 	if scenario == "orders":
 		await _shot("1_briefing")
-	await _press("出擊")
+		var before: float = main.mission.predict(main.roles)
+		await _tap(_role(2, Squad.Order.ESCORT))
+		await _frames(2)
+		_check(main.roles[2] == Squad.Order.ESCORT and main.mission.predict(main.roles) > before, "加派小隊會提高預估成功率")
+		await _tap(_role(0, Squad.Order.NONE))
+		await _tap(_role(1, Squad.Order.NONE))
+		await _tap(_role(2, Squad.Order.NONE))
+		await _frames(2)
+		_check(_find(root, "執行計劃").disabled, "沒人出擊時不能執行")
+		var old: Mission = main.mission
+		main.battle_seed += 1
+		await _press("放棄，換下一個目標")
+		await _frames(2)
+		_check(main.mission != old and main.sim.time < 0.1, "可以放棄並換目標")
+		await _tap(_role(0, Squad.Order.AIR))
+		await _tap(_role(1, Squad.Order.STRIKE))
+		await _frames(2)
+		await _shot("1_plan")
+	elif scenario != "full":
+		main.roles = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.ESCORT if scenario == "crowd" else Squad.Order.NONE]
+	await _press("執行計劃")
 	await _frames(3)
 	_check(main.hud.visible, "出擊後顯示介面")
 	if scenario == "orders":
@@ -86,36 +113,36 @@ func _run(scenario: String) -> void:
 		await _frames(3)
 		var hud: Hud = main.hud
 		var sim: BattleSim = main.sim
+		_check(sim.squads[0].order == Squad.Order.AIR and sim.squads[1].order == Squad.Order.STRIKE and sim.squads[1].agm() > 0, "任務與掛載照計劃")
 		await _tap(hud._rows[sim.squads[1]].position + Vector2(20, 10))
 		_check(hud.sel == sim.squads[1] and main.view.rig.follow == null, "點隊名選小隊，不鎖鏡頭")
 		await _tap(hud._btns[0].get_center())
-		_check(hud.pending == 0, "點攻擊進入選目標")
-		await _frames(8)
-		_check(main._scale < 0.5, "選目標時慢動作")
-		await _shot("3_attack_pick")
-		await _tap(hud._cells[sim.squads[2].members[2]].get_center())
-		await _frames(3)
-		_check(sim.squads[1].order == Squad.Order.ATTACK and sim.squads[1].other == sim.squads[2], "整隊攻擊敵隊")
-		_check(sim.squads[0].order == Squad.Order.NONE, "另一隊不受影響")
-		sim.cp = 3.0
-		await _tap(hud._rows[sim.squads[0]].position + Vector2(20, 10))
+		_check(sim.squads[1].order == Squad.Order.AIR and sim.squads[0].order == Squad.Order.AIR, "改派牽制敵機")
 		await _tap(hud._btns[1].get_center())
-		_check(sim.squads[0].order == Squad.Order.SUPPORT and sim.squads[0].other == sim.squads[1], "只有一個友隊時支援直接下達")
-		for i in 3:
-			_skip(4.0)
-			await _frames(3)
-			await _shot("4_fight_%d" % i)
+		_check(sim.squads[1].order == Squad.Order.STRIKE, "改派打機場")
+		await _tap(hud._radar)
+		await _frames(3)
+		await _shot("3_map")
+		hud.map_open = false
 		var pal: Fighter = hud.sel.active()[0]
 		await _tap(hud._cells[pal].get_center())
 		await _frames(2)
 		_check(main.view.rig.follow == pal, "點選中小隊的隊員會跟拍")
-		main.sim.cp = 3.0
+		for i in 60:
+			_skip(0.5)
+			if pal.goal and pal.pos.distance_to(pal.goal.pos) < 1900.0 and pal.egress_t <= 0.0 or not pal.flying():
+				break
+		for i in 3:
+			await _frames(2)
+			await _shot("4_strike_%d" % i)
+			_skip(1.2)
+		main.view.rig.set_follow(null)
 		var leaving := hud.sel
-		await _tap(hud._btns[2].get_center())
-		_check(leaving.order != Squad.Order.WITHDRAW, "脫離要再確認一次")
-		await _tap(hud._btns[2].get_center())
+		await _tap(hud._btns[3].get_center())
+		_check(leaving.order != Squad.Order.WITHDRAW, "撤退要再確認一次")
+		await _tap(hud._btns[3].get_center())
 		await _frames(2)
-		_check(leaving.fighting().is_empty() and hud.sel != leaving, "整隊脫離，並自動改選下一隊")
+		_check(leaving.fighting().is_empty() or leaving.leader().obedience < 1.0, "整隊撤退（隊長可能抗命）")
 		await _frames(3)
 		await _shot("5_retreat")
 		await _tap(main.hud._pause.get_center())
@@ -142,7 +169,8 @@ func _run(scenario: String) -> void:
 				break
 		print("導播用過的鏡位 ", seen.keys().map(func(k: int) -> String: return CameraRig.Shot.keys()[k]))
 		_check(seen.size() >= 4, "導播會換鏡位")
-		main._restart()
+		main._new_battle()
+		main._close_panel()
 		main.view.rig.set_mode(CameraRig.Mode.CHASE)
 		var got := {}
 		for i in 900:              # 用機砲追尾、跟拍飛彈、側拍各拍一張
@@ -158,7 +186,7 @@ func _run(scenario: String) -> void:
 				rig.set_mode(CameraRig.Mode.DIRECTOR)
 			if got.has("guns") and not got.has("missile") and rig.shot != CameraRig.Shot.MISSILE:
 				for m: Missile in main.sim.missiles:
-					if m.owner.team == 0 and m.target and m.life > 7.0:
+					if m.team == 0 and m.target and m.life > 7.0:
 						rig._missile = m
 						rig._begin(CameraRig.Shot.MISSILE)
 						break
@@ -168,7 +196,8 @@ func _run(scenario: String) -> void:
 					await _frames(1)
 					await _shot(s[0])
 		_check(got.has("guns"), "拍到機砲射擊")
-		main._restart()
+		main._new_battle()
+		main._close_panel()
 		await _frames(3)
 		await _tap(main.hud._mode.get_center())
 		await _tap(main.hud._mode.get_center())
@@ -194,29 +223,44 @@ func _run(scenario: String) -> void:
 		_skip(12.0)
 		await _frames(3)
 		await _shot("crowd")
-		await _tap(main.hud._btns[0].get_center())
-		await _frames(8)
+		await _tap(main.hud._radar)
+		await _frames(3)
 		await _shot("crowd_map")
-		var foe: Fighter = main.sim.team_flying(1)[5]
-		await _tap(main.hud._map_point(foe.pos))
-		await _frames(2)
-		_check(main.sim.squads[0].order == Squad.Order.ATTACK, "在戰術地圖上點敵隊攻擊")
+		var pal: Fighter = main.sim.squads[2].leader()
+		await _tap(main.hud._map_point(pal.pos))
+		_check(main.hud.sel != main.sim.squads[0], "在戰術地圖上點友機選小隊")
 	else:
 		var shot := false
+		var late := false
 		while main.sim.result == BattleSim.Result.ONGOING:
 			_skip(0.4)
 			await _frames(1)
-			if not shot and main.view.rig.shot == CameraRig.Shot.WRECK:
-				shot = true
-				await _frames(2)
-				await _shot("7_down")
+			for f: Fighter in main.sim.squads[1].active():     # 跟著攻擊隊拍機場
+				if f.goal and f.goal.key and f.pos.distance_to(f.goal.pos) < 1700.0 and f.egress_t <= 0.0:
+					if not shot:
+						main.view.rig.set_mode(CameraRig.Mode.CHASE)
+						main.view.rig.set_follow(f)
+						_skip(0.6)
+						await _frames(2)
+						await _shot("7_base")
+						main.view.rig.set_follow(null)
+						main.view.rig.set_mode(CameraRig.Mode.DIRECTOR)
+					shot = true
+			if shot and main.sim.base_left() <= 2 and not late:
+				late = true
+				var cam: Camera3D = main.view.cam
+				cam.global_position = Terrain.BASE + Vector3(700, 380, 1000)
+				cam.look_at(Terrain.BASE)
+				main.view.set_process(false)
+				await RenderingServer.frame_post_draw
+				await _shot("7_burning")
 		await _frames(2)
 		await _shot("8_last")
 		main._end_t = 20.0
 		await _frames(4)
-		_check(_find(root, "再次出擊") != null, "結算畫面")
+		_check(_find(root, "下一份敵情") != null, "結算畫面")
 		await _shot("9_result")
-		await _press("再次出擊")
+		await _press("下一份敵情")
 		await _frames(5)
-		_check(main.hud.visible and main.sim.time < 2.0 and main.sim.result == 0, "重新開始")
+		_check(_find(root, "執行計劃") != null and main.sim.result == 0, "回到作戰計劃")
 	quit()

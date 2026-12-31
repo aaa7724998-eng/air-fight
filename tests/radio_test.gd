@@ -32,7 +32,7 @@ func _init() -> void:
 	var said := 0
 	var secs := 0.0
 	for s in 6:
-		var sim := BattleSim.new(s + 50)
+		var sim := BattleSim.new(s + 50, null, [1, 2, 3])
 		var radio := RadioDirector.new(sim)
 		var log: Array[String] = []
 		radio.line_started.connect(func(who: String, nick: String, _p: String, text: String, _d: float) -> void:
@@ -42,15 +42,12 @@ func _init() -> void:
 			sim.step(1.0 / 60.0)
 			n += 1
 			if n % 500 == 0:
-				# 輪流對兩個小隊下各種命令
-				var q := sim.squads[(n / 500) % 2]
-				var foe := sim.squads[2 + (n / 1000) % 2]
+				# 輪流對小隊改派任務
+				var q := sim.squads[(n / 500) % 3]
 				if q.active().size() <= 2:
 					sim.give_order(Squad.Order.WITHDRAW, q)
-				elif n % 1500 == 0:
-					sim.give_order(Squad.Order.SUPPORT, q, sim.squads[1 - q.index])
-				else:
-					sim.give_order(Squad.Order.ATTACK, q, foe)
+				elif n % 2000 == 0:
+					sim.give_order([Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.ESCORT][randi() % 3], q)
 			for e in sim.drain():
 				radio.handle(e)
 			radio.update(1.0 / 60.0)

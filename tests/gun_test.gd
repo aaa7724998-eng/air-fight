@@ -10,13 +10,14 @@ func _check(ok: bool, what: String) -> void:
 
 ## 射手在正後方瞄準完美提前點連射 1 秒，目標以 turn（弧度/秒）轉彎，回傳命中率
 func _trial(dist: float, turn: float) -> float:
-	var sim := BattleSim.new(1, 0.62, 1)
+	var sim := BattleSim.new(1)
 	var a := sim.fighters[0]
-	var t := sim.fighters[4]
+	var t := sim.fighters[-1]
 	for f in sim.fighters:
 		if f != a and f != t:
 			f.fate = Fighter.Fate.WITHDRAWN
 	a.skill = 1.0
+	t.fate = Fighter.Fate.FLYING
 	t.hp = 1e9
 	a.pos = Vector3(0, 3000, 0)
 	a.basis = Basis.IDENTITY
@@ -48,6 +49,8 @@ func _init() -> void:
 	_check(straight > 0.8, "直飛的目標打得到")
 	_check(far < 0.2, "遠距離急轉躲得掉")
 	_check(near > 0.8, "貼近後急轉也難躲")
+	_check(ceili(100.0 / BattleSim.MISSILE_DAMAGE) == 2, "兩發飛彈擊落")
+	print("連續命中 %.1f 秒擊落" % (100.0 / BattleSim.GUN_DAMAGE * BattleSim.GUN_INTERVAL))
 	var shots := 0
 	var hits := 0
 	var fire := 0.0

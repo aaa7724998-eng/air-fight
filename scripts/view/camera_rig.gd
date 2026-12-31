@@ -76,7 +76,7 @@ func handle(e: Dictionary) -> void:
 			if e.who == subject:
 				_spot = e.pos
 				_begin(Shot.WRECK)
-		"launch":
+		"launch", "rifle":
 			# 導播：偶爾跟著飛彈飛出去
 			if mode == Mode.DIRECTOR and e.who == subject and _shot_t > 2.0 and not e.who.in_danger() and randf() < 0.55:
 				_missile = sim.missiles[-1]
@@ -130,6 +130,8 @@ func _interest(f: Fighter) -> float:
 		s += 2.0
 	if f.firing:
 		s += 2.4
+	if f.state == Fighter.State.STRIKE and f.goal and f.pos.distance_to(f.goal.pos) < 3200.0:
+		s += 1.8
 	if f.lock > 0.8:
 		s += 1.0
 	if f.target and f.target.pos.distance_to(f.pos) < 1500.0:
@@ -209,7 +211,9 @@ func update(dt: float, real: float, a: float) -> void:
 		_:
 			var want := subject.fwd()
 			var t := subject.target
-			if t and t.flying():
+			if subject.state == Fighter.State.STRIKE and subject.goal and subject.egress_t <= 0.0:
+				want = want.slerp(p.direction_to(subject.goal.pos), 0.6).normalized()
+			elif t and t.flying():
 				var d := t.pos.distance_to(subject.pos)
 				# 導播模式完全跟著對手走；追尾模式只偏一部分，保留駕駛感
 				var pull := (0.97 if d < 2600.0 else 0.7) if mode == Mode.DIRECTOR else 0.4
@@ -271,7 +275,9 @@ func _missile_shot(real: float, a: float) -> void:
 		return
 	var p := view.missile_pos(_missile, a)
 	var dir := _missile.dir
-	if _missile.target:
+	if _missile.ground:
+		dir = p.direction_to(_missile.ground.pos)
+	elif _missile.target:
 		dir = p.direction_to(view.pose(_missile.target, a))
 	_look(dir, 6.0 * real)
 	_place(p - _axis * 42.0 + Vector3.UP * 7.0, _axis, 50.0, real)
@@ -292,6 +298,7 @@ func _cockpit(p: Vector3, dt: float, real: float, a: float) -> void:
 		3:
 			var m := sim.incoming(subject)
 			at = view.missile_pos(m, a)
+		4: at = subject.goal.pos
 	if _gaze > 0:
 		dir = body.inverse() * p.direction_to(at)
 	var yaw := clampf(atan2(-dir.x, -dir.z) + _drag.x, -HEAD_YAW, HEAD_YAW)
@@ -322,6 +329,7 @@ func _gaze_valid() -> bool:
 		1: return subject.target != null and subject.target.flying()
 		2: return subject.threat != null
 		3: return sim.incoming(subject) != null
+		4: return subject.goal != null and subject.state == Fighter.State.STRIKE
 	return true
 
 
@@ -333,6 +341,8 @@ func _pick_gaze() -> void:
 		options.append(Vector2(2, 2.2))
 	if subject.target and subject.target.flying():
 		options.append(Vector2(1, 6.0 if subject.firing or subject.lock > 0.5 else 2.6))
+	if subject.goal and subject.state == Fighter.State.STRIKE:
+		options.append(Vector2(4, 2.0))
 	var total := 0.0
 	for o in options:
 		total += o.y
@@ -345,4 +355,4 @@ func _pick_gaze() -> void:
 	# 菜鳥東張西望，老鳥看得穩
 	var calm: float = 0.6 if subject.persona == "rookie" else 1.0
 	_gaze_t = randf_range(1.0, 2.6) * calm * (0.6 if _gaze == 0 else 1.0)
-	gazing_at = ["前方", "目標", "六點鐘", "飛彈"][_gaze]
+	gazing_at = ["前方", "目標", "六點鐘", "飛彈", "機場"][_gaze]

@@ -1,0 +1,38 @@
+extends SceneTree
+## 隨機情報 + 隨機任務分配，輸出每場結果供擬合預估勝率：
+## godot --headless -s tests/campaign.gd -- <起始種子> <場數> [固定分配，例如 1,2,0]
+
+func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	var rng := RandomNumberGenerator.new()
+	for s in range(int(a[0]), int(a[0]) + int(a[1])):
+		rng.seed = s
+		var m := Mission.generate(rng, s % 3)
+		var roles := []
+		if a.size() > 2:
+			roles = Array(a[2].split(",")).map(func(x: String) -> int: return int(x))
+		else:
+			while Squad.Order.STRIKE not in roles:
+				roles = [rng.randi() % 4, rng.randi() % 4, rng.randi() % 4]
+		var sim := BattleSim.new(s, m, roles)
+		var ev := {}
+		var t0 := Time.get_ticks_usec()
+		var steps := 0
+		while sim.result == BattleSim.Result.ONGOING and steps < 20000:
+			sim.step(1.0 / 60.0)
+			steps += 1
+			for e in sim.drain():
+				ev[e.type] = ev.get(e.type, 0) + 1
+		var lost := 0
+		var kia := 0
+		var bad := 0
+		for f in sim.fighters:
+			bad += int(not f.pos.is_finite())
+			if f.team == 0:
+				kia += int(f.fate == Fighter.Fate.KIA)
+				lost += int(f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED])
+		print(JSON.stringify({"seed": s, "level": s % 3, "roles": roles, "x": m.features(roles), "p": m.predict(roles), "pl": m.predict_loss(roles), "win": int(sim.result == 1),
+			"res": sim.result, "time": sim.time, "lost": lost, "kia": kia, "n": sim.team_flying(0).size(), "left": sim.base_left(), "ev": ev, "bad": bad,
+			"ms": (Time.get_ticks_usec() - t0) / 1000.0 / steps}))
+		sim.dispose()
+	quit()

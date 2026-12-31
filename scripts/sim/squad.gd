@@ -1,19 +1,19 @@
 class_name Squad
 extends RefCounted
-## 四機小隊。高塔只對小隊下令，細節由隊長分配（見 BattleSim._lead）。
+## 四機小隊。高塔只指派任務，怎麼執行由隊長決定（見 BattleSim._lead）。
 
-enum Order { NONE, ATTACK, SUPPORT, WITHDRAW }
+## AIR 牽制敵機、STRIKE 攻擊機場、ESCORT 護航攻擊隊、WITHDRAW 撤退
+enum Order { NONE, AIR, STRIKE, ESCORT, WITHDRAW }
 
 var team := 0
 var index := 0
 var name := ""
 var members: Array[Fighter] = []
 var order := Order.NONE
-var other: Squad          ## 攻擊的敵隊或支援的友隊
-var boost_t := 0.0        ## 剛接到命令的協同加成剩餘秒數
-var prime: Fighter        ## 隊長指定優先攻擊的敵機
 var led_by: Fighter       ## 目前的隊長
 var think := 0.0
+var launch_at := -1.0     ## 敵方待命小隊的起飛時間，-1 = 已在空中
+var strafe := false       ## 對地飛彈用完後，玩家仍要求用機砲掃射
 
 
 func active() -> Array[Fighter]:
@@ -29,6 +29,13 @@ func fighting() -> Array[Fighter]:
 func leader() -> Fighter:
 	var f := fighting()
 	return null if f.is_empty() else f[0]
+
+
+func agm() -> int:
+	var n := 0
+	for f in fighting():
+		n += f.agm
+	return n
 
 
 func centre() -> Vector3:

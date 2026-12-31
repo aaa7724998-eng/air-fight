@@ -2,8 +2,8 @@ class_name Fighter
 extends RefCounted
 ## 單架戰機的狀態。只存資料，行為都在 BattleSim。
 
-enum State { ATTACK, DEFEND, EVADE, COVER, PANIC, RETREAT }
-enum Fate { FLYING, WITHDRAWN, EJECTED, KIA }
+enum State { ATTACK, DEFEND, EVADE, COVER, PANIC, RETREAT, STRIKE }
+enum Fate { FLYING, WITHDRAWN, EJECTED, KIA, HANGAR }
 
 var id := 0
 var team := 0            ## 0 = 我方, 1 = 敵方
@@ -24,6 +24,10 @@ var obedience := 1.0
 var max_hp := 100.0
 var hp := 100.0
 var missiles := 4
+var agm := 0             ## 對地飛彈
+var gear := 1.0          ## 機體等級，影響瞄準、閃避、推力
+var goal: Ground         ## 正在攻擊的地面目標
+var egress_t := 0.0      ## 投彈後拉開的剩餘時間
 var flares := 3
 var stress := 0.0
 var fate := Fate.FLYING
