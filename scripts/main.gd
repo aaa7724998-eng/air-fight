@@ -206,6 +206,8 @@ func _notification(what: int) -> void:
 # ---------------------------------------------------------------- 選單
 
 func _open_panel(shade: float) -> VBoxContainer:
+	for card in get_tree().get_nodes_in_group("boss_card"):      # 離開戰場時，王牌名牌不要留在別的畫面上
+		card.queue_free()
 	_close_panel()
 	var bg := ColorRect.new()
 	bg.color = Color(0.01, 0.04, 0.08, shade)
@@ -296,7 +298,7 @@ func _show_briefing() -> void:
 	_label(v, mission.help(), 20 if tight else 23, WARN_TEXT)
 	var tier: String = Mission.TIERS[mission.tier][0]
 	if mission.defend:
-		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住，防線歸零就失守" % [mission.foe, mission.seen("cap"), tier, mission.pilots(),
+		_label(v, "敵情　%s來犯 %d 隊、後續 %d 波　%s、%s飛行員　撐過 %d 秒或打退所有波次就算守住，防線歸零就失守" % [mission.foe, mission.seen("cap"), mission.seen("reserve"), tier, mission.pilots(),
 			BattleSim.DEFEND_TIME], 20 if tight else 24, Color(0.8, 0.88, 0.94))
 	else:
 		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.seen("cap"), mission.seen("reserve"), tier,

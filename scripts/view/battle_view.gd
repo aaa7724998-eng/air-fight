@@ -358,6 +358,7 @@ func handle(e: Dictionary) -> void:
 			var layer := CanvasLayer.new()
 			layer.layer = 2
 			add_child(layer)
+			layer.add_to_group("boss_card")
 			BossCard.present(layer, e.id).tree_exited.connect(layer.queue_free)
 		"stunt":
 			_gust(e.who)

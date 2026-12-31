@@ -57,7 +57,7 @@ func _write() -> void:
 	else:
 		say.call("高塔", m.help() + "。", "goal")
 	if m.defend:
-		say.call("高塔", "空中估計有 %d 隊敵機。" % m.seen("cap"), "air")
+		say.call("高塔", "空中估計有 %d 隊敵機%s。" % [m.seen("cap"), "，後面還有 %d 波，別把力氣一次用完" % m.seen("reserve") if m.seen("reserve") > 0 else ""], "air")
 	else:
 		say.call("高塔", "巡邏機估計 %d 隊%s。防空飛彈 %d 座，防空砲 %d 座，紅圈就是他們的射程。" % [m.seen("cap"), "，後備 %d 隊" % m.seen("reserve") if m.seen("reserve") > 0 else "", m.seen("sam"), m.seen("aaa")], "air")
 	if m.shadow_text() != "":

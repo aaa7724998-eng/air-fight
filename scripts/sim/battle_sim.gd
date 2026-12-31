@@ -33,8 +33,8 @@ const STALL_SPEED := 160.0
 const LOW_ENERGY := 245.0
 
 const MISSILE_SPEED := 1250.0
-const SEEKER_LAG := 0.5
-const MISSILE_CLOSE := 1150.0     ## 進到這個距離內，飛彈越來越來不及修正
+const SEEKER_LAG := 0.55
+const MISSILE_CLOSE := 1300.0     ## 進到這個距離內，飛彈越來越來不及修正
 const MISSILE_TURN := 0.95        ## 遠處夠靈活，靠近後就來不及修正
 const MISSILE_RANGE := 7000.0
 const MISSILE_LIFE := 13.0
@@ -710,6 +710,11 @@ func launcher() -> Ground:
 func runway_ok() -> bool:
 	var g := launcher()
 	return g == null or g.alive()
+
+
+## 還有幾波敵機沒到
+func waves_ahead() -> int:
+	return squads.filter(func(q: Squad) -> bool: return q.launch_at >= 0.0).size() if runway_ok() else 0
 
 
 func enemy_grounds() -> bool:
@@ -2811,7 +2816,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 		elif ang > 0.0005:
 			m.dir = m.dir.rotated(m.dir.cross(lead).normalized(), minf(ang, MISSILE_TURN * clampf(to.length() / MISSILE_CLOSE, 0.1, 1.0) * dt)).normalized()
 	m.pos += m.dir * m.speed * dt
-	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 18.0:
+	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 14.0:
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})
 		var struck := m.target
@@ -2916,12 +2921,19 @@ func _check_end() -> void:
 				loose += 1
 		if time > 20.0:
 			front = maxf(0.0, front - loose * FRONT_DAMAGE / 60.0 / (1.0 + 0.25 * mission.fortify))
-		if base_left() == 0 and team_flying(1).size() <= mission.cap:      # 剩四分之一就潰退，追不追隨你
+		var ahead := waves_ahead()
+		if ahead > 0 and team_flying(1).is_empty():      # 打退一波，下一波提早到，防線趁空檔重整
+			front = minf(100.0, front + 0.4 / 60.0)
+			for q in squads:
+				if q.launch_at >= 0.0:
+					q.launch_at = minf(q.launch_at, time + 9.0)
+					break
+		if ahead == 0 and base_left() == 0 and team_flying(1).size() <= mission.cap:      # 剩四分之一就潰退，追不追隨你
 			for e in team_flying(1):
 				e.state = Fighter.State.RETREAT
 		if team_flying(0).is_empty() or front <= 0.0:
 			result = Result.LOSE
-		elif base_left() == 0 and team_flying(1).is_empty() or time > DEFEND_TIME and base_left() == 0 or time > DEFEND_TIME + 60.0:
+		elif ahead == 0 and base_left() == 0 and team_flying(1).is_empty() or time > DEFEND_TIME and base_left() == 0 or time > DEFEND_TIME + 60.0:
 			result = Result.WIN
 	elif done:
 		done_t += 1.0 / 60.0
