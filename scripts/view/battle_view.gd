@@ -350,6 +350,10 @@ func handle(e: Dictionary) -> void:
 				sfx.play("alarm", -12.0)
 		"clash":
 			_clash(e.who, e.target)
+		"wave":
+			ambience.arrive(e.team)
+		"cloud_escape":
+			ambience.cloud_burst(e.who)
 		"boss_in":
 			var layer := CanvasLayer.new()
 			layer.layer = 2
@@ -520,7 +524,7 @@ func _warm_up() -> void:
 	_parachute(Vector3.ZERO)
 	_fx.pop_back().node.reparent(_warm_node, false)
 	_new_missile().reparent(_warm_node, false)
-	for mesh: Mesh in [_inside, _canopy] + ["BOMBER", "BOMBER_ALLY", "AIRSHIP", "TRANSPORT", "TROOPS", "ROTOR", "HELI"].map(UnitMesh.mesh):      # 中途才進場的單位也先建好
+	for mesh: Mesh in [_inside, _canopy] + ["BOMBER", "BOMBER_ALLY", "AIRSHIP", "TRANSPORT", "TROOPS", "ROTOR", "HELI", "TRUCK_ALLY"].map(UnitMesh.mesh):      # 中途才進場的單位也先建好
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		_warm_node.add_child(mi)

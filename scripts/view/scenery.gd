@@ -24,6 +24,9 @@ func _init(sim: BattleSim) -> void:
 			var across := Terrain.shape == "valley"
 			for x: float in [-65.0, 65.0]:
 				_road([Vector2(-2900, x), Vector2(500, x)] if across else [Vector2(x, 2900), Vector2(x, -500)])
+		Theater.Kind.EVAC:
+			for x: float in [-90.0, 0.0, 90.0]:
+				_road([Vector2(x, 3700), Vector2(x, -200)])
 		Theater.Kind.CONVOY:
 			_road([Vector2(-3500, 0), Vector2(3500, 0)])
 		Theater.Kind.RAILGUN, Theater.Kind.MISSILE:

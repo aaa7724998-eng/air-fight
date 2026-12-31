@@ -78,7 +78,9 @@ static func mesh(id: String) -> ArrayMesh:
 		match id.trim_suffix("_ALLY"):
 			"TANK": _tank(st, ALLY if id.ends_with("_ALLY") else OLIVE, id.ends_with("_ALLY"))
 			"SPAA": _spaa(st)
-			"TRUCK": _truck(st)
+			"TRUCK": _truck(st, id.ends_with("_ALLY"))
+			"CIVCAR": _civ_car(st)
+			"CIVVAN": _civ_van(st)
 			"BUNKER": _bunker(st)
 			"CRANE": _crane(st)
 			"DEPOT": _depot(st)
@@ -225,16 +227,17 @@ static func _spaa(st: SurfaceTool) -> void:
 	_box(st, Vector3(5.0, 1.8, 0.4), Vector3(0, 11.4, 3.0), OLIVE.lightened(0.2), -12.0)
 
 
-static func _truck(st: SurfaceTool) -> void:
+static func _truck(st: SurfaceTool, ally := false) -> void:
+	var paint := Color(0.62, 0.66, 0.68) if ally else OLIVE      # 我方撤退車隊是徵用的民用卡車
 	_box(st, Vector3(3.4, 1.0, 17.0), Vector3(0, 2.2, 0), DARK)
 	for s: float in [-1.0, 1.0]:
 		for z: float in [-6.2, 0.6, 3.4, 6.2]:
 			_wheel(st, Vector3(s * 2.9, 1.3, z), 1.3, 1.1)
-	_wedge(st, Vector2(6.0, 4.6), Vector2(5.4, 3.0), 4.6, Vector3(0, 2.6, -6.4), OLIVE, 0.6)
+	_wedge(st, Vector2(6.0, 4.6), Vector2(5.4, 3.0), 4.6, Vector3(0, 2.6, -6.4), paint, 0.6)
 	_box(st, Vector3(4.8, 1.5, 0.3), Vector3(0, 5.7, -7.9), GLASS, 12.0)
-	_box(st, Vector3(6.4, 1.6, 12.0), Vector3(0, 3.6, 2.6), OLIVE.darkened(0.15))
+	_box(st, Vector3(6.4, 1.6, 12.0), Vector3(0, 3.6, 2.6), paint.darkened(0.15))
 	PlaneMeshBuilder._loft(st, 0.0, 4.4, [[-3.4, 0.05, 0.05, 0.05, 2.6], [-3.38, 3.1, 3.7, 0.2, 2.6], [8.6, 3.1, 3.7, 0.2, 2.6], [8.62, 0.05, 0.05, 0.05, 2.6]],
-		Color(0.42, 0.4, 0.29), 14)      # 帆布篷
+		Color(0.3, 0.42, 0.52) if ally else Color(0.42, 0.4, 0.29), 14)      # 帆布篷
 
 
 static func _bunker(st: SurfaceTool) -> void:
@@ -738,3 +741,26 @@ static func _dreadnought(st: SurfaceTool) -> void:
 	for x: float in [-1.7, 1.7]:
 		_box(st, Vector3(1.4, 3.2, 86), Vector3(x, -27, -74), DARK)
 	_box(st, Vector3(1.6, 1.6, 78), Vector3(0, -27, -70), glow)
+
+
+## 逃難的小客車，車頂綁著行李；底色為白，由 MultiMesh 的個別顏色上色
+static func _civ_car(st: SurfaceTool) -> void:
+	_wedge(st, Vector2(4.4, 10.0), Vector2(4.2, 9.6), 1.9, Vector3(0, 0.9, 0), WHITE)
+	_wedge(st, Vector2(4.0, 5.8), Vector2(3.3, 3.8), 1.7, Vector3(0, 2.8, 0.5), GLASS)
+	_box(st, Vector3(3.3, 0.2, 3.9), Vector3(0, 4.55, 0.5), WHITE)
+	for b: Array in [[Vector3(1.7, 0.9, 1.6), Vector3(-0.6, 5.1, 0.0), RUST], [Vector3(1.3, 1.2, 1.3), Vector3(0.8, 5.2, 1.2), Color(0.3, 0.34, 0.24)], [Vector3(2.4, 0.5, 1.0), Vector3(0, 5.0, 2.1), Color(0.55, 0.5, 0.4)]]:
+		_box(st, b[0], b[1], b[2])
+	for s: float in [-1.0, 1.0]:
+		for z: float in [-3.1, 3.1]:
+			_wheel(st, Vector3(s * 2.0, 0.95, z), 0.95, 0.7)
+
+
+## 廂型車與小巴
+static func _civ_van(st: SurfaceTool) -> void:
+	_wedge(st, Vector2(5.0, 14.0), Vector2(4.6, 13.2), 5.2, Vector3(0, 1.0, 0), WHITE)
+	_box(st, Vector3(5.1, 1.5, 9.4), Vector3(0, 4.6, 1.0), GLASS)
+	_box(st, Vector3(4.2, 1.6, 0.3), Vector3(0, 4.5, -6.85), GLASS)
+	_box(st, Vector3(3.8, 1.1, 6.0), Vector3(0, 6.7, 1.4), Color(0.5, 0.42, 0.3))
+	for s: float in [-1.0, 1.0]:
+		for z: float in [-4.4, 4.4]:
+			_wheel(st, Vector3(s * 2.2, 1.1, z), 1.1, 0.9)
