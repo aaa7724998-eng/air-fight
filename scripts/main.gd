@@ -206,6 +206,8 @@ func _notification(what: int) -> void:
 # ---------------------------------------------------------------- 選單
 
 func _open_panel(shade: float) -> VBoxContainer:
+	for card in get_tree().get_nodes_in_group("boss_card"):      # 離開戰場時，王牌名牌不要留在別的畫面上
+		card.queue_free()
 	_close_panel()
 	var bg := ColorRect.new()
 	bg.color = Color(0.01, 0.04, 0.08, shade)

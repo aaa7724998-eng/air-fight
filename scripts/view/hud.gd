@@ -377,7 +377,8 @@ func _pick(f: Fighter) -> void:
 # ---------------------------------------------------------------- 繪製
 
 func _text(p: Vector2, s: String, sz: int, c: Color, align := HORIZONTAL_ALIGNMENT_LEFT, w := -1.0) -> void:
-	draw_string_outline(_font, p, s, align, w, sz, 5, Color(0, 0, 0, 0.55 * c.a))
+	var pale := sim != null and sim.mission.weather in ["fog", "snow"] and not sim.mission.night      # 白茫茫的背景要更深的描邊
+	draw_string_outline(_font, p, s, align, w, sz, 9 if pale else 5, Color(0, 0.03, 0.07, (0.9 if pale else 0.55) * c.a))
 	draw_string(_font, p, s, align, w, sz, c)
 
 
