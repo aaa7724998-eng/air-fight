@@ -69,7 +69,7 @@ func _run(_s: String) -> void:
 	await _frames(2)
 	await _shot("d_foe_cockpit")
 	main.hud.mode_changed.emit(1)
-	for m in [Fighter.Move.COBRA, Fighter.Move.SCISSORS]:
+	for m in [Fighter.Move.COBRA, Fighter.Move.SCISSORS, Fighter.Move.JINK]:
 		main._demos()
 		await _frames(2)
 		if m == Fighter.Move.COBRA:

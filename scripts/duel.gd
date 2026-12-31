@@ -214,7 +214,7 @@ func _demos() -> void:
 	var v := _open()
 	_label(v, "示範機動", 44)
 	_label(v, "對手咬在正後方，1 秒後開始做。過失速機動只有慣性版才有。", 24, Color(0.75, 0.85, 0.92))
-	var rows := [[Fighter.Move.SCISSORS, Fighter.Move.BREAK, Fighter.Move.BARREL, Fighter.Move.BRAKE, Fighter.Move.SPLIT_S, Fighter.Move.LOOP],
+	var rows := [[Fighter.Move.SCISSORS, Fighter.Move.JINK, Fighter.Move.BREAK, Fighter.Move.BARREL, Fighter.Move.BRAKE, Fighter.Move.SPLIT_S, Fighter.Move.LOOP],
 		[Fighter.Move.COBRA, Fighter.Move.KULBIT, Fighter.Move.J_TURN]]
 	for i in 2:
 		var h := _row(v)
