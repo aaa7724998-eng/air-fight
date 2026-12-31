@@ -210,6 +210,9 @@ func _war(type: String, e: Dictionary) -> void:
 				_push(TOWER, "", "tower", "注意，敵軍增援從%s方向接近！" % e.from, 6, 8.0, 0.0)
 		"front_call":
 			_push(TOWER, "", "tower", "%s戰線同時遭到攻擊！能不能分一隊過去？" % e.name, 7, 9.0, 0.0)
+		"rearm", "rearmed":
+			if e.who and not e.who.quiet:
+				_push(e.who.callsign, e.who.nick, e.who.persona, _fresh(WarLines.REARM if type == "rearm" else WarLines.REARMED), 4, 6.0, 0.0)
 		"diverted":
 			if e.who and not e.who.quiet:
 				_push(e.who.callsign, e.who.nick, e.who.persona, "收到，我們轉往%s！這裡交給你們了！" % e.name, 6, 7.0, 0.0)

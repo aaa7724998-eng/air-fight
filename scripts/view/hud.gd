@@ -658,6 +658,8 @@ func _short(f: Fighter) -> Array:
 		return ["機砲", WARN]
 	if f.ward:
 		return ["掩護", ALLY]
+	if f.resupply:
+		return ["補彈", GOOD]
 	if f.state == Fighter.State.STRIKE:
 		return ["對地", WARN]
 	if f.extend_t > 0.0:

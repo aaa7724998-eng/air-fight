@@ -43,7 +43,7 @@ func _init() -> void:
 		var ev := {}
 		var t0 := Time.get_ticks_usec()
 		var steps := 0
-		while sim.result == BattleSim.Result.ONGOING and steps < 20000:
+		while sim.result == BattleSim.Result.ONGOING and steps < 40000:
 			sim.step(1.0 / 60.0)
 			steps += 1
 			for e in sim.drain():

@@ -48,6 +48,7 @@ var drift := false       ## SHADOW 22：飛法和 ACE 隊同級，但會被擊�
 var dodge_cd := 0.0
 var pressure := 0.0      ## SHADOW 22 被 ACE1 緊咬的累積秒數
 var tired_t := 0.0       ## 體力透支、露出破綻的剩餘秒數
+var resupply := false    ## 彈藥用完，正飛回後方補彈
 var hidden_t := 0.0      ## 剛在雲裡，還沒被重新看見的剩餘秒數
 var shy_t := 0.0         ## 剛被防空逼退，短時間內不會再被逼退一次
 var stagger_t := 0.0     ## ACE 被 SHADOW 22 逼退的剩餘秒數，期間無法開火

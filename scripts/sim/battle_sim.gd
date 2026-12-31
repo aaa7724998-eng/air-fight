@@ -10,6 +10,7 @@ const ICBM_TIME := 300.0         ## 洲際飛彈倒數
 const REQUEST_TIME := 55.0
 ## 天氣對鎖定與防空射程的影響
 const SIGHT := {"clear": 1.0, "cloud": 1.0, "rain": 0.8, "storm": 0.62, "fog": 0.5, "snow": 0.7}
+const REARM_LINE := 7000.0       ## 飛回這條線以南就能補彈
 const AFTER_TIME := 300.0        ## 目標達成後最多再打幾秒
 const FRONT_DAMAGE := 0.22       ## 每架沒被纏住的敵機每秒對防線的傷害
 
@@ -630,6 +631,27 @@ func _best_attack(sq: Squad) -> Squad.Order:
 
 
 ## 隊長每秒重新判斷一次：目標打完換下一個、攻擊隊被咬死就先反擊、友軍有難就順手去救
+## 我方一般小隊打完彈藥就回後方補，補完自己回來，不會在天上空轉
+func _check_ammo(f: Fighter) -> void:
+	if f.team != 0 or f.npc or f.wind or is_duel or homebound or f.state == Fighter.State.RETREAT:
+		f.resupply = false
+		return
+	var full := Vector2i(4, 4) if f.squad.index != HEAVY_SQUAD else Vector2i(8, 4)      # [對地, 對空]
+	if f.resupply and f.pos.z > REARM_LINE:
+		f.agm = maxi(f.agm, full.x)
+		f.missiles = maxi(f.missiles, full.y)
+		f.resupply = false
+		if f == f.squad.leader():
+			_emit("rearmed", f)
+		return
+	var dry := f.missiles == 0 or f.agm == 0 and f.squad.agm() == 0 and f.squad.order != Squad.Order.ESCORT and base_left() > 0
+	var busy := f.threat != null or f.target != null and f.target.flying() and f.missiles > 0 and f.target.pos.distance_to(f.pos) < 6000.0
+	var go := dry and not busy
+	if go and not f.resupply and f == f.squad.leader():
+		_emit("rearm", f)
+	f.resupply = go
+
+
 func _adapt(sq: Squad) -> void:
 	var ldr := sq.leader()
 	if sq.aim_ground and not sq.aim_ground.alive():
@@ -1764,6 +1786,8 @@ func _update_fighter(f: Fighter, dt: float) -> void:
 	f.covered_t -= dt
 	f.ward_t -= dt
 	f.hidden_t -= dt
+	if (_tick + f.id) % 45 == 0:
+		_check_ammo(f)
 	if (_tick + f.id) % 8 == 0 and Terrain.in_cloud(f.pos):
 		if f.hidden_t <= 0.0 and incoming(f) and rng.randf() < 0.6:      # 鑽進雲裡甩掉飛彈
 			for m in missiles:
@@ -1991,6 +2015,8 @@ func _steer(f: Fighter, dt: float) -> void:
 					_defensive_move(f)
 				elif f.threat:                # 花招用過了：用力轉向對方，逼他衝過頭，同時準備反咬
 					want = (f.threat.pos - f.pos).normalized() + f.basis.x * f.move_side * 0.4
+		_ when f.resupply:            # 回後方補彈，走高空直線，不繞圈
+			want = Vector3(f.pos.x * 0.7, 2600.0, REARM_LINE + 1200.0) - f.pos
 		Fighter.State.STRIKE:
 			var to := f.goal.pos + f.goal.vel() * 0.8 - f.pos if f.goal else Vector3.FORWARD
 			var flat := Vector2(to.x, to.z).length()
