@@ -100,7 +100,7 @@ func _island(idx: int) -> void:
 	for z in N:
 		for x in N:
 			var i := z * N + x
-			verts[i] = Vector3(x * step - radius, h[i], z * step - radius)
+			verts[i] = Vector3(x * step - radius, h[i] if h[i] > 0.0 else h[i] * 9.0, z * step - radius)      # 水下加深，海岸線才乾淨
 			var dx := h[i + 1 if x < RES else i] - h[i - 1 if x > 0 else i]
 			var dz := h[i + N if z < RES else i] - h[i - N if z > 0 else i]
 			normals[i] = Vector3(-dx, 2.0 * step, -dz).normalized()
