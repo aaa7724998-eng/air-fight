@@ -11,6 +11,9 @@ func _initialize() -> void:
 	root.add_child(main)
 	await process_frame
 	var map: MapScreen = main.map
+	map.sel = 4
+	map._rebuild()
+	await _shot(out + "/m_nation.png")
 	var c := Campaign.start(3, 5)
 	c.funds = 9000
 	for q: int in [0, 1, 2, 4, 5]:
@@ -42,6 +45,9 @@ func _initialize() -> void:
 	map._paint()
 	map._rebuild()
 	await _shot(out + "/m_dip.png")
+	map.sel = -1
+	map._rebuild()
+	await _shot(out + "/m_dip2.png")
 	map.page = 3
 	map._paint()
 	map._rebuild()

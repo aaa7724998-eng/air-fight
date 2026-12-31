@@ -531,6 +531,19 @@ func _button(parent: Node, text: String, color: Color, action: Callable, h := 72
 	return b
 
 
+## 國旗加一行字
+func _flag_row(v: Node, n: int, text: String, sz: int, color: Color, h := 24.0) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	v.add_child(row)
+	var f := Control.new()
+	f.custom_minimum_size = Vector2(h * 1.5, h)
+	f.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	f.draw.connect(func() -> void: Flag.draw(f, Rect2(Vector2.ZERO, f.custom_minimum_size), n))
+	row.add_child(f)
+	_label(row, text, sz, color)
+
+
 func _rebuild() -> void:
 	for x in _side.get_children():
 		x.name = "old"
@@ -586,14 +599,14 @@ func _rule(v: Node) -> void:
 func _nation_panel(v: VBoxContainer) -> void:
 	var n: Dictionary = Campaign.NATIONS[sel]
 	_label(v, "選擇你的國家", 24, Color(1, 1, 1, 0.7))
-	_label(v, n.name, 40, n.color.lightened(0.25))
+	_flag_row(v, sel, n.name, 34, n.color.lightened(0.25), 56.0)
 	_label(v, "難度　%s" % n.hard, 24, GOLD)
 	_label(v, n.desc, 22, Color(1, 1, 1, 0.88))
 	var homes := WorldData.PROVINCES.filter(func(p: Dictionary) -> bool: return p.nation == sel)
 	var value := 0
 	for p: Dictionary in homes:
 		value += p.value
-	_label(v, "領土 %d 省　週收入 %d\n起始資金 %d" % [homes.size(), value * 6, n.funds], 22, Color(0.75, 0.87, 0.95))
+	_label(v, "領土 %d 省　日收入 %d\n起始資金 %d" % [homes.size(), value * 6, n.funds], 22, Color(0.75, 0.87, 0.95))
 	_label(v, "首都　%s" % homes.filter(func(p: Dictionary) -> bool: return p.capital)[0].name, 22, Color(0.75, 0.87, 0.95))
 	_gap(v)
 	_label(v, "點地圖上的國家來切換", 19, Color(1, 1, 1, 0.5))
@@ -643,7 +656,7 @@ func _overview(v: VBoxContainer) -> void:
 			_label(v, "%s　已滅亡" % info.short, 18, Color(1, 1, 1, 0.35))
 			continue
 		var wars := range(Campaign.NATIONS.size()).filter(func(x: int) -> bool: return c.at_war(n, x)).map(func(x: int) -> String: return Campaign.NATIONS[x].short)
-		_label(v, "%s　%d 省　國力 %d%s" % [info.short, own, roundi(c.strength(n)), "　交戰：" + "、".join(wars) if not wars.is_empty() else "　未參戰"], 18, info.color.lightened(0.3))
+		_flag_row(v, n, "%s　%d 省　國力 %d%s" % [info.short, own, roundi(c.strength(n)), "　交戰：" + "、".join(wars) if not wars.is_empty() else "　未參戰"], 18, info.color.lightened(0.3))
 	_rule(v)
 	_label(v, "點省份看詳情。閃爍的是現在能進攻的敵省。\n陸海軍由參謀部自動作戰，你可以指定主攻方向、下令固守或撤退。", 18, Color(1, 1, 1, 0.65))
 
@@ -849,10 +862,10 @@ func _page_diplomacy(v: VBoxContainer) -> void:
 		_label(v, "點地圖上的國家來交涉。\n紅＝交戰　綠＝同盟　灰＝中立", 18, Color(1, 1, 1, 0.7))
 		for x in Campaign.NATIONS.size():
 			if x != c.nation and not c.provinces(x).is_empty():
-				_label(v, "%s　%s　交情 %d" % [Campaign.NATIONS[x].short, Diplomacy.word(c, c.nation, x), roundi(c.relation[c.nation][x])], 20, _mood(x).lightened(0.35))
+				_flag_row(v, x, "%s　%s　交情 %d" % [Campaign.NATIONS[x].short, Diplomacy.word(c, c.nation, x), roundi(c.relation[c.nation][x])], 20, _mood(x).lightened(0.35))
 		return
 	var who: Dictionary = Campaign.NATIONS[n]
-	_label(v, who.name, 27, who.color.lightened(0.25))
+	_flag_row(v, n, who.name, 27, who.color.lightened(0.25), 40.0)
 	_label(v, "與我國：%s　交情 %d\n國力 %d　厭戰 %d%%" % [Diplomacy.word(c, c.nation, n), roundi(c.relation[c.nation][n]), roundi(c.strength(n)), roundi(c.weary[n])], 19)
 	for x in Campaign.NATIONS.size():
 		if x not in [n, c.nation] and not c.provinces(x).is_empty() and c.stance[n][x] != 0:
