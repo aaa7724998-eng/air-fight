@@ -43,6 +43,17 @@ godot --headless -s tests/radio_test.gd        # 台詞缺字、條件拼字，�
 godot -s tests/capture.gd -- <輸出資料夾> 7 orders   # 模擬觸控並截圖
 ```
 
+## 一對一測試場
+
+`duel.tscn` 是獨立的測試 App（匯出設定 `Duel`，可與正式版並存），用來檢查飛行動作與鏡頭。
+編號相同就會重現同一場；`BattleSim.new_chase` 開啟新版追擊、機頭攻角與過肩鏡位，正式版尚未啟用。
+
+```sh
+godot res://duel.tscn
+godot -s tests/duel_capture.gd -- <輸出資料夾> 3
+godot --headless --export-debug Duel build/air-fight-duel.apk
+```
+
 ## 匯出 APK
 
 在 Godot 編輯器設定 Android SDK、Java 與 debug keystore 後：

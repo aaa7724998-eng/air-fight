@@ -23,6 +23,7 @@ var sim: BattleSim
 var view: BattleView
 var confirm_t := 0.0           ## 撤退要再按一次的剩餘秒數
 var sel: Squad                 ## 目前要下令的小隊
+var duel := false              ## 一對一測試場：沒有任務按鈕和機場資訊
 var map_open := false          ## 玩家展開的戰術地圖
 var alpha := 0.0
 var toast := ""
@@ -144,6 +145,8 @@ func _layout() -> void:
 
 func _fit_map(k: float) -> void:
 	var box := Rect2(Vector2(Terrain.BASE.x, Terrain.BASE.z), Vector2.ZERO)   # 機場永遠在圖上
+	if duel:
+		box.position = Vector2(sim.fighters[0].pos.x, sim.fighters[0].pos.z)
 	for f in sim.fighters:
 		if f.flying():
 			var p := Vector2(f.pos.x, f.pos.z)
@@ -185,7 +188,7 @@ func _tap_ui(p: Vector2) -> bool:
 	if view.rig.follow and _auto.has_point(p):
 		follow_requested.emit(null)
 		return true
-	for i in 4:
+	for i in (0 if duel else 4):
 		if _btns[i].has_point(p):
 			_command(i)
 			return true
@@ -256,7 +259,9 @@ func _pick_squad(q: Squad) -> void:
 
 ## 點單機：先選它的小隊；已經選中的話才鎖定鏡頭
 func _pick(f: Fighter) -> void:
-	if f.squad != sel:
+	if duel:
+		follow_requested.emit(null if view.rig.follow == f else f)
+	elif f.squad != sel:
 		_pick_squad(f.squad)
 	elif f.flying():
 		map_open = false
@@ -291,6 +296,9 @@ func _draw() -> void:
 	_draw_strips()
 	_draw_detail()
 	_draw_top()
+	if duel:
+		_draw_duel()
+		return
 	_draw_buttons()
 	_draw_radio()
 
@@ -449,7 +457,8 @@ func _draw_map() -> void:
 	for g in sim.grounds:
 		_diamond(_map_point(g.pos), 9.0 if g.key else 6.0, (WARN if g.key else FOE) if g.alive() else Color(0.5, 0.5, 0.5, 0.6))
 	var base := _map_point(Terrain.BASE)
-	_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s機場" % sim.mission.base_name, 22, WARN, HORIZONTAL_ALIGNMENT_CENTER, 240)
+	if not duel:
+		_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s機場" % sim.mission.base_name, 22, WARN, HORIZONTAL_ALIGNMENT_CENTER, 240)
 	# 誰在追誰：先畫線，圖示蓋在上面
 	for f in sim.fighters:
 		if f.flying() and f.target and f.target.flying() and f.state != Fighter.State.RETREAT:
@@ -590,7 +599,7 @@ func _draw_top() -> void:
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
-	else:
+	elif not duel:
 		var total := sim.base_total()
 		_text(Vector2(size.x * 0.5 - 300, 80), "%s機場　已摧毀 %d/%d　%s" % [sim.mission.base_name, total - sim.base_left(), total,
 			"跑道可用" if sim.runway_ok() else "跑道癱瘓"], 23, WARN if not sim.done else GOOD, HORIZONTAL_ALIGNMENT_CENTER, 600)
@@ -602,6 +611,20 @@ func _draw_top() -> void:
 	if view.rig.follow:
 		_box(_auto, PANEL, WARN)
 		_text(_auto.position + Vector2(0, 41), "取消鎖定", 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, _auto.size.x)
+
+
+## 測試場：兩機的相對狀態
+func _draw_duel() -> void:
+	var f := sim.fighters[0]
+	var e := sim.fighters[1]
+	var to := e.pos - f.pos
+	var closing := (f.vel() - e.vel()).dot(to.normalized())
+	_text(Vector2(size.x * 0.5 - 300, 80), "距離 %d 公尺　%s %d" % [to.length(), "接近" if closing > 0.0 else "遠離", absf(closing)], 24, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
+	var r := Rect2(_cells[e].position + Vector2(0, CELL.y + 12), Vector2(276, 66))
+	draw_rect(r, PANEL)
+	var st := _status(e)
+	_text(r.position + Vector2(12, 26), st[0], 20, st[1])
+	_text(r.position + Vector2(12, 54), "速度 %d　高度 %d" % [e.speed * 3.6, e.pos.y], 19, Color(1, 1, 1, 0.75))
 
 
 func _draw_buttons() -> void:

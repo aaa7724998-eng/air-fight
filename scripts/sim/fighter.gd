@@ -40,6 +40,10 @@ var roll_v := 0.0        ## 目前滾轉角速度
 var dodged := -1         ## 已經對哪一枚飛彈做過最後閃避
 var dodge_at := 0.0      ## 這枚飛彈打算在命中前幾秒閃
 var dodge_at_id := -1
+var pass_t := 0.0        ## 交錯轉彎的剩餘時間
+var pass_side := 1.0
+var tilt := 0.0          ## 纏鬥時偏好的高低
+var tilt_t := 0.0
 var goal: Ground         ## 正在攻擊的地面目標
 var egress_t := 0.0      ## 投彈後拉開的剩餘時間
 var flares := 3

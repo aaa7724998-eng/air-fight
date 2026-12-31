@@ -30,6 +30,7 @@ var _missile: Missile
 var _drag := Vector2.ZERO
 var _drag_idle := 0.0
 var _shake := 0.0
+var _shoulder := 0.0
 var _gaze_t := 0.0
 var _gaze := 0                  ## 0 前方 1 目標 2 後方威脅 3 飛彈
 
@@ -211,17 +212,21 @@ func update(dt: float, real: float, a: float) -> void:
 		_:
 			var want := subject.fwd()
 			var t := subject.target
+			var duel := false
 			if subject.state == Fighter.State.STRIKE and subject.goal and subject.egress_t <= 0.0:
 				want = want.slerp(p.direction_to(subject.goal.pos), 0.6).normalized()
 			elif t and t.flying():
 				var d := t.pos.distance_to(subject.pos)
 				# 導播模式完全跟著對手走；追尾模式只偏一部分，保留駕駛感
-				var pull := (0.97 if d < 2600.0 else 0.7) if mode == Mode.DIRECTOR else 0.4
+				var pull := (0.97 if d < 2600.0 else 0.7) if mode == Mode.DIRECTOR else (0.72 if sim.new_chase else 0.4)
+				duel = sim.new_chase and d < 3500.0
 				var to_t := p.direction_to(view.pose(t, a))
 				if want.dot(to_t) > -0.95:
 					want = want.slerp(to_t, pull).normalized()
-			_look(want, (2.4 if mode == Mode.DIRECTOR else 4.0) * dt)
-			_follow_cam(p, 60.0 + clampf(subject.speed - 300.0, 0.0, 250.0) * 0.09, 13.0,
+			_look(want, (3.4 if duel else (2.4 if mode == Mode.DIRECTOR else 4.0)) * dt)
+			# 過肩鏡位：自己在側下方，中間留給對手
+			_shoulder = lerpf(_shoulder, 1.0 if duel else 0.0, 1.0 - exp(-3.0 * real))
+			_follow_cam(p, 60.0 + clampf(subject.speed - 300.0, 0.0, 250.0) * 0.09 + _shoulder * 8.0, 13.0 + _shoulder * 11.0,
 				56.0 + clampf((subject.speed - 250.0) / 300.0, 0.0, 1.0) * 18.0, real)
 
 
@@ -245,6 +250,8 @@ func _follow_cam(p: Vector3, dist: float, lift: float, fov: float, real: float) 
 		dir.y = 0.95 * signf(dir.y)
 		dir = dir.normalized()
 	var at := p - dir * dist + Vector3.UP * lift
+	if shot == Shot.DUEL:
+		at += dir.cross(Vector3.UP).normalized() * _side * 19.0 * _shoulder
 	at.y = maxf(at.y, Terrain.height(at) + 15.0)
 	_place(at, dir, fov, real)
 

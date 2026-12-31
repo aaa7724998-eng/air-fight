@@ -78,6 +78,9 @@ var events: Array[Dictionary] = []   ## 每步累積，由外部呼叫 drain() �
 var time := 0.0
 var mission: Mission
 var grounds: Array[Ground] = []
+var is_duel := false
+var new_chase := false         ## 新版追擊：搶對方尾後，不再反覆對衝
+var armed := true              ## 測試場可關掉武器，只看飛行
 var done := false              ## 機場已摧毀，正在返航
 var done_t := 0.0
 var result := Result.ONGOING
@@ -119,6 +122,39 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 				f.fate = Fighter.Fate.HANGAR
 	_build_base()
 	_emit("start", null)
+
+
+## 一對一測試場：start 0 對頭、1 我咬他、2 他咬我；who 是蒼鷺隊的第幾人
+static func duel(battle_seed: int, start: int, who: int, enemy_skill: float, armed: bool) -> BattleSim:
+	var s := BattleSim.new(battle_seed, null, [])
+	s.is_duel = true
+	s.armed = armed
+	s.fighters.clear()
+	s.squads.clear()
+	s.grounds.clear()
+	s.drain()
+	for team in 2:
+		var sq := s._squad(team, 0, ALLY_FLIGHTS[0] if team == 0 else ENEMY_FLIGHTS[0])
+		sq.order = Squad.Order.AIR
+		var f := s._spawn(sq, who if team == 0 else 0, 0, 1)
+		if team == 0:
+			for k: String in ROSTER[0][who]:
+				f.set(k, ROSTER[0][who][k])
+		else:
+			f.nick = f.callsign
+			f.persona = "enemy"
+			f.skill = enemy_skill
+			f.evasion = enemy_skill
+			f.aggression = 0.6
+			f.composure = 1.0
+		f.missiles = 6
+		f.speed = 380.0
+		var ahead := (team == 0) == (start == 2)          # 誰在前面被追
+		f.basis = Basis.looking_at(Vector3(0, 0, -1.0 if team == 0 or start > 0 else 1.0))
+		f.pos = Vector3(0, 3000, (1700.0 if team == 0 else -1700.0) if start == 0 else (-450.0 if ahead else 450.0))
+		f.prev_pos = f.pos
+		f.prev_basis = f.basis
+	return s
 
 
 func _squad(team: int, index: int, title: String) -> Squad:
@@ -285,7 +321,7 @@ func base_total() -> int:
 
 
 func runway_ok() -> bool:
-	return grounds[0].alive()
+	return not grounds.is_empty() and grounds[0].alive()
 
 
 # ---------------------------------------------------------------- 隊長
@@ -574,6 +610,8 @@ func _attack_move(f: Fighter) -> void:
 			_begin_move(f, Fighter.Move.LOOP)
 		elif _can_split(f) and to.y < 300.0:
 			_begin_move(f, Fighter.Move.SPLIT_S)
+	elif new_chase and f.fwd().dot(f.target.fwd()) < 0.5:
+		return                       # 只有真的跟在後面衝過頭才桶滾
 	elif d < 600.0 and ang < 0.8 and (f.vel() - f.target.vel()).dot(to / maxf(d, 1.0)) > 100.0 and not f.firing:
 		_begin_move(f, Fighter.Move.BARREL)
 
@@ -692,6 +730,10 @@ func _steer(f: Fighter, dt: float) -> void:
 				else:
 					want = fw + f.basis.x * 0.3
 				throttle = 0.8
+			elif new_chase and f.target.pos.distance_to(f.pos) < 2200.0:
+				var c := _chase(f, dt)
+				want = c[0]
+				throttle = c[1]
 			elif f.target:
 				var to := f.target.pos - f.pos
 				var d := to.length()
@@ -779,6 +821,45 @@ func _steer(f: Fighter, dt: float) -> void:
 	f.turn_accel = f.turn_accel.lerp((f.vel() - old_vel) / dt, 1.0 - exp(-2.2 * dt))   # 射手看到的轉彎有延遲，變向就能騙過提前量
 	f.pos += f.vel() * dt
 	f.pos.y = maxf(f.pos.y, Terrain.height(f.pos) + 40.0)
+
+
+## 近距離纏鬥。回傳 [方向, 油門]
+func _chase(f: Fighter, dt: float) -> Array:
+	var t := f.target
+	var to := t.pos - f.pos
+	var d := maxf(to.length(), 1.0)
+	var dir := to / d
+	var ang := f.fwd().angle_to(to)
+	var behind := t.fwd().dot(dir)                    # 1 = 我在他正後方，-1 = 迎面
+	var closing := (f.vel() - t.vel()).dot(dir)
+	f.pass_t -= dt
+	f.tilt_t -= dt
+	if f.tilt_t <= 0.0:                               # 每隔幾秒換一種高低走法，才不會繞同一個圓
+		f.tilt_t = rng.randf_range(2.0, 4.0)
+		f.tilt = rng.randf_range(-0.5, 0.5) + (0.35 if f.speed > CORNER_SPEED + 60.0 else (-0.35 if f.speed < CORNER_SPEED - 50.0 else 0.0))
+	if behind < -0.5 and ang < 0.7 and d < 900.0 and f.pass_t <= 0.0:
+		# 快要交錯：提早往對方尾後的方向轉，技術越好轉得越早
+		if d < 450.0 + 450.0 * f.skill:
+			f.pass_t = 2.2
+			var right := f.basis.x
+			f.pass_side = signf(right.dot(to)) if absf(right.dot(dir)) > 0.05 else (1.0 if rng.randf() < 0.5 else -1.0)
+	if f.pass_t > 0.0 and behind < 0.2 and ang < 1.2:
+		var fw := f.fwd()
+		var right := Vector3(-fw.z, 0, fw.x).normalized()
+		return [fw * 0.5 + right * f.pass_side + Vector3.UP * f.tilt, 0.2 if f.speed > CORNER_SPEED else 1.0]
+	if d < maxf(110.0, closing * 0.4) and ang < 1.0:
+		return [f.fwd() + f.basis.y * 0.9, 0.0]       # 避免相撞
+	if behind > 0.25 and ang < 1.0 or ang < 0.35:
+		# 咬到了：瞄準提前點，配合對方速度留在機砲距離
+		var spd := clampf(t.speed + (d - 380.0) * 0.2, 220.0, TOP_SPEED)
+		var aim := gun_aim(f, t)
+		if closing > 90.0 and d < 600.0 and ang > 0.35:
+			aim += Vector3.UP * d * 0.5               # 高位 Yo-Yo，免得衝過頭
+		return [aim, clampf(0.5 + (spd - f.speed) * 0.03, -1.0, 1.0)]
+	# 還在搶位置：往對方尾後切，煞到最會轉的速度
+	var slot := t.pos + t.vel() * minf(d / 700.0, 1.2) - t.fwd() * minf(d * 0.5, 380.0) + Vector3.UP * f.tilt * d * 0.6
+	var brake := f.speed > CORNER_SPEED + 25.0 and ang > 0.7
+	return [slot - f.pos, -1.0 if brake else 1.0]
 
 
 ## 轉彎能力隨速度變化：慢時升力不足，快時受 G 力限制
@@ -908,6 +989,8 @@ func _move_dir(f: Fighter, dt: float) -> Vector3:
 
 func _weapons(f: Fighter, dt: float) -> void:
 	f.firing = false
+	if not armed:
+		return
 	if f.state == Fighter.State.STRIKE and f.goal and f.egress_t <= 0.0:
 		_strike_weapons(f)
 	var t := f.target
@@ -1164,7 +1247,10 @@ func _check_end() -> void:
 			f.fate = Fighter.Fate.WITHDRAWN
 			f.threat = null
 			_emit("withdrawn", f)
-	if done:
+	if is_duel:
+		if team_flying(0).is_empty() or team_flying(1).is_empty():
+			result = Result.LOSE if team_flying(0).is_empty() else Result.WIN
+	elif done:
 		done_t += 1.0 / 60.0
 		if team_flying(0).is_empty() or done_t > 16.0:
 			result = Result.WIN
