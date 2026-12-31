@@ -14,11 +14,13 @@ static var _stores := {}
 
 
 ## 翼尖位置（機體座標，右側），凝結尾從這裡拉出
-static func wingtip(enemy: bool, wind := false) -> Vector3:
+static func wingtip(enemy: bool, wind := false, prime := false) -> Vector3:
+	if prime:
+		return Vector3(6.3, -0.1, 4.6)
 	return Vector3(5.6, 0.05, -0.6) if wind else Vector3(5.8 if enemy else 6.2, 0, 3.4)
 
 
-static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false) -> ArrayMesh:
+static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false) -> ArrayMesh:
 	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -36,7 +38,15 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 		_loft(st, nozzle.x, nozzle.y, [[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0],
 			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
 		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
-		if wind:       # ACE 隊：前掠翼加前翼，全場唯一的剪影
+		if prime:      # 夜燕：鐮刀翼加剪刀狀長尾，像燕子
+			_wing(st, Vector3(s * 0.4, 0.08, -6.6), Vector3(s * 1.7, 0.1, -1.9), Vector3(s * 1.7, 0.1, 0.5), Vector3(s * 0.7, 0.1, 0.5), 0.08, 0.1, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.0, 0.05, -2.2), Vector3(s * 3.1, 0.28, -0.3), Vector3(s * 3.1, 0.28, 2.6), Vector3(s * 1.0, 0.05, 4.0), 0.34, 0.2, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 3.1, 0.28, -0.3), Vector3(s * 5.2, 0.12, 2.3), Vector3(s * 5.2, 0.12, 3.7), Vector3(s * 3.1, 0.28, 2.6), 0.2, 0.11, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 5.2, 0.12, 2.3), Vector3(s * 6.3, -0.1, 4.5), Vector3(s * 6.3, -0.1, 4.75), Vector3(s * 5.2, 0.12, 3.7), 0.11, 0.04, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.4, -0.05, 4.4), Vector3(s * 2.3, 0.05, 7.6), Vector3(s * 2.3, 0.05, 9.0), Vector3(s * 1.4, -0.05, 7.2), 0.2, 0.13, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 2.3, 0.05, 7.6), Vector3(s * 3.3, 0.15, 11.4), Vector3(s * 3.3, 0.15, 11.6), Vector3(s * 2.3, 0.05, 9.0), 0.13, 0.04, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.4, 0.2, 4.2), Vector3(s * 2.2, 1.9, 6.7), Vector3(s * 2.2, 1.9, 7.4), Vector3(s * 1.4, 0.2, 6.6), 0.15, 0.05, PAINT, mark, 0.92)
+		elif wind:     # ACE 隊：前掠翼加前翼，全場唯一的剪影
 			_wing(st, Vector3(s * 1.0, 0.02, 0.4), Vector3(s * 5.6, 0.05, -2.0), Vector3(s * 5.6, 0.05, -0.9), Vector3(s * 1.0, 0.02, 4.9), 0.34, 0.08, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 0.62, 0.2, -5.0), Vector3(s * 2.9, 0.32, -3.7), Vector3(s * 2.9, 0.32, -3.1), Vector3(s * 0.7, 0.2, -3.1), 0.1, 0.04, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.9)
@@ -56,11 +66,11 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 			_wing(st, Vector3(s * 1.1, 0.25, 2.9), Vector3(s * 1.85, 3.0, 5.7), Vector3(s * 1.85, 3.0, 6.9), Vector3(s * 1.1, 0.25, 6.4), 0.17, 0.05, PAINT, mark, 0.6)
 	st.generate_normals()
 	var mesh := st.commit()
-	mesh.surface_set_material(0, _paint(enemy, wind, shadow, top))
+	mesh.surface_set_material(0, _paint(enemy, wind, shadow, top, prime))
 	return mesh
 
 
-static func _paint(enemy: bool, wind: bool, shadow: int, top: bool) -> ShaderMaterial:
+static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool) -> ShaderMaterial:
 	if _noise == null:
 		var n := FastNoiseLite.new()
 		n.frequency = 0.016
@@ -77,7 +87,7 @@ static func _paint(enemy: bool, wind: bool, shadow: int, top: bool) -> ShaderMat
 		mat.set_shader_parameter("paint_a", Color(0.27, 0.31, 0.365))
 		mat.set_shader_parameter("paint_b", Color(0.23, 0.265, 0.315))
 		mat.set_shader_parameter("belly", Color(0.34, 0.375, 0.42))
-		mat.set_shader_parameter("gale", 1.0)
+		mat.set_shader_parameter("gale", 2.0 if prime else 1.0)
 	elif shadow:
 		mat.set_shader_parameter("paint_a", Color(0.74, 0.725, 0.69))
 		mat.set_shader_parameter("paint_b", Color(0.69, 0.675, 0.64))
@@ -94,8 +104,8 @@ static func _paint(enemy: bool, wind: bool, shadow: int, top: bool) -> ShaderMat
 
 
 ## 掛載：剩幾枚就畫幾枚。aam = 空對空，agm = 對地；同樣數量的共用一份網格
-static func stores(enemy: bool, aam: int, agm: int, wind := false) -> ArrayMesh:
-	var key := [enemy, aam, agm, wind]
+static func stores(enemy: bool, aam: int, agm: int, wind := false, prime := false) -> ArrayMesh:
+	var key := [enemy, aam, agm, wind, prime]
 	if _stores.has(key):
 		return _stores[key]
 	var st := SurfaceTool.new()
@@ -108,7 +118,9 @@ static func stores(enemy: bool, aam: int, agm: int, wind := false) -> ArrayMesh:
 		if x < 1.3 or x > 5.2:
 			continue
 		var z := lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)
-		if wind:
+		if prime:
+			z = lerpf(0.6, 3.0, (x - 1.3) / 4.3)
+		elif wind:
 			z = lerpf(2.4, -0.6, (x - 1.3) / 4.3)      # 跟著前掠翼往前
 		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6, Color(0.36, 0.39, 0.43) if wind else Color(0.78, 0.79, 0.78))
 		_box(st, Vector3(s * x, -0.2, z), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
