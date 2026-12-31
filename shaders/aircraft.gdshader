@@ -7,7 +7,7 @@ uniform vec3 paint_a : source_color = vec3(0.47, 0.51, 0.55);
 uniform vec3 paint_b : source_color = vec3(0.33, 0.37, 0.42);
 uniform vec3 belly : source_color = vec3(0.6, 0.63, 0.66);
 uniform float splinter = 0.0;     // 0 = 柔邊雲狀迷彩，1 = 硬邊折線迷彩
-uniform float gale = 0.0;         // 1 = ACE 隊：珍珠白底、墨筆風紋、翡翠細線
+uniform float gale = 0.0;         // 1 = ACE 隊：午夜藍灰霧面金屬，只有一條翡翠細線
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
 varying vec3 at;
 varying vec3 face;
@@ -35,19 +35,6 @@ void fragment() {
 	vec3 col = mix(paint_a, paint_b, mask);
 	col = mix(col, belly, smoothstep(-0.35, -0.65, face.y));
 
-	if (gale > 0.5) {
-		// 風紋從機首往翼尖掃，飛白沿筆畫方向拉長
-		float reach = abs(at.x) + abs(at.y) * 0.5;
-		float flow = reach * 0.62 - at.z * 0.2 + 0.5 * sin(at.z * 0.55 + reach * 0.5);
-		float dry = texture(noise, vec2(flow * 0.9, at.z * 0.03 + at.x * 0.02)).r;
-		float t = fract(flow * 0.72 + 0.2);
-		float ink = smoothstep(0.52, 0.6, t + (dry - 0.5) * 0.5) * (1.0 - smoothstep(0.86, 0.93, t + (dry - 0.5) * 0.18));
-		ink *= smoothstep(-6.5, -4.0, at.z);
-		float jade = smoothstep(0.4, 0.42, t) * (1.0 - smoothstep(0.45, 0.47, t)) * smoothstep(-5.5, -3.5, at.z);
-		col = mix(col, vec3(0.025, 0.035, 0.045), ink * 0.92);
-		col = mix(col, vec3(0.02, 0.42, 0.3), jade);
-	}
-
 	float kind = COLOR.a;
 	bool metal = kind < 0.4;
 	vec3 tint = pow(COLOR.rgb, vec3(2.2));
@@ -66,6 +53,14 @@ void fragment() {
 	if (!metal) {
 		float lines = max(seam(p.y + floor(p.x * 0.55) * 0.7, 2.1, 0.009), seam(p.x + 0.4, 1.8, 0.008));
 		col *= 1.0 - 0.38 * lines;
+	}
+	if (gale > 0.5 && !metal) {
+		rough -= 0.1;
+		metallic = 0.45;
+		// 沿前掠翼走的單一細線，在機背會合成淺 V
+		float px = max(fwidth(at.z) + fwidth(at.x) * 0.5, 0.001);
+		float line = 1.0 - smoothstep(0.026, 0.026 + px, abs(at.z - 3.0 + 0.62 * abs(at.x)));
+		col = mix(col, vec3(0.05, 0.42, 0.32), line * step(0.3, face.y) * step(kind, 1.1) * step(0.8, kind) * 0.9);
 	}
 	// 翼面識別標誌：圓環內的三角
 	vec2 m = vec2(abs(at.x) - 3.75, at.z - 1.95);
