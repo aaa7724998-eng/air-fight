@@ -115,6 +115,7 @@ func set_night(amount: float, now := false) -> void:
 
 
 func _process(dt: float) -> void:
+	dt = minf(dt, 0.05)      # 卡一下也不會把閃電整個跳過
 	for i in _now.size():
 		_now[i] = move_toward(_now[i], _goal[i], dt * absf(_goal[i] - _now[i]) * 0.5 + dt * 0.01)
 	_night = move_toward(_night, _night_goal, dt * 0.08)
@@ -136,8 +137,8 @@ func _apply(dt: float) -> void:
 	var sky := _world.sky
 	sky.sky_top_color = top + Color(0.3, 0.34, 0.42) * lit
 	sky.sky_horizon_color = low + Color(0.3, 0.34, 0.42) * lit
-	sky.ground_horizon_color = low
-	sky.ground_bottom_color = low
+	sky.ground_horizon_color = low + Color(0.3, 0.34, 0.42) * lit
+	sky.ground_bottom_color = low + Color(0.3, 0.34, 0.42) * lit
 	sky.sky_cover_modulate = Color(1, 1, 1, 1) * _night * (1.0 - grey)
 	var env := _world.env
 	env.fog_light_color = haze + Color(0.22, 0.25, 0.32) * lit
