@@ -94,7 +94,7 @@ void fragment() {
 		metallic = 0.45;
 		// 沿前掠翼走的單一細線，在機背會合成淺 V
 		float px = max(fwidth(at.z) + fwidth(at.x) * 0.5, 0.001);
-		float line = 1.0 - smoothstep(0.026, 0.026 + px, gale > 1.5 ? abs(at.z - 2.2 - 0.18 * at.x * at.x * 0.45) : abs(at.z - 3.0 + 0.62 * abs(at.x)));      // 夜燕的線沿鐮刀翼彎
+		float line = 1.0 - smoothstep(0.026, 0.026 + px, gale > 1.5 ? abs((at.z + 5.3 - 2.745 * abs(at.x)) * 0.62) + step(abs(at.x), 0.75) : abs(at.z - 3.0 + 0.62 * abs(at.x)));      // 夜燕的線平行翼前緣，收翼時翼套和活動翼連成一線
 		col = mix(col, vec3(0.05, 0.42, 0.32), line * step(0.3, face.y) * step(kind, 1.1) * step(0.8, kind) * 0.9);
 	}
 	if (ash > 0.0 && !metal) {

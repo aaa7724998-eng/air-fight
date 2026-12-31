@@ -78,6 +78,12 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind, f.shadow, f.drift, f.prime)
 		mi.scale = Vector3.ONE * PLANE_SCALE
+		if f.prime:      # 可變後掠翼是獨立零件，每幀依 sweep 轉動
+			for side: float in [-1.0, 1.0]:
+				var wing := MeshInstance3D.new()
+				wing.mesh = PlaneMeshBuilder.build_wing(side)
+				wing.name = "WingL" if side < 0.0 else "WingR"
+				mi.add_child(wing)
 		var burner := Node3D.new()
 		burner.name = "Burner"
 		for at: Vector3 in PlaneMeshBuilder.NOZZLES:
@@ -467,10 +473,14 @@ func render(dt: float, real: float, a: float) -> void:
 			jet.scale = Vector3(1, length, 1)
 			jet.position.z = PlaneMeshBuilder.NOZZLES[0].z + 2.2 * length      # 縮短時仍貼著噴口
 			jet.set_instance_shader_parameter("power", clampf(f.throttle * 1.6 - 0.35, 0.12, 1.25))
+		var sweep := _sweep(f)
+		if f.prime:
+			body.get_node("WingL").transform = PlaneMeshBuilder.wing_pose(-1.0, sweep)
+			body.get_node("WingR").transform = PlaneMeshBuilder.wing_pose(1.0, sweep)
 		var stores: MeshInstance3D = body.get_node("Stores")
 		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm, f.wind, f.prime)
 		for i in 2:
-			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime) * PLANE_SCALE
+			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, sweep) * PLANE_SCALE
 			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
 			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind or f.drift else 0.22), dt * 1.5)
@@ -516,6 +526,11 @@ func _move_sites(dt: float) -> void:
 			n.position = g.pos - Vector3.UP * 6.0
 			n.rotation.y = atan2(-g.heading.x, -g.heading.z)
 			UnitMesh.animate(n, g, _clock)
+
+
+## 夜燕的收翼程度，0 = 全展開，1 = 收成三角形
+static func _sweep(f: Fighter) -> float:
+	return f.get("sweep") if "sweep" in f else smoothstep(230.0, 420.0, f.speed)
 
 
 ## 機頭和航跡分開時，氣流從機翼整片剝離
