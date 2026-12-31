@@ -677,7 +677,7 @@ func _draw_caption() -> void:
 	if big_map() or rig.shot != CameraRig.Shot.STUNT or rig.why == "":
 		return
 	var a := clampf(rig._shot_t * 4.0, 0.0, 1.0)
-	var y := size.y * 0.68
+	var y := size.y * 0.6
 	_text(Vector2(size.x * 0.5 - 400, y), rig.subject.nick, 26, Color(ALLY if rig.subject.team == 0 else FOE, a), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	_text(Vector2(size.x * 0.5 - 400, y + 38), rig.why if rig.outcome == "" else rig.outcome, 32, Color(1, 1, 1, a), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	var from: Vector3 = view.pose(rig.subject, alpha)
@@ -967,15 +967,15 @@ func _draw_radio() -> void:
 		var a := fade * (1.0 if now else 0.72)
 		var line := "%s　%s" % [l.who, l.text]
 		var tw := _font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
-		if tw > w:
-			sz = int(sz * w / tw)
+		if tw > w - 66.0:
+			sz = int(sz * (w - 66.0) / tw)
 		var full := _font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 		var name_w := _font.get_string_size(l.who + "　", HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
-		var px := x + (w - full) * 0.5
+		var px := x + 62.0 + maxf(0.0, w - 62.0 - full) * 0.5      # 左邊留給頭像
 		if now:
 			draw_rect(Rect2(px - 16, y - 34, full + 32, 48), Color(0, 0.03, 0.06, 0.55 * fade))
 			if fade > 0.6:            # 說話者的頭像，疊在字幕左端
-				Portrait.draw(self, Rect2(maxf(px - 82, x - 20), y - 42, 62, 62), l.who, _line_t > 1.0)
+				Portrait.draw(self, Rect2(px - 80, y - 42, 62, 62), l.who, _line_t > 1.0)
 		_text(Vector2(px, y), l.who, sz, Color(persona_color(l.persona), a))
 		_text(Vector2(px + name_w, y), l.text, sz, Color(1, 1, 1, a))
 		y -= 50 if now else 32
