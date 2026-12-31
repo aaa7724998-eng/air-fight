@@ -28,6 +28,11 @@ func _init() -> void:
 				if not font.has_char(part.unicode_at(c)):
 					bad += 1
 					print("缺字: ", part[c], " in ", part)
+	var src_enemy := FileAccess.get_file_as_string("res://scripts/radio/enemy_lines.gd")
+	for i in src_enemy.length():
+		if src_enemy.unicode_at(i) > 127 and not font.has_char(src_enemy.unicode_at(i)):
+			bad += 1
+			print("缺字: ", src_enemy[i])
 	for path: String in ["res://scripts/view/hud.gd", "res://scripts/main.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		for i in src.length():
@@ -66,12 +71,12 @@ func _init() -> void:
 		if s == 0:
 			print("\n".join(log))
 		sim.dispose()
-	bad += _quiet(4) + _quiet(1)
+	bad += _quiet(4) + _quiet(1) + _open_channel()
 	print("平均每 %.1f 秒一句" % (secs / said))
 	quit(1 if bad else 0)
 
 
-## 燕子只會在隊友問話後立刻答「是」或「不是」；單飛時完全不說話
+## 燕子只會在隊友問話後（中間最多插進兩句緊急通報）答「是」或「不是」；單飛時完全不說話
 func _quiet(aces: int) -> int:
 	var bad := 0
 	var replies := 0
@@ -94,11 +99,43 @@ func _quiet(aces: int) -> int:
 		for i in log.size():
 			if log[i].begins_with("燕子"):
 				replies += 1
-				if log[i] not in ["燕子：是。", "燕子：不是。"] or i == 0 or not log[i - 1].contains("：燕子，"):
+				if log[i] not in ["燕子：是。", "燕子：不是。"] or i == 0 or not log.slice(maxi(0, i - 3), i).any(func(l: String) -> bool: return l.contains("：燕子，")):
 					bad += 1
 					print("燕子說錯話: ", log[i])
 		sim.dispose()
 	if aces == 1 and replies > 0 or aces == 4 and replies == 0:
 		bad += 1
 	print("%s 燕子（%d 人編隊）回答 %d 次" % ["FAIL" if bad else "PASS", aces, replies])
+	return bad
+
+
+## 公頻：SHADOW 22 在場時要聽得到他說話；單飛時敵人自言自語，燕子不回
+func _open_channel() -> int:
+	var bad := 0
+	for aces: int in [4, 1]:
+		var m := Mission.new()
+		m.aces = aces
+		m.cap = 2
+		m.reserve = 0
+		m.shadows = [22]
+		m.defend = true
+		var top := 0
+		var log: Array[String] = []
+		for s in 3:
+			var sim := BattleSim.new(s, m, [0, 0, 0, 1])
+			var radio := RadioDirector.new(sim)
+			radio.line_started.connect(func(w: String, nick: String, p: String, text: String, _d: float) -> void:
+				if p == "enemy" or not log.is_empty() and log[-1].begins_with("敵"):
+					log.append(("敵 " if p == "enemy" else "　 ") + (nick if nick else w) + "：" + text))
+			while (sim.result == BattleSim.Result.ONGOING or not radio.idle()) and radio.clock < 120.0:
+				sim.step(1.0 / 60.0)
+				for e in sim.drain():
+					radio.handle(e)
+				radio.update(1.0 / 60.0)
+			sim.dispose()
+		for l in log:
+			top += int(l.begins_with("敵 SHADOW 22："))
+			bad += int("燕子：" in l and aces == 1 or "{" in l)
+		bad += int(top == 0)
+		print("%s 公頻（%d 人）22 說了 %d 句\n%s" % ["FAIL" if bad else "PASS", aces, top, "\n".join(log)])
 	return bad

@@ -368,6 +368,7 @@ func _threat(v: VBoxContainer) -> void:
 	_label(v, "%s遭到攻擊！" % Campaign.info(c.threat.to).name, 28, Hud.FOE)
 	_label(v, "%s派出 %d 個小隊，從%s來犯。" % [foe.short, c.threat.squads, Campaign.info(c.threat.from).name], 21)
 	var seen := c.defend_mission().shadow_text()
+	_label(v, "%s：%s。" % [c.defend_mission().title(), c.defend_mission().help()], 20, GOLD)
 	if seen != "":
 		_label(v, "確認 %s！" % seen, 21, GOLD)
 	_button(v, "出擊攔截", RED, func() -> void: defend_requested.emit())
@@ -390,7 +391,7 @@ func _province(v: VBoxContainer) -> void:
 		_label(v, "我方領土。" + ("與敵國接壤。" if c.is_border(sel) else ""), 21, Color(1, 1, 1, 0.75))
 		return
 	var m := c.attack_mission(sel)
-	_label(v, "駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
+	_label(v, "%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.title(), Theater.STYLE_NAMES[Theater.style(sel)], c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
 	if not m.shadows.is_empty():
 		_label(v, "確認 %s" % m.shadow_text(), 21, Hud.FOE)
 	if p.capital and p.nation == c.owner[sel]:

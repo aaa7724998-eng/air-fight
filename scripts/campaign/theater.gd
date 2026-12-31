@@ -1,0 +1,135 @@
+class_name Theater
+extends RefCounted
+## 每個省份的戰場：地形樣式與戰鬥類型，依大地圖上的位置決定。
+
+## 進攻：打機場、襲港、艦隊決戰、地面推進、攔截車隊、軌道砲、洲際飛彈；防守：空襲、登陸、裝甲、無人機
+enum Kind { AIRFIELD, PORT, FLEET, PUSH, CONVOY, RAILGUN, MISSILE, AIR_RAID, LANDING, ARMOR, DRONES }
+## 地形： isles 群島、sea 外海、bay 海灣、plain 平原、mountain 山地、valley 谷地、mesa 台地、crater 火山口湖
+const PLACES := [
+	["bay", Kind.AIRFIELD], ["bay", Kind.PORT], ["plain", Kind.PUSH], ["plain", Kind.PUSH], ["bay", Kind.PORT],
+	["valley", Kind.CONVOY], ["mountain", Kind.AIRFIELD], ["mountain", Kind.MISSILE], ["valley", Kind.CONVOY], ["mountain", Kind.RAILGUN],
+	["plain", Kind.AIRFIELD], ["sea", Kind.FLEET], ["plain", Kind.PUSH], ["valley", Kind.AIRFIELD], ["mesa", Kind.MISSILE],
+	["crater", Kind.AIRFIELD], ["bay", Kind.PORT], ["plain", Kind.AIRFIELD], ["sea", Kind.FLEET], ["valley", Kind.CONVOY],
+	["plain", Kind.PUSH], ["mesa", Kind.RAILGUN], ["isles", Kind.AIRFIELD], ["sea", Kind.FLEET], ["bay", Kind.PORT],
+	["isles", Kind.MISSILE], ["bay", Kind.PORT], ["isles", Kind.AIRFIELD], ["isles", Kind.RAILGUN], ["sea", Kind.FLEET],
+]
+const STYLE_NAMES := {"isles": "群島", "sea": "外海", "bay": "海灣", "plain": "平原", "mountain": "山地", "valley": "谷地",
+	"mesa": "台地", "crater": "火山口湖"}
+## 名稱、目標的稱呼（無線電用）、作戰說明
+const INFO := {
+	Kind.AIRFIELD: ["攻擊機場", "機場", "摧毀跑道、機庫、塔台和油庫。炸掉跑道，敵方增援就上不來"],
+	Kind.PORT: ["襲擊港口", "港口", "摧毀起重機、油庫、倉庫和停泊的運輸艦，小心驅逐艦的防空飛彈"],
+	Kind.FLEET: ["艦隊決戰", "艦隊", "擊沉航空母艦和護航艦。打沉航母，艦載機就飛不起來"],
+	Kind.PUSH: ["地面推進", "敵軍", "我方戰車縱隊會往前推進。清掉前方的戰車和碉堡，縱隊全滅就失敗"],
+	Kind.CONVOY: ["攔截車隊", "車隊", "補給車隊正在穿越谷地，逃掉三輛以上就失敗"],
+	Kind.RAILGUN: ["軌道砲陣地", "軌道砲", "軌道砲充能後會射穿直線上的飛機。先打電源或直接摧毀砲身"],
+	Kind.MISSILE: ["洲際飛彈基地", "發射井", "倒數結束前摧毀所有發射井，只要有一枚升空就失敗"],
+	Kind.AIR_RAID: ["攔截空襲", "敵機", "把來犯的敵機趕走"],
+	Kind.LANDING: ["反登陸", "登陸艇", "登陸艇正駛向海岸，每上岸一艘防線就會受損"],
+	Kind.ARMOR: ["阻擋裝甲部隊", "敵軍", "敵方戰車正逼近城市，每突破一輛防線就會受損"],
+	Kind.DRONES: ["無人機蜂群", "無人機", "大批自殺無人機朝城市飛來，在抵達前打下來"],
+}
+
+
+static func style(place: int) -> String:
+	return "isles" if place < 0 else PLACES[place][0]
+
+
+static func kind(place: int) -> Kind:
+	return Kind.AIRFIELD if place < 0 else PLACES[place][1]
+
+
+## 防守戰的類型：臨海的地方會遇到登陸，內陸會遇到裝甲部隊，到處都可能有空襲和無人機
+static func defence(place: int, turn: int) -> Kind:
+	if turn <= 4:
+		return Kind.AIR_RAID
+	var surface: Kind = Kind.LANDING if style(place) in ["isles", "sea", "bay"] else (Kind.ARMOR if style(place) in ["plain", "valley"] else Kind.DRONES)      # 山地和台地戰車開不進來
+	return [Kind.AIR_RAID, surface, surface, Kind.DRONES][absi(hash([place, turn, 17])) % 4]
+
+
+## 隨機挑一個戰場，給單場出擊用
+static func any_place(rng: RandomNumberGenerator) -> int:
+	return rng.randi() % PLACES.size()
+
+
+## 依戰鬥類型排出地面單位： [種類, 相對戰場中心的位置, 是否為任務目標, 陣營, 目的地（可省略）]
+static func layout(m: Mission) -> Array:
+	var out := []
+	var add := func(k: String, x: float, z: float, key := false, team := 1, to: Variant = null) -> void:
+		out.append([k, Vector2(x, z), key, team, to])
+	match m.kind:
+		Kind.PORT:
+			for x: float in [-420.0, 0.0, 420.0]:
+				add.call("CRANE", x, 560.0, true)
+			add.call("FUEL", -560.0, 60.0, true)
+			add.call("DEPOT", 300.0, 120.0, true)
+			add.call("CARGO", -300.0, 1050.0, true)
+			add.call("CARGO", 380.0, 1150.0, true)
+			add.call("DESTROYER", 0.0, 1750.0)
+			if m.tier > 0:
+				add.call("DESTROYER", -650.0, 1700.0)
+			add.call("HELI", 200.0, 600.0)
+		Kind.FLEET:
+			add.call("CARRIER", 0.0, 0.0, true)
+			for p: Vector2 in [Vector2(-900, 500), Vector2(900, 500), Vector2(0, 1300)].slice(0, 2 + int(m.tier > 0)):
+				add.call("DESTROYER", p.x, p.y, true)
+			add.call("CARGO", 500.0, -700.0)
+			add.call("HELI", -300.0, 400.0)
+			add.call("HELI", 300.0, 500.0)
+		Kind.PUSH:
+			for i in 8:
+				add.call("TANK", (i % 4 - 1.5) * 130.0, 2500.0 + (i / 4) * 130.0, false, 0, Vector2((i % 4 - 1.5) * 130.0, -200.0))
+			for i in 6:
+				add.call("TANK", (i - 2.5) * 190.0, 700.0 + (i % 2) * 220.0, true)
+			for x: float in [-420.0, 0.0, 420.0]:
+				add.call("BUNKER", x, 150.0, true)
+			add.call("SPAA", -300.0, 420.0)
+			add.call("SPAA", 340.0, 460.0)
+			for i in 2:
+				add.call("HELI", i * 700.0 - 350.0, 100.0)
+		Kind.CONVOY:
+			for i in 8:
+				add.call("TRUCK", -2600.0 - i * 110.0, 0.0, true, 1, Vector2(3300.0, 0.0))
+			for i in 2:
+				add.call("SPAA", -2500.0 - i * 480.0, 45.0, false, 1, Vector2(3300.0, 45.0))
+			add.call("TANK", -2400.0, -45.0, false, 1, Vector2(3300.0, -45.0))
+			add.call("HELI", -2500.0, 200.0, false, 1, Vector2(3300.0, 200.0))
+		Kind.RAILGUN:
+			add.call("RAILGUN", 0.0, 0.0, true)
+			add.call("POWER", -430.0, -160.0, true)
+			add.call("RADAR", 420.0, -200.0, true)
+			for i in 6:
+				add.call("DRONE", cos(TAU * i / 6.0) * 700.0, sin(TAU * i / 6.0) * 700.0)
+		Kind.MISSILE:
+			for x: float in [-480.0, 0.0, 480.0]:
+				add.call("SILO", x, 0.0, true)
+			add.call("RADAR", 0.0, -420.0)
+			add.call("BUNKER", 250.0, 380.0)
+			add.call("HELI", -200.0, 500.0)
+		Kind.LANDING:
+			for i in 8:
+				add.call("LANDER", (i % 4 - 1.5) * 260.0, 4300.0 + (i / 4) * 420.0, true, 1, Vector2((i % 4 - 1.5) * 200.0, 600.0))
+			add.call("DESTROYER", 0.0, 4700.0)
+		Kind.ARMOR:
+			for i in 9:
+				add.call("TANK", (i % 3 - 1) * 160.0, 2700.0 + (i / 3) * 260.0, true, 1, Vector2((i % 3 - 1) * 160.0, 0.0))
+			add.call("SPAA", 260.0, 2900.0, false, 1, Vector2(260.0, 100.0))
+			add.call("HELI", -300.0, 2700.0, false, 1, Vector2(-300.0, 400.0))
+		Kind.DRONES:
+			for i in 14:
+				add.call("DRONE", (i % 7 - 3) * 170.0, 6300.0 + (i / 7) * 800.0, true, 1, Vector2((i % 7 - 3) * 60.0, 0.0))
+	if m.kind == Kind.ARMOR and style(m.place) == "valley":      # 谷地是東西向，戰車沿著谷底來
+		for d: Array in out:
+			d[1] = Vector2(-d[1].y, d[1].x)
+			d[4] = Vector2(-d[4].y, d[4].x)
+	if m.defend:
+		return out
+	# 固定的防空陣地：艦隊靠軍艦自己防空，車隊有自走砲隨行
+	var sams := [Vector2(620, -330), Vector2(-700, 380), Vector2(80, -520)]
+	var guns := [Vector2(330, -220), Vector2(-250, 420), Vector2(600, 330)]
+	if m.kind not in [Kind.FLEET, Kind.CONVOY]:
+		for i in m.sam:
+			add.call("SAM", sams[i].x, sams[i].y)
+		for i in m.aaa:
+			add.call("AAA", guns[i].x, guns[i].y)
+	return out

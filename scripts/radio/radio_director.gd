@@ -28,6 +28,7 @@ var _busy_until := 0.0
 var _last_said := {}      ## 事件+人 -> 時間
 var _recent: Array[String] = []
 var _next_chatter := 14.0
+var _next_taunt := 13.0    ## 下次敵人在公頻喊話的時間
 var _next_ask := 9.0       ## 下次有人向沉默隊長問話的時間
 var _seq := 0
 
@@ -38,8 +39,9 @@ func _init(battle: BattleSim) -> void:
 
 func handle(e: Dictionary) -> void:
 	var type: String = e.type
+	_enemy(type, e)
 	if type == "order":
-		var text: String = ["", "%s，纏住敵機！" % e.squad, "%s，去打機場！" % e.squad, "%s，掩護%s！" % [e.squad, e.group],
+		var text: String = ["", "%s，纏住敵機！" % e.squad, "%s，去打%s！" % [e.squad, sim.mission.word()], "%s，掩護%s！" % [e.squad, e.group],
 			"%s全隊，撤退！" % e.squad][e.order]
 		_push(TOWER, "", "tower", text, 8, 4.0, 0.0)
 		return
@@ -51,12 +53,20 @@ func handle(e: Dictionary) -> void:
 		_warn_shadow(sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and q.launch_at < 0.0))
 		return
 	if type == "reinforce":
-		_push(TOWER, "", "tower", "注意，%s隊從機場起飛！" % e.group, 5, 6.0, 0.0)
+		_push(TOWER, "", "tower", ("注意，%s隊起飛了！" if sim.launcher() else "注意，敵方增援%s隊趕到！") % e.group, 5, 6.0, 0.0)
 		_warn_shadow(sim.squads.filter(func(q: Squad) -> bool: return q.name == e.group))
 	elif type == "runway_down":
-		_push(TOWER, "", "tower", "確認跑道癱瘓，敵方增援上不來了。", 5, 8.0, 0.0)
+		_push(TOWER, "", "tower", "確認航空母艦沉沒，艦載機飛不起來了。" if sim.mission.kind == Theater.Kind.FLEET else "確認跑道癱瘓，敵方增援上不來了。", 5, 8.0, 0.0)
 	elif type == "base_down":
 		_push(TOWER, "", "tower", "任務完成。全隊返航，辛苦了。", 5, 9.0, 1.0)
+	elif type == "rail_charge":
+		_push(TOWER, "", "tower", "軌道砲正在充能，瞄準%s！改變航向！" % e.who.callsign, 5, 2.5, 0.0)
+	elif type == "tired":
+		_push(TOWER, "", "tower", "SHADOW 22 跟不上了！就是現在！", 6, 4.0, 0.0)
+	elif type == "breach":
+		_push(TOWER, "", "tower", "%s突破防線！" % e.group, 5, 3.0, 0.0)
+	elif type == "icbm":
+		_push(TOWER, "", "tower", "洲際飛彈升空了……我們失敗了。", 7, 30.0, 0.0)
 	if type == "withdrawn" and sim.done:
 		return
 	if type == "lose":
@@ -86,6 +96,9 @@ func _warn_shadow(list: Array) -> void:
 
 func update(dt: float) -> void:
 	clock += dt
+	if clock > _next_taunt and sim.result == BattleSim.Result.ONGOING and not sim.done:
+		_next_taunt = clock + randf_range(20.0, 30.0)
+		_taunt()
 	if clock > _next_ask and sim.result == BattleSim.Result.ONGOING:
 		_next_ask = clock + randf_range(14.0, 22.0)
 		var askers := sim.team_flying(0).filter(func(f: Fighter) -> bool: return f.voice != "")
@@ -122,6 +135,61 @@ func idle() -> bool:
 	return _queue.is_empty() and clock >= _busy_until
 
 
+## 敵人在公頻上對戰況的反應；一般敵機話少一點，免得蓋過自己人
+func _enemy(type: String, e: Dictionary) -> void:
+	var f: Fighter = e.who
+	var t: Fighter = e.get("target")
+	if type == "kill_multi":
+		type = "kill"
+	elif type == "clash":             # 事件的主角是被逼退的 ACE，開口的是 22
+		f = e.target
+		t = e.who
+	elif type == "base_down":
+		var left := sim.team_flying(1)
+		f = null if left.is_empty() else left.pick_random()
+	if f == null or f.team != 1 or not EnemyLines.LINES.has(type):
+		return
+	var voice := EnemyLines.voice(f)
+	var pool: Array = EnemyLines.LINES[type].get(voice, []).filter(func(l: String) -> bool: return l not in _recent)
+	var key := "enemy_" + type + voice
+	if pool.is_empty() or clock - _last_said.get(key, -999.0) < 12.0 or randf() > {"grunt": 0.3, "shadow": 0.6, "shadow22": 1.0}[voice]:
+		return
+	_last_said[key] = clock
+	var line: String = pool.pick_random()
+	_recent.append(line)
+	_push(f.callsign, "", "enemy", _fill(_fill(line, "{me}", f.callsign), "{t}", t.callsign if t else "你"), 6 if voice == "shadow22" else 3, 6.0, 0.0)
+
+
+## 公頻對嗆：敵人先開口，我方隊友回嘴；只有燕子在時沒人回
+func _taunt() -> void:
+	var foes := sim.team_flying(1)
+	if foes.is_empty():
+		return
+	foes.sort_custom(func(a: Fighter, b: Fighter) -> bool: return (a.shadow if a.shadow else 9999) < (b.shadow if b.shadow else 9999))
+	var f: Fighter = foes[0] if foes[0].shadow and randf() < 0.7 else foes.pick_random()      # 有 SHADOW 在場就輪不到別人說話
+	var voice := EnemyLines.voice(f)
+	var mates := sim.team_flying(0).filter(func(m: Fighter) -> bool: return not m.quiet)
+	if mates.is_empty():
+		var pool: Array = EnemyLines.DUELS.alone.filter(func(d: Array) -> bool: return d[0] == voice and d[1] not in _recent)
+		if not pool.is_empty():
+			var said: Array = pool.pick_random()
+			_recent.append(said[1])
+			_push(f.callsign, "", "enemy", said[1], 4, 5.0, 0.0)
+		return
+	var options := []                 # 只挑現場有人接得上話的
+	for d: Array in EnemyLines.DUELS[voice]:
+		for m: Fighter in mates:
+			var id := m.voice if d[1].has(m.voice) else ("" if m.voice != "" else m.persona)
+			if d[1].has(id) and d[0] not in _recent:
+				options.append([d[0], m, d[1][id]])
+	if options.is_empty():
+		return
+	var o: Array = options.pick_random()
+	_recent.append(o[0])
+	_push(f.callsign, "", "enemy", o[0], 4, 5.0, 0.0)
+	_queue.back()["reply"] = [o[1], o[2]]
+
+
 ## 隊友向沉默的隊長問話；答案照當下的實際情況
 func _ask(asker: Fighter) -> bool:
 	var quiet := sim.team_flying(0).filter(func(f: Fighter) -> bool: return f.quiet)
@@ -138,8 +206,8 @@ func _ask(asker: Fighter) -> bool:
 	var a: Array = (fresh if not fresh.is_empty() else pool).pick_random()
 	_recent.append(a[1])
 	var yes: bool = truth[a[2]]
-	_push(asker.callsign, asker.nick, asker.persona, _fill(a[1], "{n}", f.nick), 4, 5.0, 0.0)
-	_queue.back()["reply"] = [f, "是。" if yes else "不是。", [asker, a[3] if yes else a[4]]]
+	_push(asker.callsign, asker.nick, asker.persona, _fill(a[1], "{n}", f.nick).replace("機場", sim.mission.word()), 4, 5.0, 0.0)
+	_queue.back()["reply"] = [f, "是。" if yes else "不是。", [asker, (a[3] if yes else a[4]).replace("機場", sim.mission.word())]]
 	return true
 
 
@@ -204,7 +272,7 @@ func pick(type: String, f: Fighter, e: Dictionary) -> String:
 	if _recent.size() > 30:
 		_recent.pop_front()
 	var t: Fighter = e.get("target")
-	raw = raw.replace("{g}", e.get("group", ""))
+	raw = raw.replace("{g}", e.get("group", "")).replace("機場", sim.mission.word())
 	raw = _fill(_fill(raw, "{me}", f.callsign), "{n}", other.nick if other else "兄弟")
 	return _fill(_fill(raw, "{t}", t.callsign if t else "敵機"), "{o}", other.callsign if other else "隊友")
 

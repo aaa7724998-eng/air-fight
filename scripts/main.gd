@@ -6,9 +6,9 @@ const INTRO := [
 	"沉穩可靠。隊長從不抗命，會把隊員一個個帶回來。",
 	"火力兇猛。隊長不愛護航也不愛撤退，可能抗命。",
 	"面面俱到。隊長顧人，什麼任務都能扛。",
-	"不會被擊落，像風一樣無視重力，飛彈邊打邊補。",
+	"不會被擊落、無視重力。燕子駕駛世界唯一的空優機「夜燕」。",
 ]
-const ROLES := [["牽制敵機", Squad.Order.AIR], ["攻擊機場", Squad.Order.STRIKE], ["護航", Squad.Order.ESCORT], ["留守", Squad.Order.NONE]]
+const ROLES := [["牽制敵機", Squad.Order.AIR], ["對地攻擊", Squad.Order.STRIKE], ["護航", Squad.Order.ESCORT], ["留守", Squad.Order.NONE]]
 
 var sim: BattleSim
 var radio: RadioDirector
@@ -46,6 +46,11 @@ func _scout() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = battle_seed if battle_seed >= 0 else randi()
 	mission = Mission.generate(rng, level if level >= 0 else [0, 0, 1, 1, 2][rng.randi() % 5])
+	if battle_seed < 0:             # 單場出擊：隨機挑一個省份的戰場
+		mission.place = Theater.any_place(rng)
+		mission.kind = Theater.kind(mission.place)
+		mission.base_name = Campaign.info(mission.place).name
+		mission.climate = Campaign.info(mission.place).climate
 
 
 func _new_battle() -> void:
@@ -76,7 +81,7 @@ func _new_battle() -> void:
 	hud.hide()
 	radio.line_started.connect(func(who: String, nick: String, persona: String, text: String, dur: float) -> void:
 		hud.say(who, nick, persona, text, dur)
-		sfx.speak(persona, dur))
+		sfx.speak("vet" if persona == "enemy" else persona, dur))      # 敵人借用低沉的那一種
 	hud.order_given.connect(_on_order)
 	hud.follow_requested.connect(view.rig.set_follow)
 	hud.pause_requested.connect(_show_pause)
@@ -214,7 +219,8 @@ func _lineup() -> Array:
 func _show_briefing() -> void:
 	var v := _open_panel(0.72)
 	v.add_theme_constant_override("separation", 12)
-	_label(v, ("防衛計劃：守住%s" if mission.defend else "作戰計劃：攻擊%s機場") % mission.base_name, 44)
+	_label(v, "%s：%s" % [mission.base_name, mission.title()], 44)
+	_label(v, mission.help(), 23, WARN_TEXT)
 	var tier: String = Mission.TIERS[mission.tier][0]
 	if mission.defend:
 		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住，防線歸零就失守" % [mission.foe, mission.cap, tier, mission.pilots(),
@@ -223,9 +229,9 @@ func _show_briefing() -> void:
 		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
 			mission.pilots(), mission.sam, mission.aaa], 24, Color(0.8, 0.88, 0.94))
 	if not mission.shadows.is_empty():
-		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 能和 ACE 正面較量" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
-	if mission.reserve > 0:
-		_label(v, "增援會陸續從機場起飛，炸掉跑道就能阻止", 21, Color(1, 1, 1, 0.6))
+		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 實力僅次於燕子" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
+	if mission.reserve > 0 and mission.kind not in [Theater.Kind.AIRFIELD, Theater.Kind.FLEET]:
+		_label(v, "敵方增援會從戰場外陸續趕到", 21, Color(1, 1, 1, 0.6))
 	for i in _lineup():
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -251,7 +257,7 @@ func _show_briefing() -> void:
 			b.add_theme_font_size_override("font_size", 25)
 			b.name = "Role_%d_%d" % [i, d[1]]
 			var grounded := campaign != null and not campaign.available(i)
-			b.disabled = d[1] != Squad.Order.NONE and (grounded or mission.defend and d[1] != Squad.Order.AIR)
+			b.disabled = d[1] != Squad.Order.NONE and (grounded or d[1] == Squad.Order.STRIKE and not mission.has_targets() or mission.defend and d[1] == Squad.Order.ESCORT)
 			if b.disabled:
 				b.modulate.a = 0.35
 	var going := roles.any(func(o: int) -> bool: return o != Squad.Order.NONE)
@@ -259,7 +265,7 @@ func _show_briefing() -> void:
 	_label(v, "軍力　我方 %d　對　敵方 %d" % [mission.our_power(roles), mission.enemy_power()], 26)
 	var verdict := "沒有小隊出擊"
 	if going and Squad.Order.STRIKE not in roles and not mission.defend:
-		verdict = "沒有小隊攻擊機場，任務幾乎不可能達成"
+		verdict = "沒有小隊對地攻擊，任務幾乎不可能達成"
 	elif going:
 		verdict = "預估成功率 %s　預估損失約 %.0f 架" % ["不到 5%" if p < 0.05 else "約 %d%%" % mini(95, roundi(p * 20.0) * 5), mission.predict_loss(roles)]
 	_label(v, verdict, 30, Hud.GOOD if p > 0.65 else (WARN_TEXT if p > 0.35 else Hud.FOE))
@@ -337,10 +343,10 @@ func _plan(m: Mission) -> void:
 		if not campaign.available(i):
 			roles[i] = Squad.Order.NONE
 		elif m.defend and roles[i] != Squad.Order.NONE:
-			roles[i] = Squad.Order.AIR
+			roles[i] = Squad.Order.STRIKE if i == 1 and m.has_targets() else Squad.Order.AIR
 	if roles.count(Squad.Order.NONE) == roles.size():
 		roles[BattleSim.ACE_SQUAD] = Squad.Order.AIR
-	if not m.defend and Squad.Order.STRIKE not in roles:
+	if m.has_targets() and Squad.Order.STRIKE not in roles:
 		roles[BattleSim.ACE_SQUAD] = Squad.Order.STRIKE      # 總得有人去打機場
 	_show_briefing()
 
@@ -377,14 +383,16 @@ func _show_result() -> void:
 	var dead: int = count.call(Fighter.Fate.KIA)
 	var lost: int = dead + count.call(Fighter.Fate.EJECTED)
 	var won := sim.result == BattleSim.Result.WIN
-	var title := "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign else "%s機場已摧毀") % mission.base_name
-	if sim.result == BattleSim.Result.DRAW:
+	var title := "%s守住了" % mission.base_name if mission.defend else ("攻佔%s" if campaign else "%s任務達成") % mission.base_name
+	if sim.failure != "":
+		title = sim.failure + "，任務失敗"
+	elif sim.result == BattleSim.Result.DRAW:
 		title = "燃料耗盡，任務失敗"
 	elif sim.result == BattleSim.Result.LOSE:
 		title = "防線崩潰，任務失敗" if mission.defend and sim.front <= 0.0 else "全隊撤離，任務失敗" if count.call(Fighter.Fate.WITHDRAWN) > 0 else "攻擊隊全數被擊落，任務失敗"
 	_label(v, title, 50)
 	var downed := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]).size()
-	_label(v, "擊落敵機 %d" % downed if mission.defend else "摧毀設施 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))
+	_label(v, "擊落敵機 %d" % downed if mission.defend else "摧毀目標 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))
 	_label(v, "損失 %d 架（出擊前預估 %.0f 架）" % [lost, mission.predict_loss(roles)], 32, Hud.GOOD if lost == 0 else WARN_TEXT)
 	var cols := _row(v)
 	cols.add_theme_constant_override("separation", 40)

@@ -39,10 +39,13 @@ var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
 var wind := false        ## ACE 隊：不會被擊落，飛行不受重力和能量限制
+var prime := false       ## ACE1：全世界最強，連 SHADOW 22 也贏不了他
 var rearm_t := 0.0
 var shadow := 0          ## SHADOW 的編號，越小越強；0 = 不是 SHADOW
 var drift := false       ## SHADOW 22：飛法和 ACE 隊同級，但會被擊落
 var dodge_cd := 0.0
+var pressure := 0.0      ## SHADOW 22 被 ACE1 緊咬的累積秒數
+var tired_t := 0.0       ## 體力透支、露出破綻的剩餘秒數
 var stagger_t := 0.0     ## ACE 被 SHADOW 22 逼退的剩餘秒數，期間無法開火
 var stunt_cd := 0.0
 var inert := false       ## 有慣性：機頭先動，航跡慢慢跟上
