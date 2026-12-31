@@ -3,7 +3,7 @@ extends RefCounted
 ## 每個省份的戰場：地形樣式與戰鬥類型，依大地圖上的位置決定。
 
 ## 進攻：打機場、襲港、艦隊決戰、地面推進、攔截車隊、軌道砲、洲際飛彈；防守：空襲、登陸、裝甲、無人機
-enum Kind { AIRFIELD, PORT, FLEET, PUSH, CONVOY, RAILGUN, MISSILE, AIR_RAID, LANDING, ARMOR, DRONES }
+enum Kind { AIRFIELD, PORT, FLEET, PUSH, CONVOY, RAILGUN, MISSILE, AIR_RAID, LANDING, ARMOR, DRONES, EVAC }
 ## 地形： isles 群島、sea 外海、bay 海灣、plain 平原、mountain 山地、valley 谷地、mesa 台地、crater 火山口湖
 const PLACES := [
 	["bay", Kind.AIRFIELD], ["bay", Kind.PORT], ["plain", Kind.PUSH], ["plain", Kind.PUSH], ["bay", Kind.PORT],
@@ -27,6 +27,7 @@ const INFO := {
 	Kind.AIR_RAID: ["攔截空襲", "敵機", "把來犯的敵機趕走"],
 	Kind.LANDING: ["反登陸", "登陸艇", "登陸艇正駛向海岸，每上岸一艘防線就會受損"],
 	Kind.ARMOR: ["阻擋裝甲部隊", "敵軍", "敵方戰車正逼近城市，每突破一輛防線就會受損"],
+	Kind.EVAC: ["撤退掩護", "追兵", "掩護撤退車隊離開，五輛以上脫身就成功。土地會讓出去，但部隊保得住"],
 	Kind.DRONES: ["無人機蜂群", "無人機", "大批自殺無人機朝城市飛來，在抵達前打下來"],
 }
 
@@ -158,6 +159,15 @@ static func layout(m: Mission) -> Array:
 				add.call("TANK", (i % 3 - 1) * 160.0, 2700.0 + (i / 3) * 260.0, true, 1, Vector2((i % 3 - 1) * 160.0, 0.0))
 			add.call("SPAA", 260.0, 2900.0, false, 1, Vector2(260.0, 100.0))
 			add.call("HELI", -300.0, 2700.0, false, 1, Vector2(-300.0, 400.0))
+		Kind.EVAC:                     # 車隊往南撤，追兵從北邊壓過來
+			for i in 9:
+				add.call("TRUCK", (i % 3 - 1) * 90.0, 100.0 + (i / 3) * 130.0, false, 0, Vector2((i % 3 - 1) * 90.0, 3600.0))
+			for i in 3:
+				add.call("TANK", (i - 1) * 200.0, -120.0, false, 0)
+			for i in 7:
+				add.call("TANK", (i % 4 - 1.5) * 200.0, -1500.0 - (i / 4) * 200.0, true, 1, Vector2((i % 4 - 1.5) * 150.0, 3000.0))
+			for i in 3:
+				add.call("HELI", (i - 1) * 400.0, -2000.0, true, 1, Vector2((i - 1) * 200.0, 2600.0))
 		Kind.DRONES:
 			for i in 14:
 				add.call("DRONE", (i % 7 - 3) * 170.0, 6300.0 + (i / 7) * 800.0, true, 1, Vector2((i % 7 - 3) * 60.0, 0.0))
