@@ -53,12 +53,17 @@ static func draw(canvas: CanvasItem, rect: Rect2, nation: int) -> void:
 			box.call(0, 0.66, 1, 0.34, Color("24163b"))
 			for i in 3:
 				_isle(canvas, o + Vector2((0.27 + i * 0.23) * w, 0.66 * h), h * (0.2 if i != 1 else 0.33), Color("efe6d2"))
-			_wave(canvas, o + Vector2(0, 0.76 * h), w, h * 0.055, Color("b99be0"))
-			_wave(canvas, o + Vector2(0, 0.89 * h), w, h * 0.045, Color("8663b5"))
+			_wave(canvas, o + Vector2(0.015 * w, 0.76 * h), w * 0.97, h * 0.055, Color("b99be0"))
+			_wave(canvas, o + Vector2(0.015 * w, 0.89 * h), w * 0.97, h * 0.045, Color("8663b5"))
 	# 布料起伏與邊
-	for i in 6:
-		var x := (i + 0.5) / 6.0
-		canvas.draw_rect(Rect2(o + Vector2(i / 6.0 * w, 0), Vector2(w / 6.0 + 0.5, h)), Color(0, 0, 0, 0.09 + 0.09 * sin(x * 13.0)))
+	for i in 12:
+		var fold := [0.0, 0.0]
+		for k in 2:
+			fold[k] = 0.09 + 0.09 * sin((i + k) / 12.0 * 13.0)
+		var x0 := o.x + i / 12.0 * w
+		var x1 := o.x + (i + 1) / 12.0 * w
+		canvas.draw_polygon([Vector2(x0, o.y), Vector2(x1, o.y), Vector2(x1, o.y + h), Vector2(x0, o.y + h)],
+			[Color(0, 0, 0, fold[0]), Color(0, 0, 0, fold[1]), Color(0, 0, 0, fold[1]), Color(0, 0, 0, fold[0])])
 	canvas.draw_rect(rect, Color(INK, 0.55), false, maxf(1.0, h * 0.015))
 
 
@@ -77,7 +82,7 @@ static func crest(canvas: CanvasItem, c: Vector2, r: float, nation: int) -> void
 		0: _sun(canvas, c + Vector2(0, r * 0.28), r * 0.52, Color("f0bd45"))
 		1: _sword(canvas, c, r * 0.68, Color("e6eaed"))
 		2: _peak(canvas, c + Vector2(0, -r * 0.42), r * 0.8, Color("f1f3f4"))
-		3: _crown(canvas, c + Vector2(0, -r * 0.05), r * 0.5, Color("f0c556"))
+		3: _crown(canvas, c + Vector2(0, -r * 0.05), r * 0.5, Color("fbf2d6"))
 		4: _compass(canvas, c - Vector2(0, r * 0.05), r * 0.56, Color("f3e7b8"))
 		_:
 			_isle(canvas, c + Vector2(0, r * 0.2), r * 0.62, Color("efe6d2"))

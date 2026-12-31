@@ -10,6 +10,7 @@ var _t := 0.0
 var _nick := ""
 var _line := ""
 var _nation := ""
+var _home := 0
 var _tone := Color.WHITE
 var _font: Font
 var _shot := SubViewport.new()
@@ -27,6 +28,7 @@ static func present(parent: Node, id: int) -> BossCard:
 func _fill(id: int) -> void:
 	var who: Dictionary = Campaign.BOSSES[NATION_OF[id]]
 	_nick = who.nick
+	_home = NATION_OF[id]
 	_line = who.desc
 	_nation = "%s　王牌飛行員" % Campaign.NATIONS[NATION_OF[id]].name
 	var look: Array = PlaneMeshBuilder.BOSSES[10 + id]
@@ -100,7 +102,9 @@ func _draw() -> void:
 	draw_texture_rect(_shot.get_texture(), Rect2(at + Vector2(w - 430 + sway, -26), Vector2(420, 230)), false, Color(1, 1, 1, show))
 	# 文字
 	var ink := clampf((_t - 0.25) / 0.35, 0.0, 1.0) * (1.0 - go)
-	draw_string(_font, at + Vector2(66, 42), _nation, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(_tone.lerp(Color.WHITE, 0.35), ink))
+	if ink > 0.5:
+		Flag.draw(self, Rect2(at + Vector2(66, 22), Vector2(36, 24)), _home)
+	draw_string(_font, at + Vector2(114, 42), _nation, HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(_tone.lerp(Color.WHITE, 0.35), ink))
 	draw_string_outline(_font, at + Vector2(54, 112), _nick, HORIZONTAL_ALIGNMENT_LEFT, -1, 66, 8, Color(0, 0, 0, 0.55 * ink))
 	draw_string(_font, at + Vector2(54, 112), _nick, HORIZONTAL_ALIGNMENT_LEFT, -1, 66, Color(1, 1, 1, ink))
 	draw_string(_font, at + Vector2(40, 153), _line, HORIZONTAL_ALIGNMENT_LEFT, -1, 23, Color(1, 1, 1, 0.85 * ink))
