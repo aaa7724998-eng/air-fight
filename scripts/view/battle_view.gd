@@ -17,9 +17,11 @@ var _missiles := {}            ## Missile -> {node, trail}
 var _fx: Array[Dictionary] = []
 var _loose: Array[Ribbon] = [] ## 已脫離主體、等待消散的拖尾
 var _quad := QuadMesh.new()
-var _muzzle_mat := _sprite(Color(1.0, 0.6, 0.18), 1.8)
+var _muzzle_mat := _sprite(Color(1.0, 0.62, 0.3), 1.35)
 var _canopy := PlaneMeshBuilder.build_canopy()
 var _inside := PlaneMeshBuilder.build_cockpit()
+var _rocket := PlaneMeshBuilder.build_missile()
+var _jet := _jet_mesh()
 var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
 var _gun_t := 0.0
@@ -67,18 +69,19 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f))
 		mi.scale = Vector3.ONE * PLANE_SCALE
-		var burner := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.75
-		cone.bottom_radius = 0.0
-		cone.height = 4.5
-		cone.radial_segments = 8
-		cone.material = _glow(Color(1.0, 0.5, 0.2), 1.5)
-		burner.mesh = cone
-		burner.rotation_degrees.x = -90
-		burner.position = Vector3(0, 0, 9.0)
+		var burner := Node3D.new()
 		burner.name = "Burner"
+		for at: Vector3 in PlaneMeshBuilder.NOZZLES:
+			var jet := MeshInstance3D.new()
+			jet.mesh = _jet
+			jet.rotation_degrees.x = -90
+			jet.position = at + Vector3(0, 0, 2.2)
+			jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			burner.add_child(jet)
 		mi.add_child(burner)
+		var stores := MeshInstance3D.new()
+		stores.name = "Stores"
+		mi.add_child(stores)
 		var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
 		muzzle.mesh = _quad
 		muzzle.material_override = _muzzle_mat
@@ -106,6 +109,22 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	rig = CameraRig.new(sim, cam, self)
 
 
+## 尾焰錐體，著色器負責畫火焰
+static func _jet_mesh() -> CylinderMesh:
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.4
+	cone.bottom_radius = 0.12
+	cone.height = 4.4
+	cone.radial_segments = 14
+	cone.rings = 1
+	cone.cap_top = false
+	cone.cap_bottom = false
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/burner.gdshader")
+	cone.material = m
+	return cone
+
+
 func _block(parent: Node3D, sz: Vector3, at: Vector3, c: Color) -> void:
 	var mi := MeshInstance3D.new()
 	var b := BoxMesh.new()
@@ -119,8 +138,47 @@ func _block(parent: Node3D, sz: Vector3, at: Vector3, c: Color) -> void:
 	parent.add_child(mi)
 
 
+func _piece(parent: Node3D, mesh: Mesh, at: Vector3, c: Color, metal := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.position = at
+	var m := StandardMaterial3D.new()
+	m.albedo_color = c
+	m.roughness = 0.85 - metal * 0.4
+	m.metallic = metal
+	mi.material_override = m
+	parent.add_child(mi)
+	return mi
+
+
+func _drum(top: float, bottom: float, height: float, sides := 18) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = height
+	c.radial_segments = sides
+	c.rings = 1
+	return c
+
+
+func _strip(parent: Node3D, sz: Vector2, at: Vector3, runway: bool) -> void:
+	var b := BoxMesh.new()
+	b.size = Vector3(sz.x, 3, sz.y)
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/runway.gdshader")
+	m.set_shader_parameter("half_size", sz * 0.5)
+	m.set_shader_parameter("major", 1.0 if runway else 0.0)
+	m.set_shader_parameter("noise", World.ground_noise())
+	b.material = m
+	var mi := MeshInstance3D.new()
+	mi.mesh = b
+	mi.position = at
+	parent.add_child(mi)
+
+
 func _build_base() -> void:
-	var grey := Color(0.62, 0.63, 0.62)
+	var concrete := Color(0.46, 0.45, 0.42)
+	var steel := Color(0.35, 0.39, 0.37)
 	for g in sim.grounds:
 		var n := Node3D.new()
 		n.position = Vector3(g.pos.x, Terrain.BASE.y, g.pos.z)
@@ -128,36 +186,40 @@ func _build_base() -> void:
 		_sites[g] = n
 		match g.kind:
 			"RUNWAY":
-				_block(n, Vector3(1250, 3, 70), Vector3(0, 1, 0), Color(0.17, 0.18, 0.2))
-				_block(n, Vector3(900, 2.4, 40), Vector3(0, 1, 105), Color(0.24, 0.25, 0.26))
-				for i in 13:
-					_block(n, Vector3(46, 1, 4), Vector3((i - 6) * 92.0, 3.0, 0), Color(0.9, 0.9, 0.86))
+				_strip(n, Vector2(1250, 70), Vector3(0, 1, 0), true)
+				_strip(n, Vector2(900, 26), Vector3(0, 0.6, 105), false)
+				for x: float in [-420.0, 0.0, 420.0]:
+					_block(n, Vector3(26, 2.4, 60), Vector3(x, 0.6, 63), Color(0.2, 0.2, 0.195))
 			"HANGAR":
-				for i in 3:
-					_block(n, Vector3(46, 24, 60), Vector3((i - 1) * 56.0, 12, 0), grey)
-					_block(n, Vector3(38, 6, 60), Vector3((i - 1) * 56.0, 26, 0), Color(0.36, 0.42, 0.46))
+				_block(n, Vector3(190, 2.5, 110), Vector3(0, 0.5, 12), Color(0.3, 0.3, 0.29))
+				for i in 3:      # 半圓拱頂機庫
+					var x := (i - 1) * 56.0
+					var arch := _piece(n, _drum(23, 23, 60, 24), Vector3(x, 1, 0), steel, 0.3)
+					arch.rotation_degrees.x = 90
+					_block(n, Vector3(34, 15, 1), Vector3(x, 8.5, 30.2), Color(0.1, 0.11, 0.11))
+					_block(n, Vector3(34, 15, 1), Vector3(x, 8.5, -30.2), Color(0.1, 0.11, 0.11))
 			"TOWER":
-				_block(n, Vector3(50, 14, 34), Vector3(0, 7, 14), grey)
-				_block(n, Vector3(13, 62, 13), Vector3(0, 31, 0), Color(0.8, 0.8, 0.77))
-				_block(n, Vector3(26, 11, 26), Vector3(0, 66, 0), Color(0.12, 0.22, 0.28))
+				_block(n, Vector3(50, 12, 30), Vector3(0, 6, 16), concrete)
+				_block(n, Vector3(20, 4, 12), Vector3(-8, 14, 16), concrete.darkened(0.2))
+				_piece(n, _drum(5.5, 7.0, 58), Vector3(0, 29, 0), concrete.lightened(0.2))
+				_piece(n, _drum(13, 9, 5, 12), Vector3(0, 60, 0), concrete)
+				_piece(n, _drum(14, 11.5, 8, 12), Vector3(0, 66.5, 0), Color(0.05, 0.09, 0.1), 0.8)
+				_piece(n, _drum(13, 14.5, 2, 12), Vector3(0, 71.5, 0), concrete)
+				_piece(n, _drum(0.3, 0.6, 16, 6), Vector3(3, 80, 0), Color(0.7, 0.2, 0.15))
 			"FUEL":
+				_block(n, Vector3(100, 3, 100), Vector3(0, 0.5, 0), Color(0.33, 0.32, 0.3))
 				for i in 4:
-					var mi := MeshInstance3D.new()
-					var c := CylinderMesh.new()
-					c.top_radius = 17.0
-					c.bottom_radius = 17.0
-					c.height = 24.0
-					c.radial_segments = 14
-					var m := StandardMaterial3D.new()
-					m.albedo_color = Color(0.86, 0.85, 0.8)
-					c.material = m
-					mi.mesh = c
-					mi.position = Vector3((i % 2) * 44.0 - 22.0, 12, (i / 2) * 44.0 - 22.0)
-					n.add_child(mi)
+					var at := Vector3((i % 2) * 44.0 - 22.0, 12, (i / 2) * 44.0 - 22.0)
+					_piece(n, _drum(17, 17, 22, 24), at, Color(0.68, 0.68, 0.64), 0.2)
+					_piece(n, _drum(2, 17.4, 4, 24), at + Vector3.UP * 13, Color(0.58, 0.58, 0.55), 0.2)
 			_:
-				_block(n, Vector3(26, 8, 26), Vector3(0, 4, 0), Color(0.3, 0.33, 0.22))
-				for i in 2:
-					_block(n, Vector3(4, 26 if g.kind == "SAM" else 16, 4), Vector3(i * 10.0 - 5.0, 18, 0), Color(0.75, 0.75, 0.7))
+				var olive := Color(0.21, 0.24, 0.15)
+				_piece(n, _drum(17, 24, 5, 10), Vector3(0, 1, 0), Color(0.35, 0.3, 0.21))      # 沙包掩體
+				_block(n, Vector3(12, 6, 20), Vector3(0, 6, 0), olive)
+				for i in 4 if g.kind == "SAM" else 2:
+					var tube := _piece(n, _drum(1.5, 1.5, 19, 8) if g.kind == "SAM" else _drum(0.7, 1.0, 20, 8),
+						Vector3((i - (1.5 if g.kind == "SAM" else 0.5)) * 4.0, 15, -2), olive.lightened(0.15) if g.kind == "SAM" else Color(0.12, 0.12, 0.12))
+					tube.rotation_degrees.x = -35
 
 
 ## 摧毀後燻黑壓扁，持續冒煙
@@ -223,7 +285,7 @@ func handle(e: Dictionary) -> void:
 			for i in 8:        # 向兩側扇形灑出，拖著白煙
 				var x := (i - 3.5) / 3.5
 				var v := f.vel() * 0.85 + f.basis.x * x * 85.0 - f.basis.y * (55.0 - absf(x) * 25.0) + f.basis.z * randf_range(0, 30)
-				_add_ball(f.pos, v, Color(1.0, 0.62, 0.25), 12.0, 3.2, 2.2, true)
+				_add_ball(f.pos, v, Color(1.0, 0.86, 0.66), 8.0, 3.2, 1.5, true)
 				_fx.append({"kind": "debris", "pos": f.pos, "vel": v, "t": 0.0, "life": 2.2,
 					"trail": _ribbon(1.6, Color(0.95, 0.95, 0.95, 0.5), 1.3, 6.0)})
 			sfx.play_at("launch", f.pos, cam.global_position, -10.0)
@@ -266,11 +328,11 @@ func _explode(at: Vector3, power: float) -> void:
 		_add_ball(at + d * 0.5, d * 0.6, Color(0.1, 0.095, 0.095), randf_range(45, 75) * power, randf_range(1.4, 2.4), 1.0, false)
 	for i in int(12 * power):
 		var d := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 26.0 * power
-		_add_ball(at + d * 0.4, d * 1.2, Color(1.0, randf_range(0.28, 0.5), 0.08), randf_range(34, 60) * power, randf_range(0.6, 1.1), 1.5, false)
+		_add_ball(at + d * 0.4, d * 1.2, Color(1.0, randf_range(0.28, 0.5), 0.08), randf_range(34, 60) * power, randf_range(1.0, 1.9), 1.7, false, true)
 	rig.shake(power * 1.2 - at.distance_to(cam.global_position) / 700.0)
 
 
-func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, energy: float, flare: bool) -> void:
+func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, energy: float, flare: bool, fire := false) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _quad
 	var m := _sprite(c, energy)
@@ -279,23 +341,31 @@ func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, ener
 	mi.position = at
 	mi.scale = Vector3.ONE * size * 0.3
 	add_child(mi)
-	_fx.append({"kind": "flare" if flare else "ball", "node": mi, "mat": m, "pos": at, "vel": v, "t": 0.0, "life": life, "size": size})
+	_fx.append({"kind": "flare" if flare else "ball", "node": mi, "mat": m, "pos": at, "vel": v, "t": 0.0, "life": life, "size": size, "fire": fire, "tint": m.albedo_color})
 
 
 func _parachute(at: Vector3) -> void:
-	var mi := MeshInstance3D.new()
-	var c := CylinderMesh.new()
-	c.top_radius = 2.0
-	c.bottom_radius = 9.0
-	c.height = 5.0
-	c.radial_segments = 10
-	mi.mesh = c
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.55, 0.2)
-	mi.material_override = m
-	mi.position = at
-	add_child(mi)
-	_fx.append({"kind": "chute", "node": mi, "pos": at, "vel": Vector3(4, -9, 0), "t": 0.0, "life": 60.0})
+	var root := Node3D.new()
+	root.position = at
+	add_child(root)
+	var dome := SphereMesh.new()
+	dome.radius = 8.0
+	dome.height = 7.0
+	dome.is_hemisphere = true
+	dome.radial_segments = 16
+	dome.rings = 5
+	_piece(root, dome, Vector3.ZERO, Color(0.78, 0.74, 0.64)).material_override.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in 8:      # 傘繩
+		var a := TAU * i / 8.0
+		var rim := Vector3(cos(a), 0, sin(a)) * 7.8
+		var foot := Vector3(0, -13, 0)
+		var cord := _piece(root, _drum(0.05, 0.05, rim.distance_to(foot), 3), (rim + foot) * 0.5, Color(0.3, 0.3, 0.28))
+		cord.basis = Basis(Quaternion(Vector3.UP, (rim - foot).normalized()))
+	var pilot := CapsuleMesh.new()
+	pilot.radius = 0.6
+	pilot.height = 2.8
+	_piece(root, pilot, Vector3(0, -14, 0), Color(0.22, 0.26, 0.17))
+	_fx.append({"kind": "chute", "node": root, "pos": at, "vel": Vector3(4, -9, 0), "t": 0.0, "life": 60.0})
 
 
 # ---------------------------------------------------------------- 每幀更新
@@ -331,13 +401,18 @@ func render(dt: float, real: float, a: float) -> void:
 			body.rotation.x = lerpf(body.rotation.x, 0.0 if rig.in_cockpit() and f == rig.subject else aoa, 1.0 - exp(-8.0 * dt))
 		var muzzle: Node3D = body.get_node("Muzzle")
 		muzzle.visible = f.firing and dt > 0.0 and fmod(_clock, 0.075) < 0.045
-		muzzle.scale = Vector3.ONE * randf_range(3.8, 6.0)
+		muzzle.scale = Vector3.ONE * randf_range(1.8, 3.0)
 		if body.has_node("Cockpit"):
 			var inside := rig.in_cockpit() and f == rig.subject
 			body.get_node("Cockpit").visible = inside
 			body.get_node("Canopy").visible = not inside
-		var burner: Node3D = node.get_child(0).get_node("Burner")
-		burner.scale = Vector3(1, clampf(f.throttle * 1.5, 0.2, 1.6) * randf_range(0.85, 1.15), 1)
+		for jet: MeshInstance3D in body.get_node("Burner").get_children():
+			var length := clampf(f.throttle * 1.3, 0.25, 1.4) * randf_range(0.94, 1.06)
+			jet.scale = Vector3(1, length, 1)
+			jet.position.z = PlaneMeshBuilder.NOZZLES[0].z + 2.2 * length      # 縮短時仍貼著噴口
+			jet.set_instance_shader_parameter("power", clampf(f.throttle * 1.6 - 0.35, 0.12, 1.25))
+		var stores: MeshInstance3D = body.get_node("Stores")
+		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm)
 		for i in 2:
 			var tip := Vector3((i * 2 - 1) * (5.8 if f.team == 1 else 6.2), 0, 3.4) * PLANE_SCALE
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
@@ -369,20 +444,14 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 	for m in sim.missiles:
 		if not _missiles.has(m):
 			var mi := MeshInstance3D.new()
-			var c := CylinderMesh.new()
-			c.top_radius = 0.5
-			c.bottom_radius = 0.5
-			c.height = 8.0
-			c.radial_segments = 6
-			mi.mesh = c
-			mi.rotation_degrees.x = 90
+			mi.mesh = _rocket
 			var flame := MeshInstance3D.new()
 			var s := SphereMesh.new()
-			s.radius = 1.5
-			s.height = 3.0
+			s.radius = 0.42
+			s.height = 2.4
 			s.radial_segments = 8
 			s.rings = 4
-			s.material = _glow(Color(1.0, 0.75, 0.4), 4.0)
+			s.material = _glow(Color(1.0, 0.78, 0.5), 1.8)
 			flame.mesh = s
 			flame.position.z = 4.5
 			var holder := Node3D.new()
@@ -433,6 +502,8 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			e.mat.albedo_color.a = 1.0 - k * k
 			e.node.scale = Vector3.ONE * e.size * randf_range(0.8, 1.3)
 		elif e.kind == "ball":
+			if e.fire:      # 火球由亮橘冷卻成黑煙
+				e.mat.albedo_color = e.tint.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.12, 0.55, k))
 			e.mat.albedo_color.a = (1.0 - k) * 0.9
 			e.node.scale = Vector3.ONE * e.size * (0.3 + 0.7 * sqrt(k))
 	_fx = keep

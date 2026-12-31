@@ -1,65 +1,207 @@
 class_name PlaneMeshBuilder
 extends RefCounted
-## 用程式產生原創低多邊形戰機，機頭朝 -Z，長度約 16。
+## 用程式產生原創噴射戰機，機頭朝 -Z，長度約 16。
+
+## 頂點色 alpha 告訴塗裝著色器這是哪種表面
+const PAINT := Color(1, 1, 1, 1)
+const METAL := Color(0.3, 0.29, 0.28, 0.2)
+const DARK := Color(0.07, 0.07, 0.08, 0.2)
+const NOZZLES := [Vector3(-0.95, -0.15, 8.1), Vector3(0.95, -0.15, 8.1)]   ## 尾焰位置
+const RING := 18
+
+static var _noise: NoiseTexture2D
+static var _stores := {}
+
 
 static func build(enemy: bool, accent: Color) -> ArrayMesh:
-	var body := Color(0.33, 0.27, 0.27) if enemy else Color(0.55, 0.63, 0.71)
-	var dark := body.darkened(0.35)
+	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
-	# 機身剖面： z, 半寬, 上, 下
-	var secs := [[-8.6, 0.05, 0.0, -0.05], [-6.6, 0.5, 0.42, -0.4], [-4.0, 0.85, 0.75, -0.6],
-		[-1.0, 1.35, 0.8, -0.75], [3.0, 1.55, 0.7, -0.7], [7.0, 1.1, 0.5, -0.5]]
-	for i in secs.size() - 1:
-		var a := _ring(secs[i])
-		var b := _ring(secs[i + 1])
-		for k in a.size():
-			var n := (k + 1) % a.size()
-			_quad(st, a[k], b[k], b[n], a[n], accent if i == 0 else body)
-	var tail := _ring(secs[-1])
-	for k in range(1, tail.size() - 1):
-		_tri(st, tail[0], tail[k + 1], tail[k], Color(0.08, 0.08, 0.09))
+	# 中央機身剖面： z, 半寬, 上, 下, 方正程度（2 = 橢圓）
+	_loft(st, 0.0, 0.0, [[-8.6, 0.02, 0.02, 0.02, 2.0], [-8.2, 0.14, 0.12, 0.13, 2.0], [-7.4, 0.31, 0.27, 0.29, 2.0],
+		[-6.4, 0.48, 0.41, 0.42, 2.0], [-5.2, 0.62, 0.55, 0.55, 2.1], [-4.0, 0.72, 0.64, 0.64, 2.3],
+		[-2.6, 0.8, 0.7, 0.66, 2.4], [-1.2, 0.86, 0.95, 0.66, 2.2], [0.5, 0.85, 0.92, 0.62, 2.2],
+		[2.6, 0.8, 0.8, 0.56, 2.2], [5.0, 0.62, 0.56, 0.42, 2.2], [7.0, 0.3, 0.3, 0.24, 2.0], [8.4, 0.08, 0.08, 0.06, 2.0]], PAINT)
 	for s: float in [-1.0, 1.0]:
-		# 主翼：敵機前掠三角翼，我方後掠翼，剪影好分辨
-		if enemy:
-			_plate(st, Vector3(s * 1.1, 0, -2.4), Vector3(s * 5.8, 0, 4.6), Vector3(s * 5.8, 0, 5.6), Vector3(s * 1.2, 0, 5.4), body, 0.16)
-			_plate(st, Vector3(s * 0.7, 0.25, -5.0), Vector3(s * 2.5, 0.25, -3.6), Vector3(s * 2.5, 0.25, -3.1), Vector3(s * 0.8, 0.25, -3.4), dark, 0.1)
+		# 進氣道到引擎艙，由方變圓
+		_loft(st, s * 0.98, -0.15, [[-2.5, 0.44, 0.34, 0.52, 7.0], [-1.2, 0.5, 0.4, 0.58, 5.0], [1.0, 0.56, 0.46, 0.58, 3.4],
+			[3.8, 0.6, 0.54, 0.58, 2.5], [6.4, 0.6, 0.58, 0.58, 2.0], [7.2, 0.56, 0.56, 0.56, 2.0]], PAINT)
+		_loft(st, s * 0.98, -0.15, [[-2.52, 0.38, 0.28, 0.46, 7.0], [-2.5, 0.01, 0.01, 0.01, 7.0]], DARK)
+		var nozzle: Vector3 = NOZZLES[0 if s < 0.0 else 1]
+		_loft(st, nozzle.x, nozzle.y, [[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0],
+			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
+		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
+		if enemy:      # 前翼加大三角翼，剪影和我方分得開
+			_wing(st, Vector3(s * 1.0, 0, -2.4), Vector3(s * 5.8, -0.05, 4.4), Vector3(s * 5.8, -0.05, 5.5), Vector3(s * 1.0, 0, 5.6), 0.3, 0.07, PAINT, mark, 0.88)
+			_wing(st, Vector3(s * 0.62, 0.22, -4.9), Vector3(s * 2.6, 0.3, -3.5), Vector3(s * 2.6, 0.3, -3.0), Vector3(s * 0.7, 0.22, -3.2), 0.1, 0.04, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.15, 0.3, 3.4), Vector3(s * 1.75, 3.0, 6.7), Vector3(s * 1.75, 3.0, 7.7), Vector3(s * 1.15, 0.3, 7.2), 0.16, 0.05, PAINT, mark, 0.6)
 		else:
-			_plate(st, Vector3(s * 1.1, 0, -2.6), Vector3(s * 6.2, -0.1, 2.0), Vector3(s * 6.2, -0.1, 3.4), Vector3(s * 1.3, 0, 3.2), body, 0.18)
-			_plate(st, Vector3(s * 5.5, -0.09, 1.37), Vector3(s * 6.25, -0.1, 2.05), Vector3(s * 6.25, -0.1, 3.42), Vector3(s * 5.5, -0.09, 3.32), accent, 0.24)
-			_plate(st, Vector3(s * 1.0, 0, 4.4), Vector3(s * 3.4, 0, 6.8), Vector3(s * 3.4, 0, 7.8), Vector3(s * 0.9, 0, 7.2), dark, 0.12)
-		# 雙垂尾
-		_plate(st, Vector3(s * 0.95, 0.5, 2.9), Vector3(s * 1.7, 3.0, 6.0), Vector3(s * 1.7, 3.0, 7.2), Vector3(s * 0.95, 0.4, 6.6), accent, 0.12)
-		# 進氣道
-		_quad(st, Vector3(s * 1.0, 0.3, -2.6), Vector3(s * 1.75, 0.2, -1.6), Vector3(s * 1.75, -0.7, -1.6), Vector3(s * 0.9, -0.7, -2.3), dark)
-	return _finish(st)
+			_wing(st, Vector3(s * 0.62, 0.12, -4.6), Vector3(s * 1.75, 0.03, -1.7), Vector3(s * 1.75, 0.03, 0.5), Vector3(s * 0.7, 0.12, 0.5), 0.1, 0.1, PAINT, PAINT, 1.0)   # 翼前緣延伸
+			_wing(st, Vector3(s * 1.0, 0.02, -2.0), Vector3(s * 6.2, -0.1, 2.0), Vector3(s * 6.2, -0.1, 3.4), Vector3(s * 1.0, 0.02, 3.5), 0.34, 0.08, PAINT, mark, 0.9)
+			_wing(st, Vector3(s * 1.4, -0.12, 4.9), Vector3(s * 3.7, -0.16, 7.1), Vector3(s * 3.7, -0.16, 8.1), Vector3(s * 1.4, -0.12, 7.7), 0.14, 0.05, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.1, 0.25, 2.9), Vector3(s * 1.85, 3.0, 5.7), Vector3(s * 1.85, 3.0, 6.9), Vector3(s * 1.1, 0.25, 6.4), 0.17, 0.05, PAINT, mark, 0.6)
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _paint(enemy))
+	return mesh
+
+
+static func _paint(enemy: bool) -> ShaderMaterial:
+	if _noise == null:
+		var n := FastNoiseLite.new()
+		n.frequency = 0.016
+		n.fractal_octaves = 4
+		_noise = NoiseTexture2D.new()
+		_noise.noise = n
+		_noise.seamless = true
+		_noise.width = 256
+		_noise.height = 256
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/aircraft.gdshader")
+	mat.set_shader_parameter("noise", _noise)
+	if enemy:
+		mat.set_shader_parameter("paint_a", Color(0.36, 0.33, 0.28))
+		mat.set_shader_parameter("paint_b", Color(0.19, 0.19, 0.18))
+		mat.set_shader_parameter("belly", Color(0.4, 0.42, 0.43))
+		mat.set_shader_parameter("splinter", 1.0)
+	return mat
+
+
+## 掛載：剩幾枚就畫幾枚。aam = 空對空，agm = 對地；同樣數量的共用一份網格
+static func stores(enemy: bool, aam: int, agm: int) -> ArrayMesh:
+	var key := [enemy, aam, agm]
+	if _stores.has(key):
+		return _stores[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in aam + agm:
+		var ground := i >= aam
+		var k := i - aam if ground else i
+		var s := -1.0 if k % 2 == 0 else 1.0
+		var x := (2.2 if ground else 4.9) - (k / 2) * (-0.75 if ground else 0.75)
+		if x < 1.3 or x > 5.2:
+			continue
+		var z := lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)
+		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6)
+		_box(st, Vector3(s * x, -0.2, z), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
+	st.generate_normals()
+	var mesh := st.commit() if aam + agm > 0 else ArrayMesh.new()
+	if mesh.get_surface_count() > 0:
+		mesh.surface_set_material(0, _plain())
+	_stores[key] = mesh
+	return mesh
+
+
+## 飛行中的飛彈，機頭朝 -Z，長約 8
+static func build_missile() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_store(st, Vector3.ZERO, 0.3, 8.0)
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _plain())
+	return mesh
+
+
+static func _store(st: SurfaceTool, c: Vector3, r: float, length: float) -> void:
+	var h := length * 0.5
+	var grey := Color(0.78, 0.79, 0.78)
+	_loft(st, c.x, c.y, [[c.z - h, 0.01, 0.01, 0.01, 2.0], [c.z - h * 0.86, r * 0.75, r * 0.75, r * 0.75, 2.0], [c.z - h * 0.7, r, r, r, 2.0]], Color(0.2, 0.2, 0.21), 8)
+	_loft(st, c.x, c.y, [[c.z - h * 0.7, r, r, r, 2.0], [c.z + h, r, r, r, 2.0], [c.z + h + 0.01, 0.01, 0.01, 0.01, 2.0]], grey, 8)
+	st.set_smooth_group(-1)
+	for i in 4:
+		var d := Vector3(cos(PI * (i * 0.5 + 0.25)), sin(PI * (i * 0.5 + 0.25)), 0)
+		for f: Array in [[-0.45, 0.3, 2.4], [0.62, 0.34, 3.2]]:      # 前後兩組彈翼
+			var z := c.z + h * float(f[0])
+			var back := Vector3(0, 0, h * float(f[1]))
+			var at := Vector3(c.x, c.y, z)
+			_quad(st, at + d * r, at + d * r * float(f[2]) + back * 0.6, at + d * r * float(f[2]) + back, at + d * r + back, grey)
+
+
+## 光滑的管狀外形，截面為超橢圓
+static func _loft(st: SurfaceTool, cx: float, cy: float, secs: Array, col: Color, sides := RING) -> void:
+	st.set_smooth_group(0)
+	var prev: PackedVector3Array = []
+	for s: Array in secs:
+		var ring: PackedVector3Array = []
+		for k in sides:
+			var a := TAU * k / sides
+			var p := 2.0 / float(s[4])
+			var y := signf(sin(a)) * pow(absf(sin(a)), p) * float(s[2] if sin(a) > 0.0 else s[3])
+			ring.append(Vector3(cx + signf(cos(a)) * pow(absf(cos(a)), p) * float(s[1]), cy + y, s[0]))
+		if not prev.is_empty():
+			for k in sides:
+				var n := (k + 1) % sides
+				_quad(st, prev[k], ring[k], ring[n], prev[n], col)
+		prev = ring
+
+
+## 有翼剖面的翼面；split 以外的翼端塗成識別色
+static func _wing(st: SurfaceTool, root_le: Vector3, tip_le: Vector3, tip_te: Vector3, root_te: Vector3, thick_root: float, thick_tip: float,
+		col: Color, tip_col: Color, split: float) -> void:
+	st.set_smooth_group(-1)
+	var up := (tip_le - root_le).cross(root_te - root_le).normalized()
+	const CHORD := [0.0, 0.1, 0.42, 1.0]
+	const THICK := [0.0, 0.62, 1.0, 0.0]
+	var spans: Array = [[0.0, split, col]]
+	if split < 1.0:
+		spans.append([split, 1.0, tip_col])
+	for side: float in [1.0, -1.0]:
+		for span: Array in spans:
+			for i in 3:
+				var p: PackedVector3Array = []
+				for q: Vector2 in [Vector2(span[0], i), Vector2(span[1], i), Vector2(span[1], i + 1), Vector2(span[0], i + 1)]:
+					var k := int(q.y)
+					p.append(root_le.lerp(tip_le, q.x).lerp(root_te.lerp(tip_te, q.x), CHORD[k])
+						+ up * side * float(THICK[k]) * lerpf(thick_root, thick_tip, q.x) * 0.5)
+				if side > 0.0:
+					_quad(st, p[3], p[2], p[1], p[0], span[2])
+				else:
+					_quad(st, p[0], p[1], p[2], p[3], span[2])
+	# 翼尖封口
+	var a := tip_le.lerp(tip_te, 0.42) + up * thick_tip * 0.5
+	var b := tip_le.lerp(tip_te, 0.42) - up * thick_tip * 0.5
+	_quad(st, tip_le, a, tip_te, b, tip_col)
 
 
 static func _finish(st: SurfaceTool) -> ArrayMesh:
 	st.generate_normals()
 	var mesh := st.commit()
+	mesh.surface_set_material(0, _plain())
+	return mesh
+
+
+static func _plain() -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.metallic = 0.25
-	mat.roughness = 0.45
-	mesh.surface_set_material(0, mat)
-	return mesh
+	mat.roughness = 0.5
+	return mat
 
 
 ## 外觀用的座艙罩；第一人稱時要隱藏
 static func build_canopy() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
-	var top := Vector3(0, 1.45, -3.6)
-	var rim: Array[Vector3] = [Vector3(0, 0.5, -5.9), Vector3(0.55, 0.65, -4.2), Vector3(0.5, 0.75, -2.4),
-		Vector3(0, 0.85, -1.0), Vector3(-0.5, 0.75, -2.4), Vector3(-0.55, 0.65, -4.2)]
-	for k in rim.size():
-		_tri(st, top, rim[k], rim[(k + 1) % rim.size()], Color(0.06, 0.12, 0.2))
-	return _finish(st)
+	_loft(st, 0.0, 0.42, [[-5.75, 0.02, 0.02, 0.02, 2.0], [-5.3, 0.3, 0.36, 0.1, 2.0], [-4.6, 0.46, 0.76, 0.1, 2.0], [-3.7, 0.53, 1.0, 0.1, 2.0],
+		[-2.8, 0.53, 0.98, 0.1, 2.0], [-1.9, 0.45, 0.78, 0.1, 2.0], [-1.0, 0.3, 0.5, 0.1, 2.0]], Color.WHITE, 20)
+	st.generate_normals()
+	var mesh := st.commit()
+	var glass := StandardMaterial3D.new()      # 鍍膜深色玻璃，靠反射天空表現
+	glass.albedo_color = Color(0.1, 0.095, 0.07)
+	glass.metallic = 0.7
+	glass.roughness = 0.08
+	glass.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, glass)
+	st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_loft(st, 0.0, 0.42, [[-4.68, 0.47, 0.77, 0.1, 2.0], [-4.56, 0.485, 0.81, 0.1, 2.0]], Color(0.25, 0.27, 0.29), 20)
+	st.generate_normals()
+	st.commit(mesh)
+	mesh.surface_set_material(1, _plain())
+	return mesh
 
 
 ## 飛行員眼睛的位置（機體座標）
@@ -113,15 +255,6 @@ static func _box(st: SurfaceTool, c: Vector3, size: Vector3, col: Color) -> void
 			_quad(st, c + n * s - u - v, c + n * s + u - v, c + n * s + u + v, c + n * s - u + v, col)
 
 
-static func _ring(s: Array) -> Array[Vector3]:
-	var z: float = s[0]
-	var w: float = s[1]
-	var u: float = s[2]
-	var d: float = s[3]
-	return [Vector3(0, u, z), Vector3(w * 0.75, u * 0.6, z), Vector3(w, 0, z), Vector3(w * 0.7, d, z),
-		Vector3(-w * 0.7, d, z), Vector3(-w, 0, z), Vector3(-w * 0.75, u * 0.6, z)]
-
-
 static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
 	for v: Vector3 in [a, b, c]:
 		st.set_color(col)
@@ -131,16 +264,3 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
 	_tri(st, a, b, c, col)
 	_tri(st, a, c, d, col)
-
-
-## 有厚度的翼面，沿翼面法線方向擠出
-static func _plate(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, thick: float) -> void:
-	var n := (b - a).cross(d - a).normalized() * thick * 0.5
-	if n.y < 0.0 or (absf(n.y) < 0.01 and n.x < 0.0):
-		n = -n
-	_quad(st, a + n, b + n, c + n, d + n, col)
-	_quad(st, a - n, d - n, c - n, b - n, col)
-	var p: Array[Vector3] = [a, b, c, d]
-	for i in 4:
-		var q := p[(i + 1) % 4]
-		_quad(st, p[i] + n, p[i] - n, q - n, q + n, col)

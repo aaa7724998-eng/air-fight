@@ -82,48 +82,85 @@ func _island(idx: int) -> void:
 	var at: Vector2 = Terrain.ISLANDS[idx][0]
 	var radius: float = Terrain.ISLANDS[idx][1]
 	var height: float = Terrain.ISLANDS[idx][2]
-	const RES := 80
+	const RES := 128
 	var look: Array = CLIMATES[climate]
 	var h := PackedFloat32Array()
 	h.resize((RES + 1) * (RES + 1))
 	for z in RES + 1:
 		for x in RES + 1:
 			h[z * (RES + 1) + x] = Terrain.island_height(idx, (float(x) / RES * 2.0 - 1.0) * radius, (float(z) / RES * 2.0 - 1.0) * radius)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	st.set_smooth_group(-1)
+	const N := RES + 1
+	var step := radius * 2.0 / RES
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	verts.resize(N * N)
+	normals.resize(N * N)
+	var depth := PackedByteArray()
+	depth.resize(N * N)
+	for z in N:
+		for x in N:
+			var i := z * N + x
+			verts[i] = Vector3(x * step - radius, h[i], z * step - radius)
+			var dx := h[i + 1 if x < RES else i] - h[i - 1 if x > 0 else i]
+			var dz := h[i + N if z < RES else i] - h[i - N if z > 0 else i]
+			normals[i] = Vector3(-dx, 2.0 * step, -dz).normalized()
+			depth[i] = int(clampf(1.0 + h[i] / 17.0, 0.0, 1.0) * 255.0)
+	var index := PackedInt32Array()
 	for z in RES:
 		for x in RES:
-			var q: Array[Vector3] = []
-			for o: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]:
-				q.append(Vector3((float(x + o.x) / RES * 2.0 - 1.0) * radius, h[(z + o.y) * (RES + 1) + x + o.x],
-					(float(z + o.y) / RES * 2.0 - 1.0) * radius))
-			if maxf(maxf(q[0].y, q[1].y), maxf(q[2].y, q[3].y)) < -5.0:
-				continue
-			for t: Array in [[0, 1, 2], [0, 2, 3]]:
-				var a := q[t[0]]
-				var b := q[t[1]]
-				var c := q[t[2]]
-				var up := absf((b - a).cross(c - a).normalized().y)
-				var y := (a.y + b.y + c.y) / 3.0
-				var col: Color = look[3].lerp(look[4], clampf(y / height, 0, 1))
-				if up < 0.78:
-					col = look[5]
-				if y < 10.0:
-					col = look[6]
-				for v: Vector3 in [a, b, c]:
-					st.set_color(col)
-					st.add_vertex(v)
-	st.generate_normals()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 1.0
+			var i := z * N + x
+			if maxf(maxf(h[i], h[i + 1]), maxf(h[i + N], h[i + N + 1])) > -5.0:
+				index.append_array([i, i + 1, i + N + 1, i, i + N + 1, i + N])
+	var data := []
+	data.resize(Mesh.ARRAY_MAX)
+	data[Mesh.ARRAY_VERTEX] = verts
+	data[Mesh.ARRAY_NORMAL] = normals
+	data[Mesh.ARRAY_INDEX] = index
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/terrain.gdshader")
+	mat.set_shader_parameter("low", look[3])
+	mat.set_shader_parameter("high", look[4])
+	mat.set_shader_parameter("rock", look[5])
+	mat.set_shader_parameter("sand", look[6])
+	mat.set_shader_parameter("peak", height)
+	mat.set_shader_parameter("woods", [1.0, 0.12, 0.6][climate])
+	mat.set_shader_parameter("noise", ground_noise())
+	mesh.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = mat
+	mi.mesh = mesh
 	mi.position = Vector3(at.x, 0, at.y)
 	add_child(mi)
+
+	var shore := ShaderMaterial.new()
+	shore.shader = load("res://shaders/shore.gdshader")
+	shore.set_shader_parameter("depth_map", ImageTexture.create_from_image(Image.create_from_data(N, N, false, Image.FORMAT_L8, depth)))
+	shore.set_shader_parameter("noise", ground_noise())
+	var sheet := PlaneMesh.new()
+	sheet.size = Vector2.ONE * radius * 2.0
+	sheet.material = shore
+	var water := MeshInstance3D.new()
+	water.mesh = sheet
+	water.position = Vector3(at.x, 0.8, at.y)
+	add_child(water)
+
+
+static var _ground_noise: NoiseTexture2D
+
+
+## 地表、浪花、跑道共用的雜訊貼圖
+static func ground_noise() -> NoiseTexture2D:
+	if _ground_noise == null:
+		var n := FastNoiseLite.new()
+		n.frequency = 0.013
+		n.fractal_octaves = 5
+		_ground_noise = NoiseTexture2D.new()
+		_ground_noise.noise = n
+		_ground_noise.seamless = true
+		_ground_noise.width = 512
+		_ground_noise.height = 512
+	return _ground_noise
 
 
 static var _puff: ImageTexture
@@ -160,7 +197,7 @@ func _clouds() -> void:
 	mm.use_colors = true
 	mm.mesh = quad
 	const CLOUDS := 60
-	const PUFFS := 6
+	const PUFFS := 9
 	mm.instance_count = CLOUDS * PUFFS
 	for c in CLOUDS:
 		var centre := Vector3(rng.randf_range(-10000, 10000), rng.randf_range(1100, 2000), rng.randf_range(-10000, 10000))
@@ -169,7 +206,7 @@ func _clouds() -> void:
 		var size := rng.randf_range(330, 800)
 		for p in PUFFS:
 			var at := centre + Vector3(rng.randf_range(-1, 1) * size, rng.randf_range(-0.1, 0.22) * size, rng.randf_range(-0.6, 0.6) * size)
-			var s := size * rng.randf_range(0.7, 1.25)
+			var s := size * rng.randf_range(0.5, 1.1)
 			mm.set_instance_transform(c * PUFFS + p, Transform3D(Basis.from_scale(Vector3(s, s * 0.6, 1)), at))
 			var g := rng.randf_range(0.93, 1.0)
 			mm.set_instance_color(c * PUFFS + p, Color(g, g, g, rng.randf_range(0.5, 0.85)))
