@@ -312,10 +312,10 @@ static func _wing(st: SurfaceTool, root_le: Vector3, tip_le: Vector3, tip_te: Ve
 					else:
 						move.append(Color(lift.x * arm, lift.y * arm, lift.z * arm, kind))
 				for k: int in ([3, 2, 1, 3, 1, 0] if side > 0.0 else [0, 1, 2, 0, 2, 3]):
-					st.set_custom(0, move[k])
+					if not ctrl.is_empty():      # 單位模型也用這個函式，那些網格沒有自訂欄位
+						st.set_custom(0, move[k])
 					st.set_color(paint)
 					st.add_vertex(p[k])
-		st.set_custom(0, Color(0, 0, 0, 0))
 	# 翼尖封口
 	var a := tip_le.lerp(tip_te, 0.42) + up * thick_tip * 0.5
 	var b := tip_le.lerp(tip_te, 0.42) - up * thick_tip * 0.5
@@ -324,10 +324,12 @@ static func _wing(st: SurfaceTool, root_le: Vector3, tip_le: Vector3, tip_te: Ve
 	var ends := [tip_le, a, tip_te, tip_le, tip_te, b]
 	for k in 6:
 		var arm: float = [-0.45, -0.03, 0.55, -0.45, 0.55, -0.03][k] * long
-		st.set_custom(0, Color(lift.x * arm, lift.y * arm, lift.z * arm, tip_kind) if tip_kind else Color(0, 0, 0, 0))
+		if not ctrl.is_empty():
+			st.set_custom(0, Color(lift.x * arm, lift.y * arm, lift.z * arm, tip_kind) if tip_kind else Color(0, 0, 0, 0))
 		st.set_color(tip_col)
 		st.add_vertex(ends[k])
-	st.set_custom(0, Color(0, 0, 0, 0))
+	if not ctrl.is_empty():
+		st.set_custom(0, Color(0, 0, 0, 0))
 
 
 ## 機背減速板：平時貼齊機身，收油門時整片掀起
