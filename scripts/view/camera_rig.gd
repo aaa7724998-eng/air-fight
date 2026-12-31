@@ -27,6 +27,8 @@ var _orbit := 0.0
 var _side := 1.0
 var _spot := Vector3.ZERO       ## 固定機位或墜毀點
 var _missile: Missile
+var _miss_t := 0.0
+var _dt := 0.0
 var _drag := Vector2.ZERO
 var _drag_idle := 0.0
 var _shake := 0.0
@@ -108,6 +110,7 @@ func _begin(s: Shot) -> void:
 	_drag = Vector2.ZERO
 	_side = 1.0 if randf() < 0.5 else -1.0
 	_orbit = 0.0
+	_miss_t = 0.0
 	_snap = s != Shot.WRECK
 	_gaze_t = 0.0
 	head = Quaternion.IDENTITY
@@ -173,10 +176,20 @@ func _next_cut() -> void:
 	_begin(_choose_shot())
 
 
+## 目標甩掉了，或燃料用完自己掉下去
+func _missile_missed() -> bool:
+	if _missile.dead:
+		return _missile.life <= 0.0
+	return _missile.target == null and _missile.ground == null
+
+
 func _should_cut() -> bool:
 	match shot:
 		Shot.WRECK: return _shot_t > 2.6
 		Shot.STUNT: return not subject.flying() or _shot_t > 1.2 and subject.move < Fighter.Move.COBRA and _shot_t > _orbit + 1.0
+		Shot.MISSILE when _missile_missed():      # 沒打中就不用再看，留一瞬間看它擦身而過
+			_miss_t += _dt
+			return _miss_t > 0.3
 		Shot.MISSILE: return _shot_t > 7.0 or (_missile.dead and _shot_t > _orbit + 0.9)
 		Shot.FLYBY: return _shot_t > 3.2
 	if not subject.flying():
@@ -193,6 +206,7 @@ func _should_cut() -> bool:
 
 
 func update(dt: float, real: float, a: float) -> void:
+	_dt = dt
 	_shot_t += dt
 	_drag_idle += real
 	if _drag_idle > 2.0:

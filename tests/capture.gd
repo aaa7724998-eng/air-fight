@@ -195,6 +195,26 @@ func _run(scenario: String) -> void:
 					await _frames(1)
 					await _shot(s[0])
 		_check(got.has("guns"), "拍到機砲射擊")
+		main._new_battle()
+		main._close_panel()
+		rig = main.view.rig
+		var stayed := 9.0
+		for i in 900:              # 飛彈被甩掉後，跟拍鏡頭要立刻切走
+			_skip(0.1)
+			var live: Array = main.sim.missiles.filter(func(m: Missile) -> bool: return m.target != null and m.life > 6.5)
+			if not live.is_empty():
+				rig._missile = live[0]
+				rig._begin(CameraRig.Shot.MISSILE)
+				_skip(0.2)
+				var held: bool = rig.shot == CameraRig.Shot.MISSILE
+				live[0].target = null
+				for k in 30:
+					_skip(1.0 / 15.0)
+					if rig.shot != CameraRig.Shot.MISSILE:
+						stayed = (k + 1) / 15.0 if held else 9.0
+						break
+				break
+		_check(stayed < 0.6, "飛彈落空後鏡頭切走 (%.1f 秒)" % stayed)
 		for i in 240:              # 拍一張熱焰彈
 			_skip(0.1)
 			var pop: Array = main.sim.team_flying(0).filter(func(f: Fighter) -> bool: return f.flare_cd > 2.05)
