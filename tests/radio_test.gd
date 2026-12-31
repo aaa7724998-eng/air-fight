@@ -1,7 +1,21 @@
 extends SceneTree
 ## 檢查台詞庫：字型缺字、代換殘留、條件拼字，並印出一場戰鬥的無線電紀錄。
 
+## godot --headless -s tests/radio_test.gd -- [lines | quiet | open]，不指定就全部跑
 func _init() -> void:
+	var bad := 0
+	var a := OS.get_cmdline_user_args()
+	var only := a[0] if a.size() > 0 else ""
+	if only in ["", "lines"]:
+		bad += _lines()
+	if only in ["", "quiet"]:
+		bad += _quiet(4) + _quiet(1)
+	if only in ["", "open"]:
+		bad += _open_channel()
+	quit(1 if bad else 0)
+
+
+func _lines() -> int:
 	var bad := 0
 	var font: Font = load("res://assets/fonts/NotoSansTC-subset.ttf")
 	var known := RegEx.create_from_string("^(hurt|k2|k3|owed|few|(o|up):(vet|rookie|ace|care))$")
@@ -34,7 +48,8 @@ func _init() -> void:
 		if src_enemy.unicode_at(i) > 127 and not font.has_char(src_enemy.unicode_at(i)):
 			bad += 1
 			print("缺字: ", src_enemy[i])
-	for path: String in ["res://scripts/view/hud.gd", "res://scripts/main.gd"]:
+	for path: String in ["res://scripts/view/hud.gd", "res://scripts/main.gd", "res://scripts/view/brief_screen.gd", "res://scripts/campaign/diplomacy.gd",
+			"res://scripts/campaign/news_desk.gd", "res://scripts/campaign/general_staff.gd", "res://scripts/campaign/campaign.gd", "res://scripts/radio/radio_director.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		for i in src.length():
 			if src.unicode_at(i) > 127 and not font.has_char(src.unicode_at(i)):
@@ -72,9 +87,8 @@ func _init() -> void:
 		if s == 0:
 			print("\n".join(log))
 		sim.dispose()
-	bad += _quiet(4) + _quiet(1) + _open_channel()
 	print("平均每 %.1f 秒一句" % (secs / said))
-	quit(1 if bad else 0)
+	return bad
 
 
 ## 燕子只會在隊友問話後立刻答「是」或「不是」；單飛時完全不說話

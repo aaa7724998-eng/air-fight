@@ -188,6 +188,8 @@ func _process(dt: float) -> void:
 
 func _run(dt: float) -> void:
 	var c := campaign
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):      # 手指按著時不重建面板，否則按鈕會在放開前消失
+		return
 	var over := not c.alive() or c.provinces(c.nation).size() >= Campaign.HEGEMONY and not c.crowned
 	if speed > 0 and not over and moving.is_empty():
 		c.tick(dt * SPEEDS[speed])
@@ -225,7 +227,7 @@ func _update_cards() -> void:
 	for x in _cards.get_children():
 		x.queue_free()
 	for a: Dictionary in campaign.alerts:
-		var b := _button(_cards, "⚠ %s　剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - campaign.clock))] if _font.has_char(0x26A0) else "！%s告急　剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - campaign.clock))], RED, func() -> void:
+		var b := _button(_cards, "！%s告急　剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - campaign.clock))], RED, func() -> void:
 			sel = a.to
 			page = 0
 			_paint()

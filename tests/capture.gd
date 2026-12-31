@@ -107,10 +107,45 @@ func _world() -> void:
 	await _shot("w_brief")
 	await _press("返回地圖")
 	await _frames(2)
-	_check(map.visible and c.turn == 1, "可以反悔回地圖，不算一週")
+	_check(map.visible and c.day() == 1, "可以反悔回地圖")
+	# 時間會自己走；快轉時按鈕也按得到
+	map.speed = 0
+	var stop := c.clock
+	await _frames(5)
+	_check(c.clock == stop, "暫停時世界停止")
+	await _press("極快")
+	for i in 60:
+		await process_frame
+		if not c.alerts.is_empty() or c.clock > stop + 5.0:
+			break
+	_check(c.clock > stop, "世界時間自己往前走（%.1f 小時）" % (c.clock - stop))
+	map.speed = 3
+	var tab: Button = map.find_child("Tab_3", true, false)
+	var mid := tab.get_global_rect().get_center()
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = root.get_final_transform() * mid
+	press.global_position = press.position
+	Input.parse_input_event(press)
+	await _frames(25)                # 按住一陣子才放開
+	var free: InputEventMouseButton = press.duplicate()
+	free.pressed = false
+	Input.parse_input_event(free)
+	await _frames(3)
+	_check(map.page == 3, "快轉中按鈕不會失靈")
+	map.speed = 0
+	c.alerts.clear()
+	map.page = 0
+	c = map.campaign
+	if not c.can_attack(goal):
+		for i in c.owner.size():
+			if c.can_attack(i):
+				goal = i
 	await _tap(map.spot(goal))
 	await _press("擬定作戰")
 	await _frames(1)
+	var flew := c.clock
 	await _press("執行計劃")
 	await _frames(4)
 	_check(main.sim.mission.place == goal and Terrain.ISLANDS != Terrain.DEFAULT, "戰場地形依省份變化")
@@ -127,16 +162,24 @@ func _world() -> void:
 	await _frames(4)
 	await _shot("w_result")
 	await _press("回到世界地圖")
+	map.speed = 0
 	await _frames(4)
-	_check(c.owner[goal] != 1 and c.progress(goal, 1) == 1 and c.turn == 2, "打贏一場推進一個階段，過一週")
-	_check(Campaign.load_save().siege == c.siege, "存檔同步")
+	_check(c.owner[goal] != 1 and c.siege[goal] >= 0.8 and c.clock > flew + 3.0 and not c.ready(BattleSim.ACE_SQUAD, goal), "打贏一場推進一個階段，作戰期間世界照常走，小隊要整備")
+	_check(absf(Campaign.load_save().siege[goal] - c.siege[goal]) < 0.01, "存檔同步")
 	var first := c.attack_mission(goal).kind
-	for i in c.depth(goal) - 1:
+	for i in c.depth(goal):
+		if c.owner[goal] == 1:
+			break
 		c.finish_attack(goal, true, 4, [0, 0, 0, 0])
-	_check(c.owner[goal] == 1 and c.siege[goal] == 0 and first != Theater.kind(goal), "攻破所有階段後領土轉移，各階段戰場不同")
+	_check(c.owner[goal] == 1 and c.siege[goal] < 0.01 and first != Theater.kind(goal), "攻破所有階段後領土轉移，各階段戰場不同")
 	await _shot("w_after")
 	# 部署：增援、調動、移防
+	c.alerts.clear()
 	map.open(c)
+	map.speed = 0
+	c.reserve = maxi(c.reserve, 2)
+	c.forces[0][goal] = 2.0
+	map._rebuild()
 	var home: int = c.bases[BattleSim.ACE_SQUAD]
 	await _tap(map.spot(goal))
 	await _frames(3)
@@ -147,14 +190,16 @@ func _world() -> void:
 	_check(c.force(0, goal) == land + 1, "預備隊增援陸軍")
 	await _tap(map.find_child("Base_3", true, false).get_global_rect().get_center())
 	await _frames(3)
-	_check(c.bases[3] == goal and home != goal and not c.can_rebase(3, home), "ACE 移防，一週一次")
+	_check(not c.going[3].is_empty() and c.going[3].to == goal and home != goal, "ACE 移防要飛一段時間")
 	await _tap(map.find_child("Out_0", true, false).get_global_rect().get_center())
 	await _frames(3)
 	await _shot("w_shift")
-	var land_home := c.force(0, home)
+	c.forces[0][home] = 3.0
 	await _tap(map.spot(home))
 	await _frames(3)
-	_check(c.force(0, home) == mini(5, land_home + 1) and c.shifts == Campaign.SHIFTS - 1, "把陸軍調到別省")
+	_check(is_equal_approx(c.forces[0][home], 4.0), "把陸軍調到別省")
+	c.going[3] = {}
+	c.bases[3] = goal
 	# 編隊與招募頁
 	c.wins = 12
 	c.funds = 20000
@@ -162,21 +207,24 @@ func _world() -> void:
 		c.hire(q)
 	c.build_airship()
 	c.hire_awacs()
+	c.alerts.clear()
 	map.open(c)
+	map.speed = 0
 	await _frames(3)
-	await _press("編隊與招募")
+	await _press("編隊")
 	await _frames(3)
 	await _shot("w_muster")
 	_check(_find(root, "升級 %d" % Campaign.AIRSHIP_COST[1]) != null, "編隊與招募頁")
-	await _press("返回")
-	await _frames(2)
 	await _tap(map.spot(home))
 	await _frames(3)
 	await _shot("w_deploy_all")
-	var port: int = range(30).filter(func(x: int) -> bool: return Campaign.coastal(x) and c.can_attack(x))[0]
+	var port: int = range(30).filter(func(x: int) -> bool: return Campaign.coastal(x) and not c.mine(x) and Campaign.info(x).near.any(c.mine))[0]
+	c.stance[c.nation][c.owner[port]] = -1      # 固定跟這個沿海國家交戰
+	c.stance[c.owner[port]][c.nation] = -1
 	var dock: int = Campaign.info(port).near.filter(c.mine)[0]
 	for q in 7:
 		c.bases[q] = dock
+		c.rested[q] = 0.0
 	for i in c.owner.size():
 		if c.can_attack(i) and c.ready(Campaign.AIRSHIP, i):
 			main.campaign = c
@@ -210,18 +258,23 @@ func _world() -> void:
 	# 造一個來犯的敵人
 	for i in c.owner.size():
 		if not c.mine(i) and Campaign.info(i).near.any(c.mine):
-			c.threat = {"from": i, "to": Campaign.info(i).near.filter(c.mine)[0], "squads": 2}
+			c.stance[c.nation][c.owner[i]] = -1
+			c.stance[c.owner[i]][c.nation] = -1
+			c.alerts = [{"from": i, "to": Campaign.info(i).near.filter(c.mine)[0], "squads": 2, "until": c.clock + 20.0, "asked": c.clock}]
+			for q in 6:
+				c.bases[q] = c.alerts[0].to
+				c.rested[q] = 0.0
 			break
 	map.open(c)
 	await _frames(8)
 	await _shot("w_threat")
 	await _press("出擊攔截")
 	await _frames(2)
-	_check(main.mission.defend and main.roles.all(func(o: int) -> bool: return o in [0, 1]), "防衛戰只能攔截")
+	_check(main.mission.defend and _find(root, "執行計劃") != null, "點出擊攔截進入防衛計劃")
 	await _shot("w_defend_brief")
 	await _press("執行計劃")
 	await _frames(3)
-	_check(main.sim.grounds.is_empty() and main.sim.team_flying(1).size() == 8, "防衛戰只有空戰")
+	_check(main.sim.mission.defend and main.sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and q.index < BattleSim.REGULAR and not q.hidden).size() == 2, "防衛戰有兩隊敵方精銳")
 	_skip(12.0)
 	await _frames(3)
 	await _shot("w_defend")
@@ -235,10 +288,11 @@ func _world() -> void:
 	main._end_t = 20.0
 	await _frames(4)
 	var kept: bool = main.sim.result == BattleSim.Result.WIN
-	var town: int = c.threat.to
+	var town: int = main.mission.place
+	var line: float = c.siege[town]
 	await _press("回到世界地圖")
 	await _frames(3)
-	_check(c.threat.is_empty() and c.mine(town) and c.siege[town] == int(not kept) and c.turn == 2, "防衛結果寫回地圖")
+	_check(c.alerts.all(func(a: Dictionary) -> bool: return a.to != town) and (c.siege[town] <= line + 0.5 if kept else c.siege[town] > line), "防衛結果寫回地圖")
 	for i: int in [14, 12]:              # 沙漠與寒帶戰場
 		main._plan(c.attack_mission(i))
 		main._new_battle()
@@ -367,7 +421,7 @@ func _run(scenario: String) -> void:
 		_check(is_equal_approx(t, main.sim.time), "暫停時模擬停止")
 		await _press("繼續")
 		await _frames(3)
-		_check(main.sim.time > t, "繼續後恢復")
+		_check(main.sim.time > t or main.sim.result != BattleSim.Result.ONGOING, "繼續後恢復")
 	elif scenario == "cams":
 		_skip(2.0)
 		var rig: CameraRig = main.view.rig

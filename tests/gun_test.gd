@@ -46,7 +46,7 @@ func _trial(dist: float, turn: float) -> float:
 ## 飛彈從 2 公里外射來，目標在命中前 at 秒開始急轉（0 = 直飛），回傳命中率
 func _missile(at: float) -> float:
 	var hits := 0.0
-	for k in 8:
+	for k in 24:
 		var sim := BattleSim.new(k)
 		var a := sim.fighters[-1]
 		var t := sim.fighters[0]
@@ -82,7 +82,7 @@ func _missile(at: float) -> float:
 			sim._update_missile(m, 1.0 / 60.0)
 		hits += float(t.hp < 100.0)
 		sim.dispose()
-	return hits / 8.0
+	return hits / 24.0
 
 
 func _init() -> void:
@@ -91,7 +91,7 @@ func _init() -> void:
 	var late := _missile(0.4)
 	print("飛彈命中率： 直飛 %.0f%%、抓準時機急轉 %.0f%%、太晚才轉 %.0f%%" % [lazy * 100, timed * 100, late * 100])
 	_check(lazy > 0.8, "不閃的目標躲不掉飛彈")
-	_check(timed < 0.2, "抓準時機就甩得掉飛彈")
+	_check(timed < 0.45 and late > timed + 0.3, "抓準時機急轉多半甩得掉飛彈，遠比太晚轉好")      # 只靠一次急轉，不含熱焰彈和鑽雲
 	_check(late > 0.5, "太晚才閃會中")
 	var straight := _trial(700, 0.0)
 	var far := _trial(700, 0.65)

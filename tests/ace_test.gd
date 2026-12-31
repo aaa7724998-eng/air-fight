@@ -205,6 +205,7 @@ func _units() -> void:
 			m.sam = 0
 			var roles := [0, 0, 0, 0, 0, 0]
 			roles[squad] = Squad.Order.STRIKE
+			roles[0] = Squad.Order.AIR          # 兩邊都有同一隊護航，只比轟炸效率
 			var sim := BattleSim.new(s, m, roles)
 			while sim.result == BattleSim.Result.ONGOING and sim.base_left() > 0 and sim.time < 200.0:      # 只比摧毀目標，不含進佔
 				sim.step(1.0 / 60.0)
@@ -214,7 +215,7 @@ func _units() -> void:
 		return secs / 6.0
 	var heavy: float = hit.call(4, 0, Theater.Kind.AIRFIELD)
 	var plain: float = hit.call(2, 0, Theater.Kind.AIRFIELD)
-	_check(heavy < plain, "打擊機打機場比戰鬥機快（%d 對 %d，越低越好）" % [heavy, plain])
+	_check(heavy < plain, "有護航時，打擊機打機場比戰鬥機快（%d 對 %d，越低越好）" % [heavy, plain])
 	var naval: float = hit.call(5, 11, Theater.Kind.FLEET)
 	var other: float = hit.call(2, 11, Theater.Kind.FLEET)
 	_check(naval < other, "艦載機打艦隊比戰鬥機快（%d 對 %d）" % [naval, other])
@@ -350,7 +351,10 @@ func _shadow_rules() -> void:
 		for s in 14:
 			var m := _dogfight(n, 4)
 			m.gears = [1.25, 1.0, 1.0, 1.0]
-			var sim := _play(s, m, [1, 0, 0, 0])
+			var sim := BattleSim.new(s, m, [1, 0, 0, 0])
+			while sim.result == BattleSim.Result.ONGOING and sim.time < 180.0:      # 三分鐘內的戰果就分得出強弱
+				sim.step(1.0 / 60.0)
+				sim.drain()
 			w += sim.team_flying(1).size() - sim.team_flying(0).size()
 			sim.dispose()
 		rates.append(w)
