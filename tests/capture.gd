@@ -1,0 +1,137 @@
+extends SceneTree
+## 用真實輸入事件操作遊戲並截圖： godot -s tests/capture.gd -- <輸出資料夾> <種子> <情境>
+## 情境： orders = 下三種指令；full = 快轉打完整場到結算再重來
+
+var main: Node3D
+var out := ""
+
+func _initialize() -> void:
+	var a := OS.get_cmdline_user_args()
+	out = a[0]
+	seed(int(a[1]))
+	main = load("res://main.tscn").instantiate()
+	main.battle_seed = int(a[1])
+	root.add_child(main)
+	_run(a[2])
+
+
+func _shot(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png("%s/%s.png" % [out, name])
+
+
+func _tap(p: Vector2) -> void:
+	for down: bool in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = root.get_final_transform() * p
+		e.global_position = e.position
+		Input.parse_input_event(e)
+		await process_frame
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+## 不畫圖，直接推進模擬
+func _skip(secs: float) -> void:
+	for i in int(secs * 60):
+		if main.sim.result != BattleSim.Result.ONGOING:
+			return
+		main.sim.step(1.0 / 60.0)
+		for e in main.sim.drain():
+			main.radio.handle(e)
+			if e.type != "flare":
+				main.view.handle(e)
+		if i % 4 == 0:
+			main.radio.update(4.0 / 60.0)
+			main.view.render(4.0 / 60.0, 4.0 / 60.0, 1.0)
+
+
+func _find(node: Node, text: String) -> Button:
+	for c in node.find_children("*", "Button", true, false):
+		if c.text == text and not c.is_queued_for_deletion():
+			return c
+	return null
+
+
+func _press(text: String) -> void:
+	var b := _find(root, text)
+	assert(b != null, "找不到按鈕 " + text)
+	await _tap(b.get_global_rect().get_center())
+
+
+func _check(ok: bool, what: String) -> void:
+	print("PASS " if ok else "FAIL ", what)
+
+
+func _run(scenario: String) -> void:
+	await _frames(4)
+	if scenario == "orders":
+		await _shot("1_briefing")
+	await _press("出擊")
+	await _frames(3)
+	_check(main.hud.visible, "出擊後顯示介面")
+	if scenario == "orders":
+		_skip(1.5)
+		await _frames(4)
+		await _shot("2_start")
+		_skip(9.0)
+		await _frames(3)
+		await _tap(main.hud._btns[0].get_center())
+		_check(main.hud.pending == 0, "點集火進入選目標")
+		await _frames(8)
+		_check(main._scale < 0.5, "選目標時慢動作")
+		await _shot("3_focus_pick")
+		await _tap(main.hud._cards[main.sim.fighters[0]].get_center())
+		_check(main.hud.pending == 0, "集火不能點隊友")
+		var foe: Fighter = main.sim.team_flying(1)[0]
+		await _tap(main.hud._cards[foe].get_center())
+		await _frames(3)
+		_check(main.sim.focus == foe, "集火成立")
+		for i in 3:
+			_skip(4.0)
+			await _frames(3)
+			await _shot("4_fight_%d" % i)
+		var pal: Fighter = main.sim.team_flying(0)[0]
+		await _tap(main.hud._cards[pal].get_center())
+		await _frames(2)
+		_check(main.view.follow == pal, "點隊友跟拍")
+		main.sim.cp = 3.0
+		await _tap(main.hud._btns[2].get_center())
+		await _tap(main.hud._cards[pal].get_center())
+		_check(pal.state == Fighter.State.RETREAT, "脫離成立")
+		await _frames(3)
+		await _shot("5_retreat")
+		await _tap(main.hud._pause.get_center())
+		await _frames(3)
+		_check(main._paused, "暫停")
+		await _shot("6_pause")
+		var t: float = main.sim.time
+		await _frames(5)
+		_check(is_equal_approx(t, main.sim.time), "暫停時模擬停止")
+		await _press("繼續")
+		await _frames(3)
+		_check(main.sim.time > t, "繼續後恢復")
+	else:
+		var shot := false
+		while main.sim.result == BattleSim.Result.ONGOING:
+			_skip(0.4)
+			await _frames(1)
+			if not shot and main.view._hold > 0.0:
+				shot = true
+				await _frames(2)
+				await _shot("7_down")
+		await _frames(2)
+		await _shot("8_last")
+		main._end_t = 20.0
+		await _frames(4)
+		_check(_find(root, "再次出擊") != null, "結算畫面")
+		await _shot("9_result")
+		await _press("再次出擊")
+		await _frames(5)
+		_check(main.hud.visible and main.sim.time < 2.0 and main.sim.result == 0, "重新開始")
+	quit()

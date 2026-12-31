@@ -1,0 +1,159 @@
+class_name RadioDirector
+extends RefCounted
+## 把模擬事件變成無線電對話：挑台詞、排優先順序、避免洗頻。
+
+signal line_started(who: String, persona: String, text: String, duration: float)
+
+const TOWER := "高塔"
+## 事件： [優先度, 同一人同事件的冷卻秒數, 在佇列中的保存秒數]
+const RULES := {
+	"start": [2, 0.0, 8.0], "launch": [0, 14.0, 1.5], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
+	"saved": [4, 0.0, 9.0], "tailed": [1, 16.0, 2.5], "missile_in": [1, 14.0, 1.5], "hit": [2, 8.0, 3.0],
+	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_focus": [5, 0.0, 5.0], "ack_cover": [5, 0.0, 5.0],
+	"covered": [2, 0.0, 5.0], "refuse_cover": [4, 0.0, 6.0], "ack_retreat": [5, 0.0, 6.0],
+	"refuse_retreat": [5, 0.0, 6.0], "withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
+	"eject": [6, 0.0, 9.0], "kia": [6, 0.0, 9.0], "ally_eject": [5, 0.0, 12.0], "ally_kia": [5, 0.0, 14.0],
+	"alone": [4, 0.0, 14.0], "last_enemy": [2, 0.0, 6.0], "win": [7, 0.0, 30.0], "draw": [7, 0.0, 30.0],
+	"chatter": [0, 0.0, 1.0],
+}
+
+var sim: BattleSim
+var clock := 0.0
+var _queue: Array[Dictionary] = []
+var _busy_until := 0.0
+var _last_said := {}      ## 事件+人 -> 時間
+var _recent: Array[String] = []
+var _next_chatter := 14.0
+var _seq := 0
+
+
+func _init(battle: BattleSim) -> void:
+	sim = battle
+
+
+func handle(e: Dictionary) -> void:
+	var type: String = e.type
+	if type == "order":
+		var name: String = e.target.callsign
+		var text: String = ["全隊，集火%s！", "掩護%s！", "%s，立刻脫離！"][e.order] % name
+		_push(TOWER, "tower", text, 8, 4.0, 0.0)
+		return
+	if type == "start":
+		# 開場固定兩人報到，避免一口氣講四句
+		var a := randi() % 4
+		_say("start", sim.fighters[a], e)
+		_say("start", sim.fighters[(a + 1 + randi() % 3) % 4], e)
+		return
+	if type == "lose":
+		_push(TOWER, "tower", "……全隊請回答。任何人，請回答。", 7, 30.0, 2.0)
+		return
+	if type in ["eject", "kia"]:   # 離開的人不會再說原本排隊中的話
+		_queue = _queue.filter(func(q: Dictionary) -> bool: return q.who != e.who.callsign)
+	if e.who and e.who.team == 0 and RULES.has(type):
+		_say(type, e.who, e)
+
+
+func update(dt: float) -> void:
+	clock += dt
+	if clock < _busy_until:
+		return
+	_queue = _queue.filter(func(q: Dictionary) -> bool: return q.expire > clock)
+	var best := {}
+	for q in _queue:
+		if q.ready <= clock and (best.is_empty() or q.prio > best.prio or (q.prio == best.prio and q.seq < best.seq)):
+			best = q
+	if best.is_empty():
+		if _queue.is_empty() and clock > _next_chatter and sim.result == BattleSim.Result.ONGOING:
+			_next_chatter = clock + 12.0
+			var pool := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.in_danger())
+			if not pool.is_empty():
+				_say("chatter", pool[randi() % pool.size()], {})
+		return
+	_queue.erase(best)
+	var dur := clampf(0.9 + best.text.length() * 0.095, 1.5, 3.6)
+	_busy_until = clock + dur + 0.15
+	_next_chatter = maxf(_next_chatter, clock + 9.0)
+	line_started.emit(best.who, best.persona, best.text, dur)
+
+
+func idle() -> bool:
+	return _queue.is_empty() and clock >= _busy_until
+
+
+func _say(type: String, f: Fighter, e: Dictionary) -> void:
+	var rule: Array = RULES[type]
+	var key := type + f.callsign
+	if rule[1] > 0.0 and clock - _last_said.get(key, -999.0) < rule[1]:
+		return
+	var text := pick(type, f, e)
+	if text == "":
+		return
+	_last_said[key] = clock
+	# 有人陣亡後，留一段沉默再讓隊友開口
+	_push(f.callsign, f.persona, text, rule[0], rule[2], 3.2 if type == "ally_kia" else 0.0)
+
+
+func _push(who: String, persona: String, text: String, prio: int, keep: float, delay: float) -> void:
+	_seq += 1
+	_queue.append({"who": who, "persona": persona, "text": text, "prio": prio, "expire": clock + delay + keep,
+		"ready": clock + delay, "seq": _seq})
+	if prio >= 6:   # 重要台詞插隊，清掉閒聊
+		_busy_until = minf(_busy_until, clock + 0.25)
+		_queue = _queue.filter(func(q: Dictionary) -> bool: return q.prio >= 2)
+
+
+func pick(type: String, f: Fighter, e: Dictionary) -> String:
+	var table: Dictionary = RadioLines.LINES.get(type, {})
+	var lines: Array = table.get(f.persona, table.get("*", []))
+	var other: Fighter = e.get("other")
+	var plain: Array[String] = []
+	var special: Array[String] = []
+	for l: Variant in lines:
+		if l is String:
+			plain.append(l)
+		elif _match(l[0], f, other):
+			special.append(l[1])
+	var pool := plain
+	if not special.is_empty() and (plain.is_empty() or randf() < 0.75):
+		pool = special
+	var fresh := pool.filter(func(s: String) -> bool: return s not in _recent)
+	if fresh.is_empty():
+		fresh = pool
+	if fresh.is_empty():
+		return ""
+	var raw: String = fresh[randi() % fresh.size()]
+	_recent.append(raw)
+	if _recent.size() > 30:
+		_recent.pop_front()
+	var t: Fighter = e.get("target")
+	return _fill(_fill(raw, "{t}", t.callsign if t else "敵機"), "{o}", other.callsign if other else "隊友")
+
+
+## 代入名字。名字結尾是中文時，去掉台詞裡的排版空格
+func _fill(text: String, key: String, name: String) -> String:
+	text = text.replace(" " + key, key)
+	if name.unicode_at(name.length() - 1) > 127:
+		text = text.replace(key + " ", key)
+	return text.replace(key, name)
+
+
+func _match(cond: String, f: Fighter, other: Fighter) -> bool:
+	for c in cond.split(" "):
+		var ok := false
+		if c == "hurt":
+			ok = f.hp <= 35.0
+		elif c == "k2":
+			ok = f.kills >= 2
+		elif c == "k3":
+			ok = f.kills >= 3
+		elif c == "owed":
+			ok = other != null and f.saved_by == other
+		elif c == "few":
+			ok = sim.team_flying(0).size() <= 2
+		elif c.begins_with("up:"):
+			ok = sim.team_flying(0).any(func(a: Fighter) -> bool: return a != f and a.persona == c.substr(3))
+		elif c.begins_with("o:"):
+			ok = other != null and other.persona == c.substr(2)
+		if not ok:
+			return false
+	return true

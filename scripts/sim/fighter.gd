@@ -1,0 +1,69 @@
+class_name Fighter
+extends RefCounted
+## 單架戰機的狀態。只存資料，行為都在 BattleSim。
+
+enum State { ATTACK, DEFEND, EVADE, COVER, PANIC, RETREAT }
+enum Fate { FLYING, WITHDRAWN, EJECTED, KIA }
+
+var id := 0
+var team := 0            ## 0 = 我方, 1 = 敵方
+var callsign := ""
+var persona := ""        ## 對應無線電台詞的個性
+var tag := ""
+
+# 能力 (0~1)
+var skill := 0.5
+var evasion := 0.5
+var composure := 0.5
+var aggression := 0.5
+var obedience := 1.0
+
+var max_hp := 100.0
+var hp := 100.0
+var missiles := 4
+var flares := 3
+var stress := 0.0
+var fate := Fate.FLYING
+
+var pos := Vector3.ZERO
+var basis := Basis.IDENTITY
+var speed := 230.0
+var prev_pos := Vector3.ZERO
+var prev_basis := Basis.IDENTITY
+
+var state := State.ATTACK
+var target: Fighter
+var ward: Fighter        ## 正在掩護誰
+var threat: Fighter      ## 誰咬住我
+
+var think := 0.0
+var lock := 0.0
+var missile_cd := 0.0
+var gun_cd := 0.0
+var flare_cd := 0.0
+var jink_t := 0.0
+var jink := Vector3.ZERO
+var panic_t := 0.0
+var defend_t := 0.0
+var firing := false
+
+var kills := 0
+var saves := 0
+var saved_by: Fighter
+
+
+func flying() -> bool:
+	return fate == Fate.FLYING
+
+
+func fwd() -> Vector3:
+	return -basis.z
+
+
+func vel() -> Vector3:
+	return fwd() * speed
+
+
+## 目前是否有立即危險（給介面和鏡頭用）
+func in_danger() -> bool:
+	return threat != null or state == State.EVADE
