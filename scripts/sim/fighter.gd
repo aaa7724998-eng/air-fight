@@ -26,6 +26,20 @@ var hp := 100.0
 var missiles := 4
 var agm := 0             ## 對地飛彈
 var gear := 1.0          ## 機體等級，影響瞄準、閃避、推力
+## 空戰機動：急轉、亂晃、剪刀、桶滾、減速桶滾、破 S、英麥曼
+enum Move { NONE, BREAK, JINK, SCISSORS, BARREL, BRAKE, SPLIT_S, LOOP }
+const MOVE_NAMES := ["", "急轉", "蛇行", "剪刀機動", "桶滾", "減速翻滾", "破 S", "英麥曼"]
+var move := Move.NONE
+var move_t := 0.0        ## 已進行秒數
+var move_len := 0.0
+var move_cd := 0.0
+var move_side := 1.0
+var move_ref := Vector3.FORWARD   ## 開始時的航向
+var move_power := 1.0    ## 做得多到位，影響轉彎率
+var roll_v := 0.0        ## 目前滾轉角速度
+var dodged := -1         ## 已經對哪一枚飛彈做過最後閃避
+var dodge_at := 0.0      ## 這枚飛彈打算在命中前幾秒閃
+var dodge_at_id := -1
 var goal: Ground         ## 正在攻擊的地面目標
 var egress_t := 0.0      ## 投彈後拉開的剩餘時間
 var flares := 3

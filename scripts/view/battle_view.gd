@@ -23,6 +23,10 @@ var _inside := PlaneMeshBuilder.build_cockpit()
 var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
 var _gun_t := 0.0
+var _streaks := MeshInstance3D.new()      ## 掠過鏡頭的氣流線，給高空一點速度感
+var _streak_mesh := ImmediateMesh.new()
+var _specks := PackedVector3Array()
+var _last_eye := Vector3.ZERO
 var _clock := 0.0
 var _sites := {}               ## Ground -> Node3D
 var _burn_t := 0.0
@@ -47,6 +51,17 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	_tracer.material_override = _glow(Color(1.0, 0.42, 0.06), 1.5)
 	_tracer.material_override.cull_mode = BaseMaterial3D.CULL_DISABLED   # 單面會永遠背對鏡頭而看不見
 	add_child(_tracer)
+	_streaks.mesh = _streak_mesh
+	_streaks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_streaks.custom_aabb = _tracer.custom_aabb
+	var air := _glow(Color.WHITE, 1.0)
+	air.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	air.vertex_color_use_as_albedo = true
+	air.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_streaks.material_override = air
+	add_child(_streaks)
+	for i in 70:
+		_specks.append(Vector3(randf(), randf(), randf()))
 	for f in sim.fighters:
 		var enemy := f.team == 1
 		var mi := MeshInstance3D.new()
@@ -204,10 +219,14 @@ func handle(e: Dictionary) -> void:
 		"boom":
 			_explode(e.pos, 0.6)
 		"flare":
-			for i in 5:
-				var f: Fighter = e.who
-				var v := f.vel() * 0.55 + f.basis.x * randf_range(-45, 45) - f.basis.y * randf_range(25, 60)
-				_add_ball(f.pos, v, Color(1.0, 0.8, 0.5), 10.0, 3.5, 2.5, true)
+			var f: Fighter = e.who
+			for i in 8:        # 向兩側扇形灑出，拖著白煙
+				var x := (i - 3.5) / 3.5
+				var v := f.vel() * 0.85 + f.basis.x * x * 85.0 - f.basis.y * (55.0 - absf(x) * 25.0) + f.basis.z * randf_range(0, 30)
+				_add_ball(f.pos, v, Color(1.0, 0.62, 0.25), 12.0, 3.2, 2.2, true)
+				_fx.append({"kind": "debris", "pos": f.pos, "vel": v, "t": 0.0, "life": 2.2,
+					"trail": _ribbon(1.6, Color(0.95, 0.95, 0.95, 0.5), 1.3, 6.0)})
+			sfx.play_at("launch", f.pos, cam.global_position, -10.0)
 		"down":
 			var f: Fighter = e.who
 			_explode(e.pos, 1.5)
@@ -340,6 +359,7 @@ func render(dt: float, real: float, a: float) -> void:
 		return false)
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
+	_update_streaks(dt, eye)
 
 
 func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
@@ -413,6 +433,32 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			e.mat.albedo_color.a = (1.0 - k) * 0.9
 			e.node.scale = Vector3.ONE * e.size * (0.3 + 0.7 * sqrt(k))
 	_fx = keep
+
+
+## 氣流線固定在世界座標，鏡頭移動越快拖得越長
+func _update_streaks(dt: float, eye: Vector3) -> void:
+	_streak_mesh.clear_surfaces()
+	var move := eye - _last_eye
+	_last_eye = eye
+	if dt <= 0.0:
+		return
+	var v := move / dt
+	if v.length() < 120.0 or v.length() > 1500.0:      # 固定機位或剛換鏡頭
+		return
+	const BOX := 170.0
+	var trail := v * 0.03
+	_streak_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for s in _specks:
+		var p := Vector3(fposmod(s.x * BOX - eye.x, BOX), fposmod(s.y * BOX - eye.y, BOX), fposmod(s.z * BOX - eye.z, BOX)) - Vector3.ONE * BOX * 0.5
+		var d := p.length()
+		if d < 14.0:
+			continue
+		var side := trail.cross(p).normalized() * 0.09
+		var c := Color(1, 1, 1, 0.34 * clampf((BOX * 0.5 - d) / 30.0, 0.0, 1.0) * clampf((d - 14.0) / 20.0, 0.0, 1.0))
+		for q: Vector3 in [p - side, p + side, p + trail]:
+			_streak_mesh.surface_set_color(c)
+			_streak_mesh.surface_add_vertex(eye + q)
+	_streak_mesh.surface_end()
 
 
 func _update_tracers(dt: float, a: float, eye: Vector3) -> void:

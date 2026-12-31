@@ -12,7 +12,7 @@ const RULES := {
 	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_air": [5, 0.0, 5.0], "ack_strike": [5, 0.0, 5.0], "ack_escort": [5, 0.0, 5.0],
 	"ack_withdraw": [5, 0.0, 6.0], "refuse_support": [5, 0.0, 6.0], "refuse_withdraw": [5, 0.0, 6.0],
 	"rifle": [3, 6.0, 1.8], "ground_down": [4, 0.0, 4.0], "base_down": [6, 0.0, 9.0], "no_agm": [4, 0.0, 8.0],
-	"sam": [2, 12.0, 1.8], "take_lead": [6, 0.0, 9.0],
+	"sam": [2, 12.0, 1.8], "evaded": [2, 9.0, 2.0], "flare": [1, 14.0, 1.2], "take_lead": [6, 0.0, 9.0],
 	"lead_cover": [3, 8.0, 3.0], "lead_home": [4, 0.0, 5.0], "ack_retreat": [3, 0.0, 6.0],
 	"withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
 	"eject": [6, 0.0, 9.0], "kia": [6, 0.0, 9.0], "ally_eject": [5, 0.0, 12.0], "ally_kia": [5, 0.0, 14.0],

@@ -44,6 +44,7 @@ var _map := Rect2()
 var _map_mid := Vector2.ZERO    ## 戰術地圖中心（世界 xz）
 var _map_half := 3000.0         ## 戰術地圖半寬（公尺），自動縮放到交戰範圍
 var _press := Vector2.ZERO
+var _pilot := PilotHud.new(self)
 var _dragging := false
 var _moved := false
 
@@ -70,6 +71,8 @@ func handle(e: Dictionary) -> void:
 		"guns": _call(e.who, "GUNS", 1.0)
 		"kill", "kill_multi": _call(e.who, "SPLASH", 2.0)
 		"rifle": _call(e.who, "RIFLE", 1.6)
+		"flare": _call(e.who, "FLARE", 1.2)
+		"evaded": _call(e.who, "閃過", 1.4)
 
 
 func _call(f: Fighter, text: String, life: float) -> void:
@@ -277,7 +280,10 @@ func _draw() -> void:
 		return
 	if not big_map():
 		_draw_markers()
-		_draw_flight_data()
+		if view.rig.in_cockpit():
+			_pilot.draw()
+		else:
+			_draw_flight_data()
 		_draw_radar()
 	else:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.05, 0.1, 0.45))
@@ -544,7 +550,9 @@ func _status(f: Fighter) -> Array:
 	if f.state == Fighter.State.RETREAT:
 		return ["脫離中", GOOD]
 	if f.state == Fighter.State.EVADE:
-		return ["飛彈來襲！", FOE]
+		return ["飛彈來襲！%s" % Fighter.MOVE_NAMES[f.move], FOE]
+	if f.move != Fighter.Move.NONE:
+		return [Fighter.MOVE_NAMES[f.move] + ("　甩開%s" % f.threat.callsign if f.threat else ""), WARN if f.threat else ALLY]
 	if f.state == Fighter.State.PANIC:
 		return ["恐慌", WARN]
 	if f.threat:
@@ -572,8 +580,7 @@ func _draw_detail() -> void:
 	if f.kills > 0:
 		_text(r.position + Vector2(150, 56), "擊落 %d" % f.kills, 19, WARN, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 162)
 	if f.flying():
-		var gun := WARN if f.firing else Color(1, 1, 1, 0.65)
-		_text(r.position + Vector2(18, 82), ("飛彈 %d　" % f.missiles) + ("對地 %d　" % f.agm if f.agm > 0 else "") + "機砲 ∞", 18, gun if f.firing or f.missiles == 0 else Color(1, 1, 1, 0.65))
+		_text(r.position + Vector2(18, 82), ("飛彈 %d　" % f.missiles) + ("對地 %d　" % f.agm if f.agm > 0 else "") + "熱焰彈 %d" % f.flares, 18, WARN if f.firing or f.missiles == 0 else Color(1, 1, 1, 0.65))
 		if view.rig.in_cockpit():
 			_text(r.position + Vector2(150, 82), "看%s" % view.rig.gazing_at, 18, Color(0.75, 1.0, 0.8), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 162)
 

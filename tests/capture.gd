@@ -46,9 +46,8 @@ func _skip(secs: float) -> void:
 		main.sim.step(1.0 / 60.0)
 		for e in main.sim.drain():
 			main.radio.handle(e)
-			if e.type != "flare":
-				main.view.handle(e)
-				main.hud.handle(e)
+			main.view.handle(e)
+			main.hud.handle(e)
 		if i % 4 == 0:
 			main.radio.update(4.0 / 60.0)
 			main.view.render(4.0 / 60.0, 4.0 / 60.0, 1.0)
@@ -196,6 +195,16 @@ func _run(scenario: String) -> void:
 					await _frames(1)
 					await _shot(s[0])
 		_check(got.has("guns"), "拍到機砲射擊")
+		for i in 240:              # 拍一張熱焰彈
+			_skip(0.1)
+			var pop: Array = main.sim.team_flying(0).filter(func(f: Fighter) -> bool: return f.flare_cd > 2.05)
+			if not pop.is_empty():
+				main.view.rig.set_mode(CameraRig.Mode.CHASE)
+				main.view.rig.set_follow(pop[0])
+				_skip(0.2)
+				await _frames(2)
+				await _shot("flare")
+				break
 		main._new_battle()
 		main._close_panel()
 		await _frames(3)
@@ -208,8 +217,13 @@ func _run(scenario: String) -> void:
 		var widest := 0.0
 		for i in 200:
 			_skip(0.4)
-			if main.sim.result != BattleSim.Result.ONGOING:
+			if gaze.size() >= 4:
 				break
+			if main.sim.result != BattleSim.Result.ONGOING:     # 一場不一定被咬住，換一場繼續看
+				main.battle_seed += 1
+				main._new_battle()
+				main._close_panel()
+				rig = main.view.rig
 			if not rig.in_cockpit():
 				continue
 			widest = maxf(widest, rig.head.angle_to(Quaternion.IDENTITY))
@@ -217,6 +231,7 @@ func _run(scenario: String) -> void:
 				gaze[rig._gaze] = true
 				await _frames(2)
 				await _shot("head_%d" % rig._gaze)
+		print("導播 座艙看過 ", gaze.keys())
 		_check(gaze.size() >= 3, "座艙會看前方、目標、後方")
 		_check(widest > 1.6, "頭會轉到側後方 (%.0f 度)" % rad_to_deg(widest))
 	elif scenario == "crowd":

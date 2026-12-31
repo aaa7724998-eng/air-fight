@@ -200,14 +200,14 @@ func update(dt: float, real: float, a: float) -> void:
 			_orbit += dt * 0.22 * _side
 			var dir := -subject.fwd().rotated(Vector3.UP, PI + (0.9 + _orbit) * _side)
 			_look(Vector3(dir.x, -0.12, dir.z).normalized(), 3.0 * dt)
-			_follow_cam(p, 88.0, 2.0, 56.0, real)
+			_follow_cam(p, 72.0, 2.0, 56.0, real)
 		Shot.REAR:
 			# 從主角前方往回看：主角在前景，咬尾的敵機在後面
 			var to := -subject.fwd()
 			if subject.threat:
 				to = p.direction_to(view.pose(subject.threat, a))
 			_look(to, 4.0 * dt)
-			_follow_cam(p, 80.0, 15.0, 54.0, real)
+			_follow_cam(p, 66.0, 13.0, 54.0, real)
 		_:
 			var want := subject.fwd()
 			var t := subject.target
@@ -221,7 +221,7 @@ func update(dt: float, real: float, a: float) -> void:
 				if want.dot(to_t) > -0.95:
 					want = want.slerp(to_t, pull).normalized()
 			_look(want, (2.4 if mode == Mode.DIRECTOR else 4.0) * dt)
-			_follow_cam(p, 74.0 + clampf(subject.speed - 300.0, 0.0, 250.0) * 0.09, 16.0,
+			_follow_cam(p, 60.0 + clampf(subject.speed - 300.0, 0.0, 250.0) * 0.09, 13.0,
 				56.0 + clampf((subject.speed - 250.0) / 300.0, 0.0, 1.0) * 18.0, real)
 
 

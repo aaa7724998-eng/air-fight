@@ -41,7 +41,54 @@ func _trial(dist: float, turn: float) -> float:
 	return hits / 20.0
 
 
+## 飛彈從 2 公里外射來，目標在命中前 at 秒開始急轉（0 = 直飛），回傳命中率
+func _missile(at: float) -> float:
+	var hits := 0.0
+	for k in 8:
+		var sim := BattleSim.new(k)
+		var a := sim.fighters[-1]
+		var t := sim.fighters[0]
+		for f in sim.fighters:
+			f.fate = Fighter.Fate.WITHDRAWN
+		a.fate = Fighter.Fate.FLYING
+		t.fate = Fighter.Fate.FLYING
+		sim.grounds.clear()
+		var from := Vector3(sin(k * 0.35), 0, cos(k * 0.35))
+		t.pos = Vector3(0, 3500, 0)
+		t.basis = Basis.IDENTITY
+		a.pos = from * 2000.0 + t.pos
+		a.basis = Basis.looking_at(-from)
+		a.speed = 360.0
+		sim._launch(a, t)
+		var m := sim.missiles[0]
+		var began := false
+		while not m.dead and m.target:
+			var left := m.pos.distance_to(t.pos) / maxf(m.speed - t.vel().dot(m.dir), 100.0)
+			t.speed = 360.0
+			t.prev_pos = t.pos
+			t.dodged = m.id
+			if left < at and not began:
+				began = true
+				sim._begin_move(t, Fighter.Move.BREAK, 1.5)
+			t.state = Fighter.State.EVADE if began else Fighter.State.ATTACK
+			if began:
+				sim._steer(t, 1.0 / 60.0)
+			else:
+				t.pos += t.vel() / 60.0
+			sim._update_missile(m, 1.0 / 60.0)
+		hits += float(t.hp < 100.0)
+		sim.dispose()
+	return hits / 8.0
+
+
 func _init() -> void:
+	var lazy := _missile(0.0)
+	var timed := _missile(1.35)
+	var late := _missile(0.4)
+	print("飛彈命中率： 直飛 %.0f%%、抓準時機急轉 %.0f%%、太晚才轉 %.0f%%" % [lazy * 100, timed * 100, late * 100])
+	_check(lazy > 0.8, "不閃的目標躲不掉飛彈")
+	_check(timed < 0.2, "抓準時機就甩得掉飛彈")
+	_check(late > 0.5, "太晚才閃會中")
 	var straight := _trial(700, 0.0)
 	var far := _trial(700, 0.65)
 	var near := _trial(180, 0.65)
