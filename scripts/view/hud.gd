@@ -14,7 +14,7 @@ const FOE := Color("ff6b5a")
 const WARN := Color("ffc44d")
 const GOOD := Color("66e08a")
 const PANEL := Color(0.02, 0.06, 0.1, 0.62)
-const NAMES := ["牽制敵機", "打機場", "護航", "撤退"]     ## 索引 + 1 = Squad.Order
+const NAMES := ["牽制敵機", "對地攻擊", "護航", "撤退"]     ## 索引 + 1 = Squad.Order
 const CELL := Vector2(66, 62)
 const RADAR_R := 104.0
 const RADAR_RANGE := 5200.0
@@ -74,6 +74,8 @@ func handle(e: Dictionary) -> void:
 		"rifle": _call(e.who, "RIFLE", 1.6)
 		"flare": _call(e.who, "FLARE", 1.2)
 		"evaded": _call(e.who, "閃過", 1.4)
+		"rail_charge": _call(e.who, "軌道砲鎖定！", 3.0)
+		"tired": show_toast("SHADOW 22 露出破綻！")
 		"clash": _call(e.who, "被逼退", 2.2)
 
 
@@ -338,15 +340,17 @@ func _draw_markers() -> void:
 				if call.who == f:
 					var y := 80.0 if f == subject else s + 34.0
 					_text(p + Vector2(-100, y), call.text, 26 if f == subject else 21, Color(WARN, minf(1.0, call.t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 200)
+	var named: Array[Vector2] = []       # 已經標了名稱的位置，太近就不再標，免得疊成一團
 	for g in sim.grounds:
 		if not g.alive() or view.cam.is_position_behind(g.pos):
 			continue
 		var p := view.cam.unproject_position(g.pos)
 		if screen.has_point(p):
 			var goal := subject.goal == g and subject.state == Fighter.State.STRIKE
-			var c := WARN if g.key else FOE
+			var c := ALLY if g.team == 0 else (WARN if g.key else FOE)
 			_diamond(p, 14.0 if goal else 9.0, Color(c, 1.0 if goal else 0.75))
-			if goal or view.cam.global_position.distance_to(g.pos) < 3000.0:
+			if goal or view.cam.global_position.distance_to(g.pos) < 3000.0 and not named.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 100.0 and absf(q.y - p.y) < 26.0):
+				named.append(p)
 				_text(p + Vector2(-90, -18), g.name, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
 	for m in sim.missiles:
 		var at := view.missile_pos(m, alpha)
@@ -423,7 +427,7 @@ func _draw_radar() -> void:
 	for g in sim.grounds:
 		var d := rot * ((Vector2(g.pos.x, g.pos.z) - centre) * k)
 		if g.alive() and d.length() < RADAR_R - 6.0:
-			_diamond(_radar + d, 4.5, WARN if g.key else FOE)
+			_diamond(_radar + d, 4.5, ALLY if g.team == 0 else (WARN if g.key else FOE))
 	for f in sim.fighters:
 		if not f.flying():
 			continue
@@ -460,10 +464,10 @@ func _draw_map() -> void:
 		var y := _map.get_center().y + (i * 1000.0 - _map_mid.y) * k
 		draw_line(Vector2(_map.position.x, y), Vector2(_map.end.x, y), Color(1, 1, 1, 0.08))
 	for g in sim.grounds:
-		_diamond(_map_point(g.pos), 9.0 if g.key else 6.0, (WARN if g.key else FOE) if g.alive() else Color(0.5, 0.5, 0.5, 0.6))
+		_diamond(_map_point(g.pos), 9.0 if g.key else 6.0, (ALLY if g.team == 0 else (WARN if g.key else FOE)) if g.alive() else Color(0.5, 0.5, 0.5, 0.6))
 	var base := _map_point(Terrain.BASE)
 	if not duel and not sim.mission.defend:
-		_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s機場" % sim.mission.base_name, 22, WARN, HORIZONTAL_ALIGNMENT_CENTER, 240)
+		_text(base + Vector2(-120, -34 if base.y > _map.position.y + 60 else 50), "%s%s" % [sim.mission.base_name, sim.mission.word()], 22, WARN, HORIZONTAL_ALIGNMENT_CENTER, 240)
 	# 誰在追誰：先畫線，圖示蓋在上面
 	for f in sim.fighters:
 		if f.flying() and f.target and f.target.flying() and f.state != Fighter.State.RETREAT:
@@ -521,7 +525,7 @@ func _order_text(q: Squad) -> String:
 		if q.launch_at < 0.0 or not sim.runway_ok():
 			return ""
 		return "%d 秒後起飛" % maxi(0, ceili(q.launch_at - sim.time))
-	return "" if q.leader() == null else ["自由交戰", "牽制敵機", "攻擊機場", "護航", "撤退中"][q.order]
+	return "" if q.leader() == null else ["自由交戰", "牽制敵機", "對地攻擊", "護航", "撤退中"][q.order]
 
 
 func _draw_strips() -> void:
@@ -600,17 +604,29 @@ func _draw_detail() -> void:
 			_text(r.position + Vector2(150, 82), "看%s" % view.rig.gazing_at, 18, Color(0.75, 1.0, 0.8), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 162)
 
 
+func _progress() -> String:
+	var total := sim.base_total()
+	var text := "%s　已摧毀 %d/%d" % [sim.mission.word(), total - sim.base_left() - sim.escaped, total]
+	match sim.mission.kind:
+		Theater.Kind.AIRFIELD, Theater.Kind.FLEET:
+			var ship := sim.mission.kind == Theater.Kind.FLEET
+			return text + "　" + (("航母可起降" if ship else "跑道可用") if sim.runway_ok() else ("航母沉沒" if ship else "跑道癱瘓"))
+		Theater.Kind.PUSH: return text + "　我方戰車 %d" % sim.column_left()
+		Theater.Kind.CONVOY: return text + "　逃脫 %d" % sim.escaped
+		Theater.Kind.MISSILE: return text + "　發射倒數"
+	return text
+
+
 func _draw_top() -> void:
-	var left := maxi(0, ceili((BattleSim.DEFEND_TIME if sim.mission.defend else BattleSim.TIME_LIMIT) - sim.time))
+	var left := maxi(0, ceili(sim.time_limit() - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
 	if _toast_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel and sim.mission.defend:
-		_text(Vector2(size.x * 0.5 - 300, 80), "防衛%s　防線 %d%%　來犯敵機剩 %d 架" % [sim.mission.base_name, ceili(sim.front), sim.team_flying(1).size()], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
+		_text(Vector2(size.x * 0.5 - 300, 80), "防衛%s　防線 %d%%　敵機 %d%s" % [sim.mission.base_name, ceili(sim.front), sim.team_flying(1).size(),
+			"　%s %d" % [sim.mission.word(), sim.base_left()] if sim.base_total() > 0 else ""], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel:
-		var total := sim.base_total()
-		_text(Vector2(size.x * 0.5 - 300, 80), "%s機場　已摧毀 %d/%d　%s" % [sim.mission.base_name, total - sim.base_left(), total,
-			"跑道可用" if sim.runway_ok() else "跑道癱瘓"], 23, WARN if not sim.done else GOOD, HORIZONTAL_ALIGNMENT_CENTER, 600)
+		_text(Vector2(size.x * 0.5 - 300, 80), "%s　%s" % [sim.mission.base_name, _progress()], 23, WARN if not sim.done else GOOD, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	_box(_pause, PANEL, Color(1, 1, 1, 0.2))
 	for i in 2:
 		draw_rect(Rect2(_pause.position + Vector2(25 + i * 14, 19), Vector2(8, 26)), Color.WHITE)
@@ -661,6 +677,7 @@ static func persona_color(p: String) -> Color:
 		"rookie": return BattleView.ACCENTS[1]
 		"ace": return Color("ff8a7a")
 		"care": return BattleView.ACCENTS[3]
+		"enemy": return FOE
 	return Color.WHITE
 
 

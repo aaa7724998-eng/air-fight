@@ -191,6 +191,12 @@ func _build_base() -> void:
 	for g in sim.grounds:
 		var n := Node3D.new()
 		n.position = Vector3(g.pos.x, Terrain.BASE.y, g.pos.z)
+		if g.kind in UnitMesh.KINDS:
+			n.position = g.pos - Vector3.UP * 6.0
+			UnitMesh.build(n, g)
+			add_child(n)
+			_sites[g] = n
+			continue
 		add_child(n)
 		_sites[g] = n
 		match g.kind:
@@ -289,6 +295,23 @@ func handle(e: Dictionary) -> void:
 				sfx.play("alarm", -12.0)
 		"stunt":
 			_gust(e.who)
+		"shell":
+			_add_ball(e.pos, Vector3.ZERO, Color(1.0, 0.8, 0.45), 14.0, 0.12, 2.0, false)
+			_add_ball(e.to, Vector3.UP * 12.0, Color(0.35, 0.3, 0.24), 22.0, 0.9, 1.0, false)
+		"rail_charge":
+			_add_ball(e.pos + Vector3.UP * 34.0, Vector3.ZERO, Color(0.55, 0.8, 1.0), 60.0, 2.9, 2.5, true)
+		"rail":
+			sfx.play_at("boom", e.pos, cam.global_position, 4.0)
+			var beam := _ribbon(7.0, Color(0.7, 0.9, 1.0, 0.95), 0.9)
+			for i in 24:
+				beam.advance(e.pos.lerp(e.to, i / 23.0), 0.001, cam.global_position)
+			beam.emitting = false
+			_loose.append(beam)
+		"breach":
+			_explode(e.pos, 1.2)
+		"icbm":
+			_explode(e.pos, 1.6)
+			_fx.append({"kind": "debris", "pos": e.pos, "vel": Vector3.UP * 220.0, "t": 0.0, "life": 9.0, "trail": _ribbon(14.0, Color(0.95, 0.95, 0.95, 0.8), 6.0, 10.0)})
 		"boom":
 			_explode(e.pos, 0.6)
 		"flare":
@@ -440,11 +463,12 @@ func render(dt: float, real: float, a: float) -> void:
 			_smoke[f] = _ribbon(4.0, Color(0.12, 0.12, 0.12, 0.7), 2.4, 16.0)
 		if _smoke[f]:
 			_smoke[f].advance(node.transform * Vector3(0, 0, 15), dt, eye)
+	_move_sites(dt)
 	_burn_t -= dt
 	if _burn_t <= 0.0:
 		_burn_t = 0.8
 		for g: Ground in _sites:
-			if not g.alive():
+			if g.hp <= 0.0 and g.place == "land":
 				_add_ball(g.pos + Vector3(randf_range(-15, 15), 15, randf_range(-15, 15)), Vector3(18, 60, 6), Color(0.09, 0.085, 0.085),
 					170.0 if g.kind != "SAM" and g.kind != "AAA" else 80.0, 5.5, 1.0, false)
 	_update_missiles(dt, a, eye)
@@ -456,6 +480,24 @@ func render(dt: float, real: float, a: float) -> void:
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
 	_update_streaks(dt, eye)
+
+
+## 會動的單位跟著模擬走；沉船慢慢下沉，墜毀的直升機和無人機直接消失
+func _move_sites(dt: float) -> void:
+	for g: Ground in _sites:
+		var n: Node3D = _sites[g]
+		if g.kind not in UnitMesh.KINDS:
+			continue
+		if g.gone or g.hp <= 0.0 and g.place == "air":
+			n.hide()
+		elif g.hp <= 0.0:
+			if g.place == "sea":
+				n.position.y -= dt * 2.5
+				n.rotation.z = minf(n.rotation.z + dt * 0.03, 0.5)
+		else:
+			n.position = g.pos - Vector3.UP * 6.0
+			n.rotation.y = atan2(-g.heading.x, -g.heading.z)
+			UnitMesh.animate(n, g, _clock)
 
 
 ## 機頭和航跡分開時，氣流從機翼整片剝離

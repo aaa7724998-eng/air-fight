@@ -12,6 +12,7 @@ var tier := 1
 var skill := 0.55
 var sam := 1
 var aaa := 2
+var kind := Theater.Kind.AIRFIELD
 var defend := false       ## 防衛戰：沒有機場可打，把來犯的敵機趕走
 var foe := ""             ## 敵國名稱
 var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶
@@ -36,6 +37,24 @@ static func generate(rng: RandomNumberGenerator, level: int) -> Mission:
 	m.sam = [rng.randi() % 2, 1 + rng.randi() % 2, 2 + rng.randi() % 2][level]
 	m.aaa = [1, 2, 3][level]
 	return m
+
+
+func title() -> String:
+	return Theater.INFO[kind][0]
+
+
+## 目標在無線電和介面上的稱呼
+func word() -> String:
+	return Theater.INFO[kind][1]
+
+
+func help() -> String:
+	return Theater.INFO[kind][2]
+
+
+## 有沒有地面目標可打（單純的空襲沒有）
+func has_targets() -> bool:
+	return kind != Theater.Kind.AIR_RAID
 
 
 func gear() -> float:

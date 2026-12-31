@@ -10,32 +10,51 @@ static var ISLANDS: Array = DEFAULT
 
 ## 敵方機場，位在第 3 座島中央的平地
 const BASE := Vector3(1300, 45, -6000)
-const BASE_ISLAND := 2
+static var BASE_ISLAND := 2
+static var shape := "isles"
 
 static var _noise: Array[FastNoiseLite] = []
 static var _coast: Array[PackedVector2Array] = []
 
 
-## 依世界地圖上的地點產生戰場；機場所在的島位置不變，其他島換位置和形狀
+## 依世界地圖上的地點產生戰場；戰場中心固定在 BASE，周圍地形依省份的樣式變化
 static func prepare(place: int) -> void:
 	_noise = []
 	_coast = []
 	ISLANDS = DEFAULT
+	BASE_ISLAND = 2
+	shape = "isles"
 	if place < 0:
 		return
+	shape = Theater.style(place)
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([place, 5])
-	var base: Array = DEFAULT[BASE_ISLAND]
-	var list := [null, null, [base[0], r.randf_range(2700.0, 3300.0), base[2], r.randi() % 1000], null]
-	for i: int in [0, 1, 3]:
+	var at := Vector2(BASE.x, BASE.z)
+	var list := []
+	var small := 3                     # 周圍再撒幾座小島
+	match shape:
+		"sea":
+			BASE_ISLAND = -1
+		"isles":
+			BASE_ISLAND = 0
+			list.append([at, r.randf_range(2700.0, 3300.0), 420.0, r.randi() % 1000])
+		"bay":
+			BASE_ISLAND = 0
+			list.append([at, r.randf_range(4600.0, 5400.0), r.randf_range(420.0, 650.0), r.randi() % 1000])
+			small = 2
+		_:                               # 整片陸地
+			BASE_ISLAND = 0
+			var tall: float = {"plain": 260.0, "mountain": 1150.0, "valley": 800.0, "mesa": 620.0, "crater": 900.0}[shape]
+			list.append([at, r.randf_range(8200.0, 9000.0), tall * r.randf_range(0.85, 1.15), r.randi() % 1000])
+			small = 0
+	for k in small:
 		for attempt in 40:
-			var at := Vector2(r.randf_range(-6800, 6800), r.randf_range(-3200, 6500))
+			var p := Vector2(r.randf_range(-6800, 6800), r.randf_range(-3200, 6500))
 			var radius := r.randf_range(1400.0, 2500.0)
-			if list.all(func(o: Variant) -> bool: return o == null or at.distance_to(o[0]) > (radius + o[1]) * 0.95):
-				list[i] = [at, radius, r.randf_range(380.0, 700.0), r.randi() % 1000]
+			var clear := p.distance_to(at) > radius + 3000.0
+			if clear and list.all(func(o: Array) -> bool: return p.distance_to(o[0]) > (radius + o[1]) * 0.95):
+				list.append([p, radius, r.randf_range(380.0, 700.0), r.randi() % 1000])
 				break
-		if list[i] == null:
-			list[i] = [Vector2(-9000 + i * 6000, 9500), 1400.0, 400.0, i]
 	ISLANDS = list
 
 
@@ -60,9 +79,31 @@ static func island_height(i: int, x: float, z: float) -> float:
 	var n := _noise[i]
 	var fall := clampf(1.0 - len * (1.0 + 0.25 * n.get_noise_2d(x * 0.5, 999.0)), 0.0, 1.0)
 	var h: float = fall * fall * (3.0 - 2.0 * fall) * (0.75 + 0.5 * n.get_noise_2d(x, z)) * ISLANDS[i][2] - 18.0
-	if i == BASE_ISLAND:
-		h = lerpf(BASE.y, h, smoothstep(0.32, 0.5, len))
-	return h
+	if i != BASE_ISLAND:
+		return h
+	var d := Vector2(x, z).length()
+	match shape:
+		"plain":
+			return lerpf(BASE.y, h, smoothstep(2600.0, 4200.0, d))
+		"mountain":
+			return lerpf(BASE.y, h, smoothstep(850.0, 2300.0, d))
+		"valley":                        # 東西向的谷地貫穿全島
+			return lerpf(BASE.y, h, maxf(smoothstep(350.0, 1700.0, absf(z)), smoothstep(3900.0, 5200.0, absf(x)))) if d < 7000.0 else h
+		"mesa":                          # 一層層的台地
+			var step := 170.0
+			var k := h / step
+			h = (floorf(k) + smoothstep(0.75, 1.0, k - floorf(k))) * step if h > 0.0 else h
+			return lerpf(BASE.y, h + 20.0 if h > 0.0 else h, smoothstep(850.0, 1400.0, d))
+		"crater":                        # 環形山，中間是湖，基地在湖心島上
+			if d > 3400.0:
+				return h * clampf(1.6 - absf(d - 4200.0) / 2600.0, 0.5, 1.6)
+			var lake := lerpf(-18.0, h * 1.1, smoothstep(2200.0, 3400.0, d))
+			return lerpf(BASE.y, lake, smoothstep(900.0, 1150.0, d))
+		"bay":                           # 往 +z 開口的海灣，港口在灣底
+			h = lerpf(BASE.y, h, smoothstep(900.0, 1600.0, d))
+			var cut := smoothstep(620.0, 760.0, z) * (1.0 - smoothstep(1000.0, 1500.0, absf(x)))
+			return lerpf(h, -18.0, cut)
+	return lerpf(BASE.y, h, smoothstep(0.32, 0.5, len))
 
 
 static func height(p: Vector3) -> float:

@@ -1,11 +1,23 @@
 extends SceneTree
 ## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
-## godot --headless -s tests/ace_test.gd
+## godot --headless -s tests/ace_test.gd -- [basic | shadow | top]，不指定就全部跑
 
 var bad := 0
 
 
 func _init() -> void:
+	var a := OS.get_cmdline_user_args()
+	var only := a[0] if a.size() > 0 else ""
+	if only in ["", "basic"]:
+		_basic()
+	if only in ["", "shadow"]:
+		_shadow_rules()
+	if only in ["", "top"]:
+		_top()
+	quit(1 if bad else 0)
+
+
+func _basic() -> void:
 	for s in 3:
 		var m := Mission.generate(_rng(s), 2)
 		m.aces = 1
@@ -40,8 +52,6 @@ func _init() -> void:
 	for i in 6:
 		c._win()
 	_check(c.aces() == 4 and c.hire(0) and c.available(0) and c.funds == 4800, "六勝後到齊，可以招募")
-	_shadow_rules()
-	quit(1 if bad else 0)
 
 
 func _rng(s: int) -> RandomNumberGenerator:
@@ -77,28 +87,49 @@ func _shadow_rules() -> void:
 	var rates := []
 	for n: int in [452, 101, 22]:
 		var w := 0
-		for s in 8:
-			var sim := _play(s, _dogfight(n, 4), [1, 0, 0, 0])
+		for s in 14:
+			var m := _dogfight(n, 4)
+			m.gears = [1.25, 1.0, 1.0, 1.0]
+			var sim := _play(s, m, [1, 0, 0, 0])
 			w += sim.team_flying(1).size() - sim.team_flying(0).size()
 			sim.dispose()
 		rates.append(w)
 	_check(rates[0] < rates[1] and rates[1] < rates[2], "編號越小越強（剩餘戰機差 %s）" % [rates])
+
+
+## 排名：ACE1 > SHADOW 22 > 其他 ACE
+func _top() -> void:
 	var clash := 0
 	var hurt := 0
 	var fell := 0
 	var secs := 0.0
-	for s in 6:
+	for s in 8:
 		var sim := BattleSim.new(s, _dogfight(22, 1), [0, 0, 0, 1])
 		var top := sim.squads[1].members[0]
 		while sim.result == BattleSim.Result.ONGOING and top.flying():
 			sim.step(1.0 / 60.0)
 			for e in sim.drain():
 				clash += int(e.type == "clash")
-		secs += sim.time / 6.0
+		secs += sim.time / 8.0
 		fell += int(not top.flying())
 		hurt += int(sim.fighters[0].hp < 100.0 or not sim.fighters[0].flying())
 		sim.dispose()
-	_check(clash > 0 and hurt == 0, "SHADOW 22 對燕子：6 場逼退 %d 次、被擊落 %d 次、平均纏鬥 %d 秒，燕子無傷" % [clash, fell, secs])
+	_check(fell >= 7 and hurt == 0, "ACE1 最強：和 SHADOW 22 的 8 場較量贏 %d 場，平均 %d 秒，被逼退 %d 次" % [fell, secs, clash])
+	# 其他 ACE 不會被擊落，但實力排在 22 後面
+	var pushed := 0
+	var beat := 0
+	for s in 4:
+		var sim := BattleSim.new(s, _dogfight(22, 2), [0, 0, 0, 1])
+		sim.fighters[0].fate = Fighter.Fate.WITHDRAWN
+		var top := sim.squads[1].members[0]
+		while sim.result == BattleSim.Result.ONGOING and top.flying() and sim.time < 70.0:
+			sim.step(1.0 / 60.0)
+			for e in sim.drain():
+				pushed += int(e.type == "clash")
+		beat += int(not top.flying())
+		_check(sim.fighters[1].flying(), "ACE2 面對 22 仍不會被擊落")
+		sim.dispose()
+	_check(beat <= 1 and pushed > 4, "22 第二強：ACE2 在 4 場裡被逼退 %d 次，只贏 %d 場" % [pushed, beat])
 
 
 func _dogfight(number: int, aces: int) -> Mission:

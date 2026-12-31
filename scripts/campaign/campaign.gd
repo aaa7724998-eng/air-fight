@@ -184,6 +184,7 @@ func attack_mission(i: int) -> Mission:
 	if p.landmark != "":
 		m.sam += 1
 	m.shadows = _shadows_at(i, garrison[i])
+	m.kind = Theater.kind(i)
 	return m
 
 
@@ -202,6 +203,9 @@ func defend_mission() -> Mission:
 	m.sam = 0
 	m.aaa = 0
 	m.shadows = _shadows_at(threat.from, m.cap, true)
+	m.kind = Theater.defence(threat.to, turn)
+	if m.has_targets():               # 地面部隊來犯時，空中掩護少一隊
+		m.cap = maxi(1, m.cap - 1)
 	return m
 
 
