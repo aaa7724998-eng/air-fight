@@ -148,7 +148,7 @@ func _world() -> void:
 	await _frames(3)
 	await _shot("w_defend")
 	main.view.rig.set_follow(main.sim.fighters[0])
-	for i in 4:                     # 疾風隊纏鬥
+	for i in 4:                     # ACE 隊纏鬥
 		_skip(1.5)
 		await _frames(20)
 		await _shot("w_ace_%d" % i)

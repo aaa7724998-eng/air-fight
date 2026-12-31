@@ -1,5 +1,5 @@
 extends SceneTree
-## 疾風隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
+## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
 ## godot --headless -s tests/ace_test.gd
 
 var bad := 0

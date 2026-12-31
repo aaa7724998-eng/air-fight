@@ -17,7 +17,7 @@ var foe := ""             ## 敵國名稱
 var climate := 0          ## 0 溫帶 1 沙漠 2 寒帶
 var place := -1           ## 世界地圖上的省份，決定戰場地形
 var gears: Array = [1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機體等級
-var aces := 4             ## 疾風隊目前有幾個人
+var aces := 4             ## ACE 隊目前有幾個人
 
 
 const ACE_POWER := 450.0
@@ -67,7 +67,7 @@ func squad_power(index: int) -> float:
 func predict(roles: Array) -> float:
 	if defend:
 		var hold := clampf(_logit(HOLD, features(roles).slice(0, 1)), 0.02, 0.98)
-		if with_aces(roles):      # 疾風隊不會輸，只怕人手太少、顧不到整條防線
+		if with_aces(roles):      # ACE 隊不會輸，只怕人手太少、顧不到整條防線
 			hold = maxf(hold, clampf(1.5 - 0.32 * cap / aces, 0.1, 0.98) if cap > aces * 2 else 0.95)
 		return hold
 	if with_aces(roles):
@@ -79,7 +79,7 @@ func predict(roles: Array) -> float:
 
 ## 預估損失幾架（被擊落，含跳傘獲救）
 func predict_loss(roles: Array) -> float:
-	var going := roles.slice(0, BattleSim.ACE_SQUAD).filter(func(o: int) -> bool: return o != Squad.Order.NONE).size()      # 疾風隊不會有損失
+	var going := roles.slice(0, BattleSim.ACE_SQUAD).filter(func(o: int) -> bool: return o != Squad.Order.NONE).size()      # ACE 隊不會有損失
 	if defend:
 		return _logit(HOLD_LOSS, features(roles).slice(0, 1)) * going * 4.0
 	return _logit(LOSS, features(roles)) * going * 4.0

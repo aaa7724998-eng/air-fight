@@ -205,7 +205,7 @@ func _row(parent: Node) -> HBoxContainer:
 	return h
 
 
-## 作戰計劃要列出的小隊：疾風隊排第一，還沒招募的不列
+## 作戰計劃要列出的小隊：ACE 隊排第一，還沒招募的不列
 func _lineup() -> Array:
 	return [3, 0, 1, 2].filter(func(i: int) -> bool: return campaign == null or campaign.hired[i] == 1)
 
