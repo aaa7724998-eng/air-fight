@@ -30,6 +30,8 @@ var _tex: Texture2D = load("res://assets/world/provinces.png")
 var _ids: Image
 var _pic := TextureRect.new()
 var _mat := ShaderMaterial.new()
+var _fx := MapFx.new()          ## 戰火、箭頭、部隊圖示
+var _front_t := 0.0
 var _over := Control.new()      ## 名稱、戰火、箭頭畫在地圖上層
 var _side := PanelContainer.new()
 var _bar := HBoxContainer.new()
@@ -69,6 +71,9 @@ func _ready() -> void:
 	_pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_pic.mouse_filter = MOUSE_FILTER_IGNORE
 	add_child(_pic)
+	_fx.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_fx.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(_fx)
 	_over.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	_over.mouse_filter = MOUSE_FILTER_IGNORE
 	_over.draw.connect(_draw_over)
@@ -172,8 +177,12 @@ func _process(dt: float) -> void:
 		if _fresh[i] <= 0.0:
 			_fresh.erase(i)
 			_paint()
+	_fx.begin()
 	if campaign:
 		_run(minf(dt, 0.1))
+		MapFx.set_clock(_mat, fmod(campaign.clock, 24.0), 0.5)
+		_draw_war(dt)
+		_draw_squads()
 	_over.queue_redraw()
 
 
@@ -312,61 +321,54 @@ func _text(p: Vector2, s: String, sz: int, c: Color) -> void:
 func _draw_over() -> void:
 	for l: Array in WorldData.SEA_LINKS:
 		_over.draw_dashed_line(spot(l[0]), spot(l[1]), Color(0.7, 0.9, 1.0, 0.22), 1.5, 7.0)
-	if campaign:
-		_draw_war()
 	for i in WorldData.PROVINCES.size():
 		_draw_province(i)
 	if campaign:
-		_draw_squads()
+		_squad_names()
 		_draw_ticker()
 
 
 ## 戰火與箭頭：所有國家的戰線都畫，不只玩家的
-func _draw_war() -> void:
+func _draw_war(dt: float) -> void:
 	var c := campaign
+	var fronts := []
 	for j in c.owner.size():
 		var heat := GeneralStaff.heat(c, j)
-		if heat <= 0.0:
+		if heat <= 0.0 and c.siege[j] < 0.05:
 			continue
-		var at := spot(j)
+		var by: int = c.siege_by[j]
+		var main_from := -1
 		for i: int in Campaign.info(j).near:
-			if c.orders[i] == j and c.at_war(c.owner[i], c.owner[j]):
-				_arrow(spot(i), at, Campaign.NATIONS[c.owner[i]].color, c.forces[0][i], c.siege[j] / c.depth(j))
-		for k in 5:                   # 交火的閃光與煙
-			var ang := k * 2.4 + j
-			var beat := fmod(_t * (0.7 + 0.13 * k) + k * 0.37 + j * 0.21, 1.0)
-			var p := at + Vector2.from_angle(ang) * (16.0 + 9.0 * (k % 3))
-			_over.draw_circle(p + Vector2(0, -10.0 * beat), 4.0 + 7.0 * beat, Color(0.12, 0.1, 0.1, 0.45 * (1.0 - beat)))
-			if beat < 0.25:
-				_over.draw_circle(p, (7.0 + 3.0 * minf(heat, 2.0)) * (1.0 - beat * 3.0), Color(1.0, 0.75, 0.3, 0.9))
+			if c.orders[i] != j or not c.at_war(c.owner[i], c.owner[j]):
+				continue
+			var bend := 0.16 if i < j else -0.16
+			_fx.draw_arrow(spot(i), spot(j), Campaign.NATIONS[c.owner[i]].color, clampf(0.25 + c.siege[j] / c.depth(j), 0.0, 1.0), bend)
+			_fx.draw_unit(MapFx.along(spot(i), spot(j), fmod(_t * 0.13 + i * 0.3, 1.0), bend), MapFx.Unit.ARMY if c.forces[0][i] >= c.forces[1][i] else MapFx.Unit.FLEET, Campaign.NATIONS[c.owner[i]].color, spot(i).direction_to(spot(j)), false, clampf(c.forces[0][i] / 5.0, 0.15, 1.0))
+			if c.owner[i] == by and (main_from < 0 or c.forces[0][i] > c.forces[0][main_from]):
+				main_from = i
+		if main_from < 0 and by >= 0:
+			for i: int in Campaign.info(j).near:
+				if c.owner[i] == by:
+					main_from = i
+		if by < 0 or main_from < 0:
+			_fx.draw_battle(spot(j), clampf(heat * 0.4, 0.1, 1.0))
+			continue
+		var taken := clampf(c.siege[j] / c.depth(j), 0.0, 1.0)
+		var from: Vector2 = WorldData.PROVINCES[main_from].pos
+		fronts.append({"province": j, "from": from, "color": Campaign.NATIONS[by].color, "taken": taken, "heat": clampf(heat * 0.6, 0.15, 1.0)})
+		if heat > 0.0:
+			var line := MapFx.front_point(_ids, j, from, taken)
+			_fx.draw_battle(_map.position + line * _map.size.x / WorldData.SIZE.x, clampf(heat * 0.5, 0.2, 1.0), "air" if c.forces[2][j] > c.forces[0][j] + 1.0 else "land")
+	_front_t -= dt
+	if _front_t <= 0.0:
+		_front_t = 0.25
+		MapFx.set_fronts(_mat, _ids, fronts)
 	for t: Dictionary in c.trails:    # 部隊調動
 		var k := clampf((c.clock - t.t) / 9.0, 0.0, 1.0)
-		var p := spot(t.a).lerp(spot(t.b), k)
-		var col: Color = Campaign.NATIONS[t.n].color.lightened(0.35)
-		_over.draw_line(spot(t.a).lerp(p, 0.6), p, Color(col, 0.35 * (1.0 - k)), 3.0)
-		_unit(p, t.k, Color(col, 1.0 - k * 0.6))
-
-
-## 陸軍方塊、海軍船形、空軍箭頭
-func _unit(p: Vector2, kind: int, col: Color) -> void:
-	match kind:
-		0: _over.draw_rect(Rect2(p - Vector2(5, 4), Vector2(10, 8)), col)
-		1: _over.draw_colored_polygon([p + Vector2(-7, -2), p + Vector2(7, -2), p + Vector2(4, 4), p + Vector2(-4, 4)], col)
-		2: _over.draw_colored_polygon([p + Vector2(0, -7), p + Vector2(6, 5), p, p + Vector2(-6, 5)], col)
-
-
-## 攻勢箭頭：越粗代表兵力越多，箭身填滿的比例是推進進度
-func _arrow(a: Vector2, b: Vector2, col: Color, power: float, done: float) -> void:
-	var dir := a.direction_to(b)
-	var side := dir.orthogonal()
-	var from := a + dir * 14.0
-	var tip := b - dir * 16.0
-	var w := clampf(2.5 + power * 1.1, 3.0, 11.0)
-	_over.draw_line(from, tip, Color(0, 0, 0, 0.55), w + 4.0)
-	_over.draw_line(from, tip, Color(col.darkened(0.35), 0.85), w)
-	_over.draw_line(from, from.lerp(tip, clampf(0.15 + done, 0.0, 1.0)), col.lightened(0.25), w)
-	_over.draw_colored_polygon([tip + dir * 13.0, tip + side * (w + 5.0), tip - side * (w + 5.0)], col.lightened(0.25))
-	_over.draw_circle(from.lerp(tip, fmod(_t * 0.6 + a.x * 0.01, 1.0)), w * 0.42, Color(1, 1, 1, 0.85))
+		var unit: int = [MapFx.Unit.ARMY, MapFx.Unit.FLEET, MapFx.Unit.WING][t.k]
+		_fx.draw_unit(MapFx.along(spot(t.a), spot(t.b), k, 0.08), unit, Campaign.NATIONS[t.n].color.lightened(0.15), spot(t.a).direction_to(spot(t.b)), false, 0.5)
+	for a: Dictionary in c.alerts:
+		_fx.draw_ping(spot(a.to), Hud.FOE)
 
 
 func _draw_province(i: int) -> void:
@@ -409,8 +411,18 @@ func _draw_province(i: int) -> void:
 		_text(at + Vector2(34, -14), Campaign.WEATHER_NAMES[sky], 13, Color(0.75, 0.88, 1.0, 0.85))
 
 
-## 精英小隊的位置；移防中的沿路移動
+## 移防中的精英小隊沿路飛行
 func _draw_squads() -> void:
+	var c := campaign
+	for q in Campaign.UNITS:
+		var g: Dictionary = c.going[q]
+		if c.hired[q] == 0 or g.is_empty():
+			continue
+		var k := clampf((c.clock - g.start) / maxf(g.eta - g.start, 0.1), 0.0, 1.0)
+		_fx.draw_unit(MapFx.along(spot(g.from), spot(g.to), k, 0.12), MapFx.Unit.AIRSHIP if q == Campaign.AIRSHIP else (MapFx.Unit.ACE if q == BattleSim.ACE_SQUAD else MapFx.Unit.WING), GOLD, spot(g.from).direction_to(spot(g.to)), true)
+
+
+func _squad_names() -> void:
 	var c := campaign
 	var stack := {}
 	for q in Campaign.UNITS:
@@ -418,16 +430,15 @@ func _draw_squads() -> void:
 			continue
 		var g: Dictionary = c.going[q]
 		if not g.is_empty():
-			var p := spot(g.from).lerp(spot(g.to), clampf((c.clock - g.start) / maxf(g.eta - g.start, 0.1), 0.0, 1.0))
-			_over.draw_dashed_line(p, spot(g.to), Color(GOLD, 0.6), 2.0, 6.0)
-			_over.draw_colored_polygon([p + Vector2(0, -10), p + Vector2(8, 7), p + Vector2(0, 2), p + Vector2(-8, 7)], GOLD)
-			_text(p + Vector2(0, -14), unit_name(q), 14, GOLD)
+			var k := clampf((c.clock - g.start) / maxf(g.eta - g.start, 0.1), 0.0, 1.0)
+			_text(MapFx.along(spot(g.from), spot(g.to), k, 0.12) + Vector2(0, -16), unit_name(q), 14, GOLD)
 			continue
 		var at: int = c.bases[q]
 		stack[at] = stack.get(at, []) + [unit_name(q)]
 	for at: int in stack:
 		var p: Dictionary = WorldData.PROVINCES[at]
-		_text(spot(at) + Vector2(0, -31 if p.capital or p.landmark != "" else -17), "、".join(stack[at]), 14, GOLD)
+		var names: Array = stack[at]
+		_text(spot(at) + Vector2(0, -31 if p.capital or p.landmark != "" else -17), "、".join(names) if names.size() <= 3 else "%s 等 %d 隊" % [names[0] if BattleSim.ALLY_FLIGHTS[3] not in names else "ACE", names.size()], 14, GOLD)
 
 
 ## 下方新聞跑馬燈，輪播最近的頭條

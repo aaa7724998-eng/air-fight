@@ -19,12 +19,14 @@ var hud: Hud
 var sfx := Sfx.new()
 var music := Music.new()
 var battle_seed := -1          ## 測試時可指定
+var show_brief := false         ## 測試時也要播簡報
 var level := -1                ## 測試時可指定敵情強度 0~2
 var mission: Mission
 var campaign: Campaign          ## null = 單場出擊
 var target := -1               ## 正在進攻的省份
 var map: MapScreen
 var _world: World
+var _weather: Weather
 var _land := ""                ## 目前的地形，換戰場才重建
 var roles: Array = [Squad.Order.AUTO, Squad.Order.AUTO, Squad.Order.NONE, Squad.Order.AUTO, Squad.Order.NONE, Squad.Order.NONE]
 var _ui := CanvasLayer.new()
@@ -108,11 +110,19 @@ func _new_battle() -> void:
 			_world.queue_free()
 		_world = World.new(mission.climate)
 		add_child(_world)
+		if _weather:
+			_weather.queue_free()
+		_weather = Weather.new(_world)
+		_weather.sfx = sfx
+		add_child(_weather)
+		_weather.set_weather("cloudy" if mission.weather == "cloud" else mission.weather, 1.0, true)
+		_weather.set_night(1.0 if mission.night else 0.0, true)
 	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), mission, roles)
 	radio = RadioDirector.new(sim)
 	view = BattleView.new()
 	add_child(view)
 	view.setup(sim, sfx)
+	view.night = 1.0 if mission.night else 0.0
 	hud = Hud.new()
 	_ui.add_child(hud)
 	hud.setup(sim, view)
@@ -178,6 +188,7 @@ func _process(real: float) -> void:
 			return
 	var a := clampf(_acc / STEP, 0.0, 1.0)
 	radio.update(real)
+	_weather.cockpit = view.rig.in_cockpit()
 	view.render(dt, real, a)
 	hud.tick(real, a)
 
@@ -364,13 +375,25 @@ func _show_briefing() -> void:
 		_button(foot, "放棄，換下一個目標", func() -> void:
 			_scout()
 			_show_briefing(), false)
-	var go := _button(foot, "執行計劃", func() -> void:
-		_new_battle()
-		_close_panel())
+	var go := _button(foot, "執行計劃", _brief)
 	go.disabled = not going
 	if tight:
 		for c: Button in foot.get_children():
 			c.custom_minimum_size.y = 64
+
+
+## 陣前簡報，講完才起飛。測試時（battle_seed >= 0）直接開打
+func _brief() -> void:
+	_new_battle()
+	_close_panel()
+	if battle_seed >= 0 and not show_brief:
+		return
+	hud.hide()
+	var b := BriefScreen.new(mission, roles)
+	b.sfx = sfx
+	_ui.add_child(b)
+	_panel = b
+	b.finished.connect(_close_panel)
 
 
 const WARN_TEXT := Color("ffc44d")

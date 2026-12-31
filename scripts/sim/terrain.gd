@@ -75,7 +75,7 @@ static func make_clouds(cloud_seed: int, weather: String) -> void:
 static func in_cloud(p: Vector3) -> bool:
 	for c: Array in clouds:
 		var d: Vector3 = p - c[0]
-		d.y *= 2.2                    # 雲是扁的
+		d.y /= 0.62                   # 雲是扁的，和畫面同樣的比例
 		if d.length_squared() < c[1] * c[1]:
 			return true
 	return false
