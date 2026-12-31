@@ -96,6 +96,8 @@ func _exit_tree() -> void:
 
 ## strength 0~1；now = true 立刻切換（開場用），否則約 8 秒過渡
 func set_weather(k: String, strength := 1.0, now := false) -> void:
+	if k == "cloud":      # 任務資料裡的寫法
+		k = "cloudy"
 	kind = k
 	_goal = []
 	for i in KINDS.clear.size():

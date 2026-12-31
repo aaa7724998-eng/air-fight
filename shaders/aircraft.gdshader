@@ -155,4 +155,5 @@ void fragment() {
 	ROUGHNESS = clamp(rough, 0.2, 0.9);
 	METALLIC = metallic;
 	SPECULAR = 0.45;
+	if (crest == 5 && kind < 0.8 && COLOR.r > 0.9) EMISSION = vec3(1.0, 0.07, 0.03) * 1.6;      // 獨眼鯊的眼睛
 }
