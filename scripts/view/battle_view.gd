@@ -336,6 +336,10 @@ func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, ener
 	var mi := MeshInstance3D.new()
 	mi.mesh = _quad
 	var m := _sprite(c, energy)
+	if not flare:      # 煙火貼近鏡頭時淡出，跟拍跳傘或穿過爆炸時不會整片黑
+		m.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+		m.distance_fade_min_distance = 50.0
+		m.distance_fade_max_distance = 260.0
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = at
