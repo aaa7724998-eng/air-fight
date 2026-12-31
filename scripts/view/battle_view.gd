@@ -263,7 +263,7 @@ func _build_base() -> void:
 		n.position = Vector3(g.pos.x, Terrain.BASE.y, g.pos.z)
 		if g.kind in UnitMesh.KINDS:
 			n.position = g.pos - Vector3.UP * 6.0
-			UnitMesh.build(n, g)
+			_raise_unit(n, g)
 			add_child(n)
 			_sites[g] = n
 			continue
@@ -307,8 +307,18 @@ func _build_base() -> void:
 					tube.rotation_degrees.x = -35
 
 
+func _raise_unit(n: Node3D, g: Ground) -> void:
+	UnitMesh.build(n, g)
+	if g.kind == "COMMAND":
+		var names := Campaign.NATIONS.map(func(k: Dictionary) -> String: return k.name)
+		TargetMesh.raise_flag(n, names.find(sim.mission.foe) if g.team else -1)
+
+
 ## 摧毀後燻黑壓扁，持續冒煙
 func _wreck_site(g: Ground) -> void:
+	if g.kind == "EYE":      # 還在天上，交給 _going_down 帶著火掉下去
+		_explode(g.pos, 2.2)
+		return
 	for mi: MeshInstance3D in _sites[g].get_children():
 		var m := StandardMaterial3D.new()
 		m.albedo_color = Color(0.07, 0.065, 0.06)
@@ -381,9 +391,15 @@ func handle(e: Dictionary) -> void:
 			_gust(e.who)
 		"shell":
 			ambience.shell(e.pos, e.to)
+		"asset_down":
+			_asset_down(e.pos, e.kind)
+		"shielded":
+			_shielded(e.pos)
 		"rail_charge":
+			_aim_rail(e)
 			_add_ball(e.pos + Vector3.UP * 34.0, Vector3.ZERO, Color(0.55, 0.8, 1.0), 60.0, 2.9, 2.5, true)
 		"rail":
+			_aim_rail(e)
 			sfx.play_at("boom", e.pos, cam.global_position, 4.0)
 			var beam := _ribbon(7.0, Color(0.7, 0.9, 1.0, 0.95), 0.9)
 			for i in 24:
@@ -395,7 +411,7 @@ func handle(e: Dictionary) -> void:
 		"unit_spawn":
 			var n := Node3D.new()
 			n.position = e.ground.pos - Vector3.UP * 6.0
-			UnitMesh.build(n, e.ground)
+			_raise_unit(n, e.ground)
 			add_child(n)
 			_sites[e.ground] = n
 		"flak":
@@ -475,6 +491,76 @@ func _explode(at: Vector3, power: float) -> void:
 	rig.shake(power * 1.2 - at.distance_to(cam.global_position) / 700.0)
 
 
+## 優先目標被毀：連環爆炸、貼地的震波、久久不散的煙柱，各種目標再加上自己的樣子
+func _asset_down(at: Vector3, kind: String) -> void:
+	var air := kind == "EYE"
+	var sea := kind == "CRUISER"
+	var span := {"FORTRESS": 34.0, "CRUISER": 80.0, "COMMAND": 38.0, "EYE": 30.0}.get(kind, 26.0) as float
+	var spark := Color(0.6, 0.85, 1.0) if kind in ["RAILAA", "JAMMER", "EWR"] else Color(1.0, 0.86, 0.62)
+	_add_ball(at, Vector3.ZERO, spark, 620.0, 0.35, 3.4, false)
+	_add_ball(at, Vector3.ZERO, spark, 300.0, 0.9, 2.2, true)
+	_explode(at + Vector3.UP * 14.0, 3.2)
+	var flat := Basis(Vector3.RIGHT, PI * 0.5)
+	_add_ring(at + Vector3.UP * 6.0, flat, Vector3.ZERO, Color(1.0, 0.92, 0.8), 620.0, 1.5, 0.75)
+	_add_ring(at + Vector3.UP * 30.0, flat, Vector3.UP * 25.0, spark, 340.0, 1.1, 0.6)
+	for i in 6:      # 殉爆，沿著目標往外散開
+		var off := Vector3(randf_range(-1, 1), randf_range(0.1, 0.7), randf_range(-1, 1)) * span
+		_fx.append({"kind": "fuse", "pos": at + off, "vel": Vector3.ZERO, "t": 0.0, "life": 0.35 + i * randf_range(0.28, 0.42), "power": randf_range(1.0, 2.0)})
+	for i in 10:      # 拋出的殘骸
+		var a := TAU * i / 10.0 + randf_range(-0.3, 0.3)
+		var v := Vector3(cos(a), 0, sin(a)) * randf_range(60, 150) + Vector3.UP * randf_range(-20 if air else 70, 170)
+		_fx.append({"kind": "debris", "pos": at + Vector3.UP * 12.0, "vel": v, "t": 0.0, "life": randf_range(2.4, 4.6),
+			"trail": _ribbon(8.0, Color(0.13, 0.12, 0.12, 0.8), 3.2, 16.0)})
+	if not air:
+		for i in 14:      # 蕈狀煙柱：柱身往上升，頂端攤開
+			var up := i / 13.0
+			_add_ball(at + Vector3(randf_range(-14, 14), 20 + up * 60.0, randf_range(-14, 14)), Vector3(randf_range(-16, 16) * up, 40 + up * 125.0, randf_range(-16, 16) * up),
+				Color(0.1, 0.092, 0.088), lerpf(90, 210, up), randf_range(6.0, 9.5), 1.0, false)
+		for i in 16:      # 貼地滾開的塵土，海上則是水霧
+			var out := Vector3(cos(TAU * i / 16.0), 0.06, sin(TAU * i / 16.0))
+			_add_ball(at + out * 30.0 + Vector3.UP * 8.0, out * randf_range(120, 190), Color(0.72, 0.78, 0.82) if sea else Color(0.36, 0.31, 0.23), randf_range(60, 100), randf_range(2.2, 3.4), 1.0, false)
+	if kind in ["ABM", "FORTRESS", "CRUISER"]:      # 彈藥殉爆：飛彈亂竄
+		for i in 4:
+			var v := Vector3(randf_range(-1, 1), randf_range(0.5, 1.4), randf_range(-1, 1)).normalized() * randf_range(230, 340)
+			_fx.append({"kind": "debris", "pos": at + Vector3.UP * 18.0, "vel": v, "t": 0.0, "life": randf_range(1.6, 2.8), "trail": _ribbon(6.0, Color(0.95, 0.93, 0.9, 0.85), 3.4, 9.0)})
+	rig.shake(6.0 - at.distance_to(cam.global_position) / 900.0)
+
+
+## 我方飛彈被攔下：反飛彈陣地升起一道白煙，在半空炸出冷白色的環
+func _shielded(at: Vector3) -> void:
+	var from: Ground = null
+	for g: Ground in _sites:
+		if g.kind == "ABM" and g.alive() and g.pos.distance_squared_to(at) < 8.1e7 and (from == null or g.pos.distance_squared_to(at) < from.pos.distance_squared_to(at)):
+			from = g
+	if from:
+		var trail := _ribbon(3.6, Color(0.96, 0.97, 1.0, 0.85), 2.6, 7.0)
+		var foot := from.pos + Vector3(18.5 * (1 if randf() < 0.5 else -1), 20, 5)
+		var bend := Vector3(foot.x, lerpf(foot.y, at.y, 0.75) + 60.0, foot.z)      # 先直上再轉向
+		for i in 26:
+			var k := i / 25.0
+			trail.advance(foot.lerp(bend, k).lerp(bend.lerp(at, k), k), 0.001, cam.global_position)
+		trail.emitting = false
+		_loose.append(trail)
+		_add_ball(foot, Vector3.UP * 30.0, Color(1.0, 0.85, 0.6), 46.0, 0.5, 2.2, false)
+		for i in 4:
+			_add_ball(foot, Vector3(randf_range(-30, 30), 8, randf_range(-30, 30)), Color(0.7, 0.7, 0.68), randf_range(34, 54), 2.0, 1.0, false)
+	_add_ball(at, Vector3.ZERO, Color(0.8, 0.92, 1.0), 150.0, 0.2, 3.2, false)
+	_add_ring(at, cam.global_basis, Vector3.ZERO, Color(0.8, 0.92, 1.0), 95.0, 0.7, 0.7)
+	_flak(at, 1.9)
+	for i in 5:
+		var v := Vector3(randf_range(-1, 1), randf_range(-0.6, 0.8), randf_range(-1, 1)).normalized() * randf_range(60, 120)
+		_fx.append({"kind": "debris", "pos": at, "vel": v, "t": 0.0, "life": randf_range(0.7, 1.4), "trail": _ribbon(2.0, Color(0.9, 0.92, 0.95, 0.7), 0.9, 5.0)})
+
+
+## 軌道高射砲對準這一發的目標；事件沒有 to 就維持掃視
+func _aim_rail(e: Dictionary) -> void:
+	if not e.has("to"):
+		return
+	for g: Ground in _sites:
+		if g.kind == "RAILAA" and g.pos.distance_squared_to(e.pos) < 3600.0:
+			_sites[g].set_meta("aim", e.to)
+
+
 ## 煙火團只是一筆資料，由 _update_fx 寫進同一份 MultiMesh，不建立節點和材質
 func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, energy: float, flare: bool, fire := false) -> void:
 	_fx.append({"kind": "flare" if flare else "ball", "pos": at, "vel": v, "t": 0.0, "life": life, "size": size, "fire": fire,
@@ -546,6 +632,10 @@ func _warm_up() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		_warm_node.add_child(mi)
+	for kind: String in TargetMesh.KINDS:      # 優先目標可能中途才出現，網格先算好（合計約 30 毫秒）
+		UnitMesh.mesh(kind)
+		for part: Array in TargetMesh.PARTS[kind]:
+			UnitMesh.mesh(part[0])
 	var flash := MeshInstance3D.new()
 	flash.mesh = _quad
 	flash.material_override = _muzzle_mat
@@ -670,7 +760,7 @@ func _move_sites(dt: float) -> void:
 		var n: Node3D = _sites[g]
 		if g.kind not in UnitMesh.KINDS:
 			continue
-		var big := g.kind == "AIRSHIP" or g.kind == "BOMBER"
+		var big := g.kind in ["AIRSHIP", "BOMBER", "EYE"]
 		if g.gone and g.kind == "HELI" and g.team == 0:
 			_touch_down(g, n, dt)
 		elif g.gone or g.hp <= 0.0 and g.place == "air" and not big:
@@ -687,6 +777,20 @@ func _move_sites(dt: float) -> void:
 			UnitMesh.animate(n, g, _clock)
 			if g.kind == "AIRSHIP":
 				_ship_smoke(g, n, dt)
+			elif g.kind == "JAMMER":
+				_jam_waves(g, n, dt)
+
+
+## 電戰車向外推出一圈圈干擾波，靠近時看得到空氣在抖
+func _jam_waves(g: Ground, n: Node3D, dt: float) -> void:
+	if dt <= 0.0 or g.pos.distance_squared_to(cam.global_position) > 1.6e7:
+		return
+	var t: float = n.get_meta("jam", 0.0) - dt
+	if t <= 0.0:
+		t = 0.55
+		var tilt := Basis(Vector3.RIGHT, PI * 0.5 + randf_range(-0.12, 0.12))
+		_add_ring(n.position + Vector3.UP * 44.0, tilt, Vector3.UP * 5.0, Color(0.72, 0.62, 1.0), randf_range(170, 260), 2.0, 0.4)
+	n.set_meta("jam", t)
 
 
 ## 受損冒煙：血量低於六成開始，越低越濃，從固定的幾個破口冒出來
@@ -727,7 +831,7 @@ func _going_down(g: Ground, n: Node3D, dt: float) -> void:
 		return
 	var t: float = n.get_meta("down", 0.0) + dt
 	n.set_meta("down", t)
-	if g.kind == "BOMBER":
+	if g.kind in ["BOMBER", "EYE"]:
 		n.position += (g.heading * g.speed * 0.85 + Vector3.DOWN * minf(t * 42.0, 260.0)) * dt
 		n.rotation.x = maxf(n.rotation.x - dt * 0.16, -0.9)
 		n.rotation.z += dt * 0.5
@@ -870,6 +974,7 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 func _update_fx(dt: float, eye: Vector3) -> void:
 	var keep: Array[Dictionary] = []
 	var n := 0
+	var due: Array[Dictionary] = []
 	for e in _fx:
 		e.t += dt
 		if e.t >= e.life or e.pos.y < 0.0:
@@ -878,6 +983,8 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			if e.has("trail"):
 				e.trail.emitting = false
 				_loose.append(e.trail)
+			if e.kind == "fuse":
+				due.append(e)
 			continue
 		keep.append(e)
 		var k: float = e.t / e.life
@@ -906,6 +1013,8 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 	n = _nav_lights(n, eye)
 	_sprites.visible_instance_count = n
 	_fx = keep
+	for e in due:
+		_explode(e.pos, e.power)
 
 
 ## 夜間航行燈：左紅右綠，機尾白燈閃爍。由 Weather 設定 night

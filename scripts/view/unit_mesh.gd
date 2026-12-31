@@ -4,7 +4,8 @@ extends RefCounted
 ## -z 是前方，y = 0 是地面或海面，單位為公尺。
 
 const KINDS := ["CRANE", "DEPOT", "BUNKER", "RADAR", "POWER", "RAILGUN", "SILO", "TANK", "SPAA", "TRUCK",
-	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP", "BOMBER", "BATTLESHIP"]
+	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP", "BOMBER", "BATTLESHIP",
+	"EWR", "JAMMER", "ABM", "COMMAND", "RAILAA", "FORTRESS", "CRUISER", "EYE"]
 const OLIVE := Color(0.3, 0.31, 0.2)
 const NAVY := Color(0.42, 0.46, 0.49)
 const DARK := Color(0.09, 0.095, 0.1)
@@ -33,6 +34,10 @@ static func build(parent: Node3D, g: Ground) -> void:
 	if g.place == "air" and g.kind != "AIRSHIP":
 		mi.position.y = 6.0
 		mi.scale = Vector3.ONE * 1.4
+	if g.kind in TargetMesh.KINDS:
+		mi.position = Vector3.ZERO
+		TargetMesh.add_parts(parent, g)
+		return
 	if lift:      # 前後兩具旋翼，後面那具較高
 		for spot: Vector3 in [Vector3(0, 5.4, -9.6), Vector3(0, 7.9, 9.8)]:
 			var rotor := _part(parent, "ROTOR")
@@ -54,6 +59,9 @@ static func build(parent: Node3D, g: Ground) -> void:
 
 
 static func animate(n: Node3D, g: Ground, clock: float) -> void:
+	if g.kind in TargetMesh.KINDS:
+		TargetMesh.animate(n, g, clock)
+		return
 	if g.kind == "HELI":
 		n.get_node("Rotor").rotation.y = clock * 30.0
 		if n.has_node("Rotor2"):
@@ -106,6 +114,7 @@ static func mesh(id: String) -> ArrayMesh:
 			"DISH": _dish(st)
 			"CHUTE": _chute(st)
 			"FAN": _fan(st)
+			_: TargetMesh.draw(st, id.trim_suffix("_ALLY"))
 		st.generate_normals()
 		_cache[id] = st.commit()
 		_cache[id].surface_set_material(0, material())
