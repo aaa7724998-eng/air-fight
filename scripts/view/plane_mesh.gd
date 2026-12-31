@@ -329,38 +329,130 @@ static func build_canopy() -> ArrayMesh:
 const EYE := Vector3(0, 1.2, -3.3)
 
 
-## 第一人稱才顯示的座艙內裝：儀表板、罩框、側板、座椅
+## 第一人稱才顯示的座艙內裝：儀表板與會動的顯示器、遮光罩、側台、罩框、座椅
 static func build_cockpit() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
-	var panel := Color(0.09, 0.1, 0.11)
-	var frame := Color(0.17, 0.19, 0.21)
-	_box(st, Vector3(0, 0.72, -4.35), Vector3(0.92, 0.36, 0.3), panel)
-	_box(st, Vector3(0, 0.92, -4.42), Vector3(0.7, 0.05, 0.42), Color(0.05, 0.05, 0.055))
-	for x: float in [-0.24, 0.0, 0.24]:       # 多功能顯示器
-		_box(st, Vector3(x, 0.74, -4.195), Vector3(0.19, 0.19, 0.02), Color(0.05, 0.3, 0.2))
+	st.set_uv(Vector2.ZERO)      # 顯示器要用貼圖座標，必須在第一個頂點之前宣告
+	var panel := Color(0.2, 0.215, 0.225)
+	var dark := Color(0.1, 0.105, 0.11)
+	var frame := Color(0.27, 0.295, 0.315)
+	var lamp := Color(0.75, 0.95, 0.8, 0.5)
+	# 主儀表板，面向飛行員微微後仰
+	var face := Basis(Vector3.RIGHT, -0.24)
+	var mid := Vector3(0, 0.7, -4.24)
+	_slab(st, mid, face, Vector3(1.0, 0.46, 0.08), panel)
+	for i in 3:
+		var c := mid + face * Vector3((i - 1) * 0.292, 0.04, 0.045)
+		_slab(st, c, face, Vector3(0.272, 0.272, 0.03), dark)
+		_screen(st, c + face * Vector3(0, 0, 0.0165), face, 0.215, 0.215, i)
+		for k in 5:      # 螢幕四邊的按鍵
+			var off := (k - 2) * 0.042
+			for q: Vector3 in [Vector3(off, 0.1225, 0.018), Vector3(off, -0.1225, 0.018), Vector3(0.1225, off, 0.018), Vector3(-0.1225, off, 0.018)]:
+				_slab(st, c + face * q, face, Vector3(0.018, 0.013, 0.01) if absf(q.y) > 0.12 else Vector3(0.013, 0.018, 0.01), Color(0.42, 0.45, 0.45, 0.5))
+	for i in 3:      # 下排備用圓儀表
+		var c := mid + face * Vector3((i - 1) * 0.15, -0.165, 0.042)
+		_slab(st, c, face, Vector3(0.118, 0.118, 0.014), dark)
+		_screen(st, c + face * Vector3(0, 0, 0.008), face, 0.108, 0.108, 3 + i)
+	for s: float in [-1.0, 1.0]:      # 警示燈與開關
+		for k in 3:
+			_slab(st, mid + face * Vector3(s * (0.29 + k * 0.05), -0.15, 0.044), face, Vector3(0.036, 0.02, 0.01), [Color(0.95, 0.65, 0.15, 0.5), lamp, Color(0.85, 0.2, 0.12, 0.5)][k])
+			_slab(st, mid + face * Vector3(s * (0.29 + k * 0.05), -0.19, 0.05), face, Vector3(0.01, 0.028, 0.026), frame)
+	_box(st, Vector3(0, 0.5, -3.7), Vector3(1.1, 0.05, 2.0), dark)      # 地板與前圍
+	_box(st, Vector3(0, 0.7, -4.4), Vector3(1.1, 0.5, 0.1), dark)
+	# 遮光罩：弧面往前延伸
+	for i in 8:
+		var a0 := lerpf(-1.0, 1.0, i / 8.0)
+		var a1 := lerpf(-1.0, 1.0, (i + 1) / 8.0)
+		var y0 := 0.985 - a0 * a0 * 0.1
+		var y1 := 0.985 - a1 * a1 * 0.1
+		_quad(st, Vector3(a0 * 0.53, y0, -4.1), Vector3(a1 * 0.53, y1, -4.1), Vector3(a1 * 0.4, y1 - 0.05, -4.85), Vector3(a0 * 0.4, y0 - 0.05, -4.85), dark)
+		_quad(st, Vector3(a0 * 0.53, y0, -4.1), Vector3(a0 * 0.53, y0 - 0.03, -4.1), Vector3(a1 * 0.53, y1 - 0.03, -4.1), Vector3(a1 * 0.53, y1, -4.1), frame.darkened(0.3))
+	# 抬頭顯示器座
+	_box(st, Vector3(0, 0.985, -4.42), Vector3(0.23, 0.05, 0.3), dark)
+	_box(st, Vector3(0, 0.96, -4.17), Vector3(0.2, 0.1, 0.08), panel)
+	for k in 8:
+		_box(st, Vector3((k % 4 - 1.5) * 0.04, 0.975 - (k / 4) * 0.032, -4.126), Vector3(0.024, 0.018, 0.012), lamp)
 	for s: float in [-1.0, 1.0]:
-		_box(st, Vector3(s * 0.5, 0.76, -3.2), Vector3(0.1, 0.12, 2.3), frame)
-		_box(st, Vector3(s * 0.1, 1.05, -4.5), Vector3(0.012, 0.24, 0.012), frame)   # 抬頭顯示器支架
-	_box(st, Vector3(0, 1.0, -2.72), Vector3(0.34, 0.5, 0.12), Color(0.14, 0.13, 0.12))
-	# 罩框：前後兩道拱
-	for arch: Array in [[-4.25, 0.56, 0.035], [-2.35, 0.54, 0.05]]:
+		_slab(st, Vector3(s * 0.112, 1.1, -4.44), Basis(Vector3.RIGHT, 0.5), Vector3(0.01, 0.24, 0.014), frame)
+		# 側台、面板與按鍵
+		_box(st, Vector3(s * 0.45, 0.6, -3.3), Vector3(0.24, 0.12, 1.7), panel)
+		for k in 6:
+			_box(st, Vector3(s * 0.45, 0.665, -3.9 + k * 0.2), Vector3(0.19, 0.012, 0.16), dark)
+			for j in 6:
+				_box(st, Vector3(s * 0.45 + (j % 3 - 1) * 0.055, 0.68, -3.94 + k * 0.2 + (j / 3) * 0.07), Vector3(0.024, 0.02, 0.024), lamp if (j + k) % 4 == 0 else Color(0.36, 0.38, 0.39, 0.5))
+		_box(st, Vector3(s * 0.555, 0.79, -3.3), Vector3(0.05, 0.05, 2.2), frame)
+		_box(st, Vector3(s * 0.575, 0.7, -3.3), Vector3(0.03, 0.2, 2.2), frame.darkened(0.35))
+	# 左手節流閥、右手側桿
+	_slab(st, Vector3(-0.4, 0.74, -3.72), Basis(Vector3.RIGHT, 0.3), Vector3(0.05, 0.15, 0.05), dark)
+	_box(st, Vector3(-0.4, 0.82, -3.75), Vector3(0.09, 0.065, 0.13), frame.darkened(0.35))
+	_slab(st, Vector3(0.42, 0.76, -3.75), Basis(Vector3.RIGHT, -0.16), Vector3(0.045, 0.19, 0.05), dark)
+	_box(st, Vector3(0.42, 0.865, -3.77), Vector3(0.06, 0.05, 0.075), frame.darkened(0.35))
+	_box(st, Vector3(0.42, 0.895, -3.76), Vector3(0.018, 0.012, 0.018), Color(0.85, 0.2, 0.12, 0.5))
+	# 彈射座椅
+	_box(st, Vector3(0, 0.62, -2.98), Vector3(0.42, 0.14, 0.5), Color(0.2, 0.22, 0.17))
+	_slab(st, Vector3(0, 0.86, -2.7), Basis(Vector3.RIGHT, 0.12), Vector3(0.4, 0.56, 0.12), Color(0.18, 0.2, 0.16))
+	_slab(st, Vector3(0, 1.2, -2.66), Basis(Vector3.RIGHT, 0.12), Vector3(0.27, 0.2, 0.12), Color(0.24, 0.19, 0.14))
+	for s: float in [-1.0, 1.0]:
+		_slab(st, Vector3(s * 0.16, 1.08, -2.62), Basis(Vector3.RIGHT, 0.12), Vector3(0.05, 0.62, 0.1), dark)
+		_box(st, Vector3(s * 0.07, 1.33, -2.64), Vector3(0.09, 0.025, 0.03), Color(0.75, 0.6, 0.12))
+	# 罩框：前後兩道圓弧，前框掛三面後視鏡
+	for arch: Array in [[-4.24, 0.56, 0.026], [-2.35, 0.55, 0.038]]:
 		var prev := Vector3.ZERO
-		for k in 13:
-			var a := PI * k / 12.0
-			var p := Vector3(cos(a) * float(arch[1]), 0.78 + sin(a) * 0.72, float(arch[0]))
+		var prev_out := Vector3.ZERO
+		for k in 25:
+			var a := PI * k / 24.0
+			var p := Vector3(cos(a) * float(arch[1]), 0.79 + sin(a) * 0.72, float(arch[0]))
+			var out := Vector3(cos(a), sin(a), 0) * float(arch[2])
 			if k > 0:
-				var thick: float = arch[2]
-				var out := Vector3(cos(a), sin(a), 0) * thick
-				var b := PI * (k - 1) / 12.0
-				var prev_out := Vector3(cos(b), sin(b), 0) * thick
-				var z := Vector3(0, 0, thick)
-				_quad(st, prev - z, p - z, p + z, prev + z, frame)
-				_quad(st, prev + prev_out, p + out, p + z, prev + z, frame)
-				_quad(st, prev + prev_out, p + out, p - z, prev - z, frame)
+				var z := Vector3(0, 0, float(arch[2]) * 0.9)
+				_quad(st, prev - z, p - z, p + z, prev + z, frame.darkened(0.2))
+				_quad(st, prev + z, p + z, p + out, prev + prev_out, frame)
+				_quad(st, prev - z, prev + prev_out, p + out, p - z, frame)
 			prev = p
-	return _finish(st)
+			prev_out = out
+	for m: Array in [[0.0, 1.43, 0.0], [-0.33, 1.32, 0.55], [0.33, 1.32, -0.55]]:
+		var turn := Basis(Vector3.BACK, float(m[2])) * Basis(Vector3.RIGHT, 0.2)
+		_slab(st, Vector3(m[0], m[1], -4.17), turn, Vector3(0.17, 0.055, 0.02), frame.darkened(0.3))
+		_slab(st, Vector3(m[0], m[1], -4.157), turn, Vector3(0.15, 0.04, 0.004), Color(0.5, 0.58, 0.66))
+	st.generate_normals()
+	var mesh := st.commit()
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/cockpit.gdshader")
+	mat.set_shader_parameter("noise", World.ground_noise())
+	mesh.surface_set_material(0, mat)
+	st = SurfaceTool.new()      # 抬頭顯示器玻璃
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_screen(st, Vector3(0, 1.1, -4.44), Basis(Vector3.RIGHT, 0.5), 0.215, 0.23, 0)
+	st.generate_normals()
+	st.commit(mesh)
+	var glass := ShaderMaterial.new()
+	glass.shader = load("res://shaders/hud_glass.gdshader")
+	mesh.surface_set_material(1, glass)
+	return mesh
+
+
+## 可旋轉的方塊
+static func _slab(st: SurfaceTool, c: Vector3, turn: Basis, size: Vector3, col: Color) -> void:
+	var h := size * 0.5
+	for ax in 3:
+		var n := Vector3.ZERO
+		n[ax] = h[ax]
+		var u := Vector3.ZERO
+		u[(ax + 1) % 3] = h[(ax + 1) % 3]
+		var v := Vector3.ZERO
+		v[(ax + 2) % 3] = h[(ax + 2) % 3]
+		for s: float in [-1.0, 1.0]:
+			_quad(st, c + turn * (n * s - u - v), c + turn * (n * s + u - v), c + turn * (n * s + u + v), c + turn * (n * s - u + v), col)
+
+
+## 帶 UV 的顯示面，page 見 cockpit.gdshader
+static func _screen(st: SurfaceTool, c: Vector3, turn: Basis, w: float, h: float, page: int) -> void:
+	for q: Vector2 in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+		st.set_color(Color(page * 0.1, 0, 0, 0.8))
+		st.set_uv(q)
+		st.add_vertex(c + turn * Vector3((q.x - 0.5) * w, (0.5 - q.y) * h, 0))
 
 
 static func _box(st: SurfaceTool, c: Vector3, size: Vector3, col: Color) -> void:

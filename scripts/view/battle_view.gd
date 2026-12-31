@@ -26,7 +26,6 @@ var _canopy := PlaneMeshBuilder.build_canopy()
 var _inside := PlaneMeshBuilder.build_cockpit()
 var _rocket := PlaneMeshBuilder.build_missile()
 var _jet := _jet_mesh()
-var _flame := _flame_mesh()
 var _ring := _ring_mesh()
 var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
@@ -61,9 +60,8 @@ static func _air(f: Fighter) -> Color:
 
 ## 有專屬機體的我方小隊
 static func _role(f: Fighter) -> int:
-	var boss: Variant = f.get("boss")
-	if boss:
-		return 10 + int(boss)
+	if f.boss:
+		return 10 + f.boss
 	return f.flight if f.team == 0 and not f.npc and f.flight in [PlaneMeshBuilder.HAMMER, PlaneMeshBuilder.ALBATROSS] else 0
 
 
@@ -153,7 +151,6 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 			for r: Ribbon in _trails[f]:
 				r.max_points = 70
 		_smoke[f] = null
-	_flame.material = _glow(Color(1.0, 0.78, 0.5), 1.8)
 	_setup_sprites()
 	_build_base()
 	add_child(Scenery.new(sim))
@@ -350,6 +347,11 @@ func handle(e: Dictionary) -> void:
 				sfx.play("alarm", -12.0)
 		"clash":
 			_clash(e.who, e.target)
+		"boss_in":
+			var layer := CanvasLayer.new()
+			layer.layer = 2
+			add_child(layer)
+			BossCard.present(layer, e.id).tree_exited.connect(layer.queue_free)
 		"stunt":
 			_gust(e.who)
 		"shell":
@@ -798,21 +800,16 @@ func _new_missile() -> Node3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _rocket
 	holder.add_child(mi)
-	var flame := MeshInstance3D.new()
-	flame.mesh = _flame
-	flame.position.z = 4.5
+	var flame := MeshInstance3D.new()      # 和戰機同一種噴焰，縮細拉長
+	flame.mesh = _jet
+	flame.rotation_degrees.x = -90
+	flame.position.z = 7.2
+	flame.scale = Vector3(0.75, 1.45, 0.75)
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flame.set_instance_shader_parameter("power", 1.3)
 	holder.add_child(flame)
 	add_child(holder)
 	return holder
-
-
-static func _flame_mesh() -> SphereMesh:
-	var s := SphereMesh.new()
-	s.radius = 0.42
-	s.height = 2.4
-	s.radial_segments = 8
-	s.rings = 4
-	return s
 
 
 func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
