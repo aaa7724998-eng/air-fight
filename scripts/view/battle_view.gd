@@ -37,6 +37,7 @@ var _last_eye := Vector3.ZERO
 var _clock := 0.0
 var _sites := {}               ## Ground -> Node3D
 var _burn_t := 0.0
+var ambience: Ambience
 const SPRITES := 640           ## 同時最多幾團煙火
 var _sprites := MultiMesh.new()
 var _spare: Array[Ribbon] = [] ## 用完的拖尾，留著重用
@@ -154,6 +155,8 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	_setup_sprites()
 	_build_base()
 	add_child(Scenery.new(sim))
+	ambience = Ambience.new(self)
+	add_child(ambience)
 	if sim.mission.awacs > 0:
 		_awacs = Node3D.new()
 		_awacs.scale = Vector3.ONE * 1.8
@@ -356,8 +359,7 @@ func handle(e: Dictionary) -> void:
 		"stunt":
 			_gust(e.who)
 		"shell":
-			_add_ball(e.pos, Vector3.ZERO, Color(1.0, 0.8, 0.45), 14.0, 0.12, 2.0, false)
-			_add_ball(e.to, Vector3.UP * 12.0, Color(0.35, 0.3, 0.24), 22.0, 0.9, 1.0, false)
+			ambience.shell(e.pos, e.to)
 		"rail_charge":
 			_add_ball(e.pos + Vector3.UP * 34.0, Vector3.ZERO, Color(0.55, 0.8, 1.0), 60.0, 2.9, 2.5, true)
 		"rail":
@@ -634,6 +636,7 @@ func render(dt: float, real: float, a: float) -> void:
 		r.hide()
 		_spare.append(r)
 		return false)
+	ambience.update(dt, eye)
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
 	_update_streaks(dt, eye)
