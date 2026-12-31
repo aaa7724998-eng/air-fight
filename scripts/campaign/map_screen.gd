@@ -21,6 +21,7 @@ var _over := Control.new()      ## 名稱、航線、箭頭畫在地圖上層
 var _side := PanelContainer.new()
 var _map := Rect2()
 var _t := 0.0
+var muster := false             ## 正在看「編隊與招募」頁
 var moving := {}                ## 正在調動的兵力：{"kind", "from"}，等玩家點目的地
 var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
 var _known: Array[int] = []     ## 上次畫出來的歸屬，用來找出易主的省份
@@ -73,6 +74,7 @@ func open(c: Campaign) -> void:
 	campaign = c
 	sel = -1
 	moving = {}
+	muster = false
 	var now: Array[int] = []
 	for i in WorldData.PROVINCES.size():
 		now.append(c.owner[i] if c else WorldData.PROVINCES[i].nation)
@@ -158,6 +160,7 @@ func _gui_input(ev: InputEvent) -> void:
 			_paint()
 			_rebuild()
 		elif i >= 0:
+			muster = false
 			sel = i if campaign else int(WorldData.PROVINCES[i].nation)
 			_paint()
 			_rebuild()
@@ -208,9 +211,9 @@ func _draw_over() -> void:
 				var k: int = kinds[x]
 				var n := campaign.force(k, i)
 				_text(at + Vector2((x - (kinds.size() - 1) * 0.5) * 32.0, 23), "%s%d" % [["陸", "海", "空"][k], n], 16, Color([Color("a8d08a"), Color("7fc4ff"), Color("ffffff")][k], (1.0 if n > 0 else 0.45) * (1.0 if dim else 0.3)))
-			var here := range(Campaign.SQUADS).filter(func(q: int) -> bool: return campaign.hired[q] == 1 and campaign.bases[q] == i)
+			var here := range(Campaign.UNITS).filter(func(q: int) -> bool: return campaign.hired[q] == 1 and campaign.bases[q] == i)
 			if not here.is_empty():
-				_text(at + Vector2(0, -30 if p.capital or p.landmark != "" else -16), "・".join(here.map(func(q: int) -> String: return BattleSim.ALLY_FLIGHTS[q])), 14, GOLD)
+				_text(at + Vector2(0, -30 if p.capital or p.landmark != "" else -16), "・".join(here.map(func(q: int) -> String: return _unit(q))), 14, GOLD)
 		if campaign and campaign.siege[i] > 0:       # 推進進度條
 			var total := campaign.depth(i)
 			for k in total:
@@ -348,45 +351,13 @@ func _state_panel(v: VBoxContainer) -> void:
 	_label(v, "ACE 隊　%d/4　不死王牌" % c.aces() if full else "ACE 隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
 	if not full and roster:
 		_label(v, "ACE 隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
-	for i in (3 if roster and (full or c.hired.count(1) > 1) else 0):
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 8)
-		v.add_child(h)
-		var text := "%s　%s" % [BattleSim.ALLY_FLIGHTS[i], Campaign.GEAR_NAMES[c.gear[i]]]
-		var l := _label(h, text if c.available(i) else "%s　缺 %d 架" % [BattleSim.ALLY_FLIGHTS[i], c.lost[i]], 21, Color.WHITE if c.available(i) else Hud.FOE)
-		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if c.hired[i] == 0:
-			l.text = "%s　待招募" % BattleSim.ALLY_FLIGHTS[i]
-			l.add_theme_color_override("font_color", Color(1, 1, 1, 0.6))
-			var hire := _button(h, "招募 %d" % c.hire_cost(), BLUE, func() -> void:
-				if c.hire(i):
-					c.save()
-					_rebuild(), 44.0)
-			hire.size_flags_horizontal = Control.SIZE_SHRINK_END
-			hire.custom_minimum_size.x = 124
-			hire.disabled = not c.can_hire(i)
-		elif c.gear[i] < Campaign.GEAR_COST.size():
-			var b := _button(h, "升級 %d" % Campaign.GEAR_COST[c.gear[i]], Color("8a6a1e"), func() -> void:
-				if c.upgrade(i):
-					c.save()
-					_rebuild(), 44.0)
-			b.size_flags_horizontal = Control.SIZE_SHRINK_END
-			b.custom_minimum_size.x = 124
-			b.disabled = not c.can_upgrade(i)
-	if full and roster:
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override("separation", 8)
-		v.add_child(h)
-		var l := _label(h, "預警機　天眼 %d 級" % c.awacs if c.awacs > 0 else "預警機　待招募", 21, Color.WHITE if c.awacs > 0 else Color(1, 1, 1, 0.6))
-		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if c.awacs < Campaign.AWACS_COST.size():
-			var b := _button(h, "%s %d" % ["升級" if c.awacs > 0 else "招募", Campaign.AWACS_COST[c.awacs]], Color("8a6a1e") if c.awacs > 0 else BLUE, func() -> void:
-				if c.hire_awacs():
-					c.save()
-					_rebuild(), 44.0)
-			b.size_flags_horizontal = Control.SIZE_SHRINK_END
-			b.custom_minimum_size.x = 124
-			b.disabled = not c.can_awacs()
+	if muster and roster:
+		_muster(v)
+		return
+	if roster and full:
+		_button(v, "編隊與招募", BLUE, func() -> void:
+			muster = true
+			_rebuild(), 54.0)
 	_rule(v)
 	if not c.threat.is_empty():
 		_threat(v)
@@ -405,6 +376,52 @@ func _state_panel(v: VBoxContainer) -> void:
 			c.save()
 			open(c), 58.0)
 	_button(v, "回到選國畫面", Color(1, 1, 1, 0.06), func() -> void: open(null), 44.0)
+
+
+## 一列：名稱、狀態、右側的招募或升級鈕
+func _hire_row(v: Node, text: String, color: Color, label: String, primary: bool, enabled: bool, action: Callable) -> void:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	v.add_child(h)
+	_label(h, text, 20, color).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if label == "":
+		return
+	var b := _button(h, label, BLUE if primary else Color("8a6a1e"), func() -> void:
+		if action.call():
+			campaign.save()
+			_rebuild(), 46.0)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_END
+	b.custom_minimum_size.x = 128
+	b.disabled = not enabled
+
+
+const KIND_NAMES := ["戰鬥機", "戰鬥機", "戰鬥機", "", "打擊機", "艦載機"]
+
+
+## 編隊與招募：小隊、預警機、空中戰艦
+func _muster(v: VBoxContainer) -> void:
+	var c := campaign
+	var dim := Color(1, 1, 1, 0.6)
+	for i: int in [0, 1, 2, 4, 5]:
+		var who := "%s　%s" % [BattleSim.ALLY_FLIGHTS[i], KIND_NAMES[i]]
+		if c.hired[i] == 0:
+			_hire_row(v, who, dim, "招募 %d" % c.hire_cost(), true, c.can_hire(i), c.hire.bind(i))
+		else:
+			var top := c.gear[i] >= Campaign.GEAR_COST.size()
+			var state: String = Campaign.GEAR_NAMES[c.gear[i]] if c.lost[i] == 0 else "缺 %d 架" % c.lost[i]
+			_hire_row(v, "%s　%s" % [who, state], Color.WHITE if c.lost[i] == 0 else Hud.FOE, "" if top else "升級 %d" % Campaign.GEAR_COST[c.gear[i]], false, c.can_upgrade(i), c.upgrade.bind(i))
+	var top_eye := c.awacs >= Campaign.AWACS_COST.size()
+	_hire_row(v, "天眼　預警機" + ("　%d 級" % c.awacs if c.awacs > 0 else ""), Color.WHITE if c.awacs > 0 else dim,
+		"" if top_eye else "%s %d" % ["升級" if c.awacs > 0 else "招募", Campaign.AWACS_COST[c.awacs]], c.awacs == 0, c.can_awacs(), c.hire_awacs)
+	var top_ship := c.airship >= Campaign.AIRSHIP_COST.size()
+	var fixing := c.airship > 0 and c.turn < c.airship_back
+	_hire_row(v, "蒼穹號　空中戰艦" + ("　修理中" if fixing else ("　%d 級" % c.airship if c.airship > 0 else "")), Hud.FOE if fixing else (Color.WHITE if c.airship > 0 else dim),
+		"" if top_ship else "%s %d" % ["升級" if c.airship > 0 else "建造", Campaign.AIRSHIP_COST[c.airship]], c.airship == 0, c.can_airship(), c.build_airship)
+	_label(v, "打擊機：對地火力加倍、耐打。艦載機：要駐紮在有海軍的沿海省份，專剋軍艦。空中戰艦：緩緩飛入戰場，火力強大。", 18, Color(1, 1, 1, 0.7))
+	_gap(v)
+	_button(v, "返回", GREY, func() -> void:
+		muster = false
+		_rebuild(), 56.0)
 
 
 func _threat(v: VBoxContainer) -> void:
@@ -481,17 +498,25 @@ func _deploy(v: VBoxContainer) -> void:
 			_rebuild(), 46.0)
 		out.disabled = c.shifts <= 0 or c.force(k, at) <= 0
 		out.name = "Out_%d" % k
-	for q: int in [3, 0, 1, 2]:
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	v.add_child(grid)
+	for q: int in [3, 0, 1, 2, 4, 5, 6]:
 		if c.hired[q] == 0:
 			continue
-		var here := c.bases[q] == at
-		var text := "%s隊駐紮於此" % BattleSim.ALLY_FLIGHTS[q] if here else ("%s隊本週已移防" if c.moved[q] == c.turn else "調%s隊來此駐紮") % BattleSim.ALLY_FLIGHTS[q]
-		var b := _button(v, text, Color("8a6a1e"), func() -> void:
+		var text := "%s在此" % _unit(q) if c.bases[q] == at else ("%s已移防" if c.moved[q] == c.turn else "調%s來") % _unit(q)
+		var b := _button(grid, text, Color("8a6a1e"), func() -> void:
 			if c.rebase(q, at):
 				c.save()
 				_rebuild(), 44.0)
 		b.disabled = not c.can_rebase(q, at)
 		b.name = "Base_%d" % q
+
+
+static func _unit(q: int) -> String:
+	return "蒼穹號" if q == Campaign.AIRSHIP else BattleSim.ALLY_FLIGHTS[q]
 
 
 func _finale(v: VBoxContainer, own: int) -> void:

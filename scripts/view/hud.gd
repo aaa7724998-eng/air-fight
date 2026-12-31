@@ -363,9 +363,15 @@ func _draw_markers() -> void:
 				if call.who == f:
 					var y := 80.0 if f == subject else s + 34.0
 					_text(p + Vector2(-100, y), call.text, 26 if f == subject else 21, Color(WARN, minf(1.0, call.t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 200)
+	var ship := sim.airship()
+	if ship and ship.alive() and not view.cam.is_position_behind(ship.pos):
+		var p := view.cam.unproject_position(ship.pos)
+		if screen.has_point(p):
+			var full := BattleSim.AIRSHIP_HP * (1.0 + 0.35 * (sim.mission.airship - 1))
+			_text(p + Vector2(-90, -40), "蒼穹號 %d%%" % ceili(100.0 * ship.hp / full), 18, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 180)
 	var named: Array[Vector2] = []       # 已經標了名稱的位置，太近就不再標，免得疊成一團
 	for g in sim.grounds:
-		if not g.alive() or view.cam.is_position_behind(g.pos):
+		if not g.alive() or g.kind == "AIRSHIP" or view.cam.is_position_behind(g.pos):
 			continue
 		var p := view.cam.unproject_position(g.pos)
 		if screen.has_point(p):

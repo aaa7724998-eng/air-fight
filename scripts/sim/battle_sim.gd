@@ -51,6 +51,9 @@ enum Support { BOMB, MISSILES }
 const SUPPORT_DELAY := [9.0, 5.0]      ## 呼叫後幾秒抵達
 const AWACS_SKILL := 0.05       ## 預警機每一級給全隊的技術與閃避加成
 const AWACS_RANGE := 0.12       ## 每一級增加的飛彈射程
+const AIRSHIP_HP := 700.0
+const AIRSHIP_HEIGHT := 1900.0
+const AIRSHIP_WEAR := 2.2       ## 每架靠近的敵機每秒造成的損傷
 const SUPPORT_WAIT := 25.0             ## 兩次呼叫之間的間隔
 const BOMBS := 16
 const BOMB_RADIUS := 130.0
@@ -59,8 +62,12 @@ const SALVO := 8
 
 enum Result { ONGOING, WIN, LOSE, DRAW }
 
-const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹", "ACE"]
+const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹", "ACE", "重錘", "信天翁"]
 const ACE_SQUAD := 3
+const HEAVY_SQUAD := 4           ## 打擊機：耐打、對地飛彈多，空戰較弱
+const NAVAL_SQUAD := 5           ## 艦載機：專剋軍艦
+const MAX_SORTIE := 4            ## 一場最多幾隊精英出擊
+const NAVAL_BONUS := 1.7
 const REGULAR := 10              ## 正規空軍的小隊編號從這裡開始
 # ACE 隊的飛行：動作和一般戰機一樣是「先滾轉、再拉桿、畫弧線」，才看得懂；差別在轉得更緊、不掉速、不受重力影響
 const WIND_TURN := 1.65         ## 轉彎能力是一般戰機的幾倍
@@ -112,6 +119,24 @@ const ROSTER := [[
 		"composure": 1.0, "aggression": 0.8, "obedience": 1.0},
 	{"nick": "紙鶴", "persona": "vet", "tag": "天才", "voice": "crane", "skill": 0.95, "evasion": 0.95,
 		"composure": 1.0, "aggression": 0.7, "obedience": 1.0},
+], [
+	{"nick": "水泥", "persona": "vet", "tag": "老工頭", "skill": 0.5, "evasion": 0.45,
+		"composure": 0.95, "aggression": 0.5, "obedience": 1.0},
+	{"nick": "推土機", "persona": "ace", "tag": "暴脾氣", "skill": 0.55, "evasion": 0.4,
+		"composure": 0.8, "aggression": 0.9, "obedience": 0.7},
+	{"nick": "棉被", "persona": "care", "tag": "老好人", "skill": 0.48, "evasion": 0.48,
+		"composure": 0.85, "aggression": 0.4, "obedience": 1.0},
+	{"nick": "螺絲", "persona": "rookie", "tag": "菜鳥", "skill": 0.42, "evasion": 0.42,
+		"composure": 0.45, "aggression": 0.5, "obedience": 1.0},
+], [
+	{"nick": "船長", "persona": "vet", "tag": "老水手", "skill": 0.64, "evasion": 0.62,
+		"composure": 0.92, "aggression": 0.55, "obedience": 1.0},
+	{"nick": "海鹽", "persona": "care", "tag": "老好人", "skill": 0.58, "evasion": 0.6,
+		"composure": 0.8, "aggression": 0.45, "obedience": 1.0},
+	{"nick": "浪花", "persona": "ace", "tag": "狂人", "skill": 0.72, "evasion": 0.6,
+		"composure": 0.75, "aggression": 0.85, "obedience": 0.65},
+	{"nick": "漁網", "persona": "rookie", "tag": "菜鳥", "skill": 0.46, "evasion": 0.48,
+		"composure": 0.4, "aggression": 0.5, "obedience": 1.0},
 ]]
 
 var rng := RandomNumberGenerator.new()
@@ -160,6 +185,9 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 			f.skill = clampf(f.skill * f.gear + AWACS_SKILL * mission.awacs, 0.1, 0.95)      # 預警機報點，看得早、閃得早
 			f.evasion = clampf(f.evasion * f.gear + AWACS_SKILL * mission.awacs, 0.1, 0.95)
 			f.wind = g == ACE_SQUAD
+			if g == HEAVY_SQUAD:
+				f.max_hp = 160.0
+				f.hp = 160.0
 			f.prime = f.wind and i == 0
 		lane += 1
 		_loadout(sq, roles[g])
@@ -185,6 +213,8 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 	support = mission.support
 	if mission.has_targets():
 		_build_base()
+	if mission.airship > 0:
+		_launch_airship()
 	for team in 2:
 		_regulars(team, mission.allies if team == 0 else mission.foes)
 	_emit("start", null)
@@ -285,6 +315,8 @@ func _loadout(sq: Squad, order: int) -> void:
 			continue
 		f.agm = 4 if order == Squad.Order.STRIKE else 0
 		f.missiles = 2 if order == Squad.Order.STRIKE else 6
+		if sq.index == HEAVY_SQUAD and order == Squad.Order.STRIKE:
+			f.agm = 8
 		if order in [Squad.Order.STRIKE, Squad.Order.ESCORT]:   # 牽制隊先接敵，攻擊隊晚一步從側翼進場
 			f.pos += Vector3(1500.0, -900.0, 1500.0)
 			f.prev_pos = f.pos
@@ -399,7 +431,7 @@ func incoming(f: Fighter) -> Missile:
 # ---------------------------------------------------------------- 指令
 
 func can_order(order: Squad.Order, sq: Squad) -> bool:
-	if grounds.is_empty() and order == Squad.Order.STRIKE:
+	if base_total() == 0 and order == Squad.Order.STRIKE:
 		return false
 	return result == Result.ONGOING and not done and sq != null and sq.team == 0 and sq.leader() != null \
 		and (sq.order != order or (order == Squad.Order.STRIKE and sq.agm() == 0 and not sq.strafe))
@@ -473,7 +505,7 @@ func enemy_grounds() -> bool:
 
 ## 我方推進的戰車還剩幾輛
 func column_left() -> int:
-	return grounds.filter(func(g: Ground) -> bool: return g.team == 0 and g.alive()).size()
+	return grounds.filter(func(g: Ground) -> bool: return g.team == 0 and g.kind == "TANK" and g.alive()).size()
 
 
 func time_limit() -> float:
@@ -655,6 +687,9 @@ func _update_base(dt: float) -> void:
 	for g in grounds:
 		if not g.alive():
 			continue
+		if g.kind == "AIRSHIP":
+			_airship(g, dt)
+			continue
 		if g.moving or g.kind in ["HELI", "DRONE"]:
 			_move_ground(g, dt)
 		if g.kind == "RAILGUN":
@@ -696,6 +731,92 @@ func _arrive(g: Ground) -> void:
 	elif mission.kind == Theater.Kind.CONVOY:
 		g.gone = true
 		escaped += int(g.key)
+
+
+# ---------------------------------------------------------------- 空中戰艦
+
+func _launch_airship() -> void:
+	var g := Ground.make("AIRSHIP")
+	g.team = 0
+	g.hp = AIRSHIP_HP * (1.0 + 0.35 * (mission.airship - 1))
+	g.pos = Terrain.BASE + Vector3(-1300.0, 0, 7600.0)
+	g.pos.y = AIRSHIP_HEIGHT
+	g.home = g.pos
+	g.goal = Terrain.BASE + Vector3(-900.0, 0, 2600.0)
+	g.heading = Vector3(g.goal.x - g.pos.x, 0, g.goal.z - g.pos.z).normalized()
+	g.moving = true
+	g.shot_cd = 14.0
+	grounds.append(g)
+
+
+func airship() -> Ground:
+	for g in grounds:
+		if g.kind == "AIRSHIP":
+			return g
+	return null
+
+
+## 緩緩飛進戰場後停住：防空砲打近的、飛彈打遠的、主砲轟地面。被敵機圍攻會受損
+func _airship(g: Ground, dt: float) -> void:
+	var to := Vector2(g.goal.x - g.pos.x, g.goal.z - g.pos.z)
+	if g.moving and to.length() > 60.0:
+		g.pos += g.heading * g.speed * dt
+	else:
+		g.moving = false
+	var near: Fighter
+	var near_d := INF
+	for f in fighters:
+		if f.team == 1 and f.flying():
+			var d := f.pos.distance_to(g.pos)
+			if d < 1500.0:
+				g.hp -= AIRSHIP_WEAR * dt * (0.5 if f.npc else 1.0)
+			if d < near_d:
+				near_d = d
+				near = f
+	if g.hp <= 0.0:
+		g.hp = 0.0
+		_emit("airship_down", null, {"pos": g.pos})
+		return
+	var power := 1.0 + 0.3 * (mission.airship - 1)
+	g.cd -= dt
+	if near and near_d < 1700.0 and g.cd <= 0.0:
+		g.burst += 1
+		g.cd = 0.07 if g.burst % 18 != 0 else 1.6
+		var b := Bullet.new()
+		b.pos = g.pos + Vector3(rng.randf_range(-50, 50), 20.0, rng.randf_range(-90, 90))
+		b.prev_pos = b.pos
+		var aim := (near.pos + near.vel() * near_d / 1000.0 - b.pos).normalized()
+		b.vel = (aim + Vector3(rng.randfn(0, 0.03), rng.randfn(0, 0.03), rng.randfn(0, 0.03))).normalized() * 1000.0
+		b.life = 1.8
+		b.damage = 5.0 * power
+		_add_bullet(b)
+	g.charge -= dt
+	if near and near_d < 4200.0 and g.charge <= 0.0:
+		g.charge = 7.0 / power
+		var m := Missile.new()
+		_mid += 1
+		m.id = _mid
+		m.target = near
+		m.pos = g.pos + Vector3.UP * 30.0
+		m.prev_pos = m.pos
+		m.dir = m.pos.direction_to(near.pos)
+		m.speed = 420.0
+		missiles.append(m)
+	g.shot_cd -= dt
+	if g.shot_cd <= 0.0 and not done:
+		g.shot_cd = 9.0 / power
+		var best: Ground
+		var best_d := 5200.0
+		for o in grounds:
+			if o.team == 1 and o.alive():
+				var d := o.pos.distance_to(g.pos) - (1500.0 if o.key else 0.0)
+				if d < best_d:
+					best_d = d
+					best = o
+		if best:
+			_emit("shell", null, {"pos": g.pos - Vector3.UP * 25.0, "to": best.pos})
+			_emit("bomb", null, {"pos": best.pos})
+			_hit_ground(best, 45.0 * power, null)
 
 
 ## 地面部隊互相射擊
@@ -1720,7 +1841,7 @@ func _strike_weapons(f: Fighter) -> void:
 	var ang := f.fwd().angle_to(to)
 	if f.agm > 0 and d < AGM_RANGE and ang < 0.2 and f.missile_cd <= 0.0 and _agm_on(f.goal) * AGM_DAMAGE < f.goal.hp:
 		f.agm -= 1
-		f.missile_cd = 2.2
+		f.missile_cd = 0.8 if f.flight == HEAVY_SQUAD and f.team == 0 else 2.2      # 打擊機一趟就能連射好幾發
 		var m := Missile.new()
 		_mid += 1
 		m.id = _mid
@@ -1859,7 +1980,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 		if Geometry3D.get_closest_point_to_segment(m.ground.pos, m.prev_pos, m.pos).distance_to(m.ground.pos) < maxf(28.0, m.ground.radius * 0.6):
 			m.dead = true
 			_emit("boom", null, {"pos": m.pos})
-			_hit_ground(m.ground, AGM_DAMAGE, m.owner)
+			_hit_ground(m.ground, AGM_DAMAGE * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else 1.0), m.owner)
 		return
 	if m.target and not m.target.flying():
 		m.target = null

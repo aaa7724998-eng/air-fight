@@ -153,6 +153,54 @@ func _world() -> void:
 	await _tap(map.spot(home))
 	await _frames(3)
 	_check(c.force(0, home) == mini(5, land_home + 1) and c.shifts == Campaign.SHIFTS - 1, "把陸軍調到別省")
+	# 編隊與招募頁
+	c.wins = 12
+	c.funds = 20000
+	for q: int in [0, 1, 2, 4, 5]:
+		c.hire(q)
+	c.build_airship()
+	c.hire_awacs()
+	map.open(c)
+	await _frames(3)
+	await _press("編隊與招募")
+	await _frames(3)
+	await _shot("w_muster")
+	_check(_find(root, "升級 %d" % Campaign.AIRSHIP_COST[1]) != null, "編隊與招募頁")
+	await _press("返回")
+	await _frames(2)
+	await _tap(map.spot(home))
+	await _frames(3)
+	await _shot("w_deploy_all")
+	for q in 7:
+		c.bases[q] = home
+	c.forces[1][home] = 1
+	for i in c.owner.size():
+		if c.can_attack(i) and c.ready(Campaign.AIRSHIP, i):
+			main.campaign = c
+			main.target = i
+			main._plan(c.attack_mission(i))
+			break
+	await _frames(3)
+	await _shot("w_brief_all")
+	_check(main.mission.airship == 1, "空中戰艦隨隊出擊")
+	main._new_battle()
+	main._close_panel()
+	main.view.rig.set_mode(CameraRig.Mode.DIRECTOR)
+	_skip(20.0)
+	await _frames(4)
+	var ship: Ground = main.sim.airship()
+	var eye := Camera3D.new()
+	eye.far = 26000.0
+	root.add_child(eye)
+	eye.position = ship.pos + Vector3(420, 130, -520)
+	eye.look_at(ship.pos)
+	eye.make_current()
+	main.set_process(false)
+	await _frames(2)
+	await _shot("w_airship")
+	main.set_process(true)
+	eye.queue_free()
+	main._show_map(c)
 	# 造一個來犯的敵人
 	for i in c.owner.size():
 		if not c.mine(i) and Campaign.info(i).near.any(c.mine):

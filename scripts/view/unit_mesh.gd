@@ -4,7 +4,7 @@ extends RefCounted
 ## -z 是前方，y = 0 是地面或海面，單位為公尺。
 
 const KINDS := ["CRANE", "DEPOT", "BUNKER", "RADAR", "POWER", "RAILGUN", "SILO", "TANK", "SPAA", "TRUCK",
-	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE"]
+	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP"]
 const OLIVE := Color(0.3, 0.31, 0.2)
 const NAVY := Color(0.42, 0.46, 0.49)
 const DARK := Color(0.09, 0.095, 0.1)
@@ -46,6 +46,22 @@ static func animate(n: Node3D, g: Ground, clock: float) -> void:
 		n.get_node("Rotor").rotation.y = clock * 30.0
 
 
+## 空中戰艦（暫用模型，等正式版）：長約 260 公尺，扁平艦身、兩側升力艙、艦橋與下方主砲
+static func _airship(st: SurfaceTool) -> void:
+	for p: Array in [[Vector3(46, 26, 230), Vector3.ZERO, ALLY], [Vector3(30, 16, 60), Vector3(0, -4, -140), ALLY.darkened(0.15)],
+			[Vector3(34, 14, 170), Vector3(-52, 4, 10), ALLY.lightened(0.1)], [Vector3(34, 14, 170), Vector3(52, 4, 10), ALLY.lightened(0.1)],
+			[Vector3(20, 22, 34), Vector3(0, 22, 40), NAVY], [Vector3(16, 6, 6), Vector3(0, 28, 23), GLASS],
+			[Vector3(8, 8, 90), Vector3(0, -20, -60), DARK], [Vector3(4, 34, 40), Vector3(-52, 24, 80), NAVY], [Vector3(4, 34, 40), Vector3(52, 24, 80), NAVY],
+			[Vector3(24, 10, 10), Vector3(-52, 4, 98), DARK], [Vector3(24, 10, 10), Vector3(52, 4, 98), DARK]]:
+		var box := BoxMesh.new()
+		box.size = p[0]
+		var data := box.get_mesh_arrays()
+		for i: int in data[Mesh.ARRAY_INDEX]:
+			st.set_color(p[2])
+			st.set_normal(data[Mesh.ARRAY_NORMAL][i])
+			st.add_vertex(data[Mesh.ARRAY_VERTEX][i] + p[1])
+
+
 static func _part(parent: Node3D, id: String) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh(id)
@@ -76,6 +92,7 @@ static func mesh(id: String) -> ArrayMesh:
 			"HELI": _heli(st)
 			"ROTOR": _rotor(st)
 			"DRONE": _drone(st)
+			"AIRSHIP": _airship(st)
 			"BOMBER": _bomber(st)
 			"AWACS": _awacs(st)
 			"DISH": _dish(st)

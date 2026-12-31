@@ -1,6 +1,6 @@
 extends SceneTree
 ## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
-## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | top]，不指定就全部跑
+## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | units | top]，不指定就全部跑
 
 var bad := 0
 
@@ -14,6 +14,8 @@ func _init() -> void:
 		_shadow_rules()
 	if only in ["", "support"]:
 		_support()
+	if only in ["", "units"]:
+		_units()
 	if only in ["", "top"]:
 		_top()
 	quit(1 if bad else 0)
@@ -58,6 +60,66 @@ func _basic() -> void:
 
 
 ## 空中支援與預警機
+func _units() -> void:
+	# 打擊機對地、艦載機打船
+	var hit := func(squad: int, place: int, kind: Theater.Kind) -> float:
+		Terrain.prepare(place)
+		var secs := 0.0
+		for s in 6:
+			var m := Mission.new()
+			m.place = place
+			m.kind = kind
+			m.cap = 1
+			m.reserve = 0
+			m.aaa = 0
+			m.sam = 0
+			var roles := [0, 0, 0, 0, 0, 0]
+			roles[squad] = Squad.Order.STRIKE
+			var sim := BattleSim.new(s, m, roles)
+			while sim.result == BattleSim.Result.ONGOING and not sim.done and sim.time < 200.0:
+				sim.step(1.0 / 60.0)
+				sim.drain()
+			secs += sim.time + (100.0 * sim.base_left() / sim.base_total())
+			sim.dispose()
+		return secs / 6.0
+	var heavy: float = hit.call(4, 0, Theater.Kind.AIRFIELD)
+	var plain: float = hit.call(2, 0, Theater.Kind.AIRFIELD)
+	_check(heavy < plain, "打擊機打機場比戰鬥機快（%d 對 %d，越低越好）" % [heavy, plain])
+	var naval: float = hit.call(5, 11, Theater.Kind.FLEET)
+	var other: float = hit.call(2, 11, Theater.Kind.FLEET)
+	_check(naval < other, "艦載機打艦隊比戰鬥機快（%d 對 %d）" % [naval, other])
+	# 空中戰艦：會進場、會開火、會被打壞
+	var m := Mission.new()
+	m.cap = 2
+	m.reserve = 0
+	m.airship = 1
+	var sim := BattleSim.new(2, m, [1, 0, 0, 0])
+	var ship := sim.airship()
+	var from := ship.pos
+	for i in 60 * 80:
+		if sim.result != BattleSim.Result.ONGOING:
+			break
+		sim.step(1.0 / 60.0)
+		sim.drain()
+	_check(ship.pos.distance_to(from) > 1500.0 and (sim.base_left() < 5 or sim.team_flying(1).size() < 8), "蒼穹號進場開火（剩 %d 目標、%d 敵機，耐久 %d）" % [sim.base_left(), sim.team_flying(1).size(), ship.hp])
+	ship.hp = 0.5
+	ship.pos = sim.team_flying(1)[0].pos if not sim.team_flying(1).is_empty() else ship.pos
+	sim.dispose()
+	# 規則：沒有海軍的省份放不了艦載機；戰艦壞了要修
+	var c := Campaign.start(0, 1)
+	c.wins = 12
+	c.funds = 30000
+	_check(c.hire(4) and c.hire(5) and c.build_airship() and c.airship == 1, "招募打擊機、艦載機，建造空中戰艦")
+	var inland := range(30).filter(func(i: int) -> bool: return c.mine(i) and not Campaign.coastal(i))[0] as int
+	_check(not c.can_rebase(5, inland) and c.can_rebase(4, inland), "艦載機只能駐紮在有海軍的沿海省份")
+	c.airship_wrecked()
+	_check(not c.available(Campaign.AIRSHIP), "戰艦受損要修理")
+	c.save()
+	var d := Campaign.load_save()
+	_check(d.hired == c.hired and d.airship == 1 and d.airship_back == c.airship_back and d.bases == c.bases, "存檔往返")
+	Campaign.erase()
+
+
 func _support() -> void:
 	var m := Mission.new()
 	m.cap = 2

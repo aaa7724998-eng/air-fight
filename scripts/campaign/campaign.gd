@@ -25,8 +25,13 @@ const PLANE_COST := 30          ## 補一架飛機
 const GEARS := [1.0, 1.08, 1.16, 1.25]
 const GEAR_NAMES := ["標準型", "改良型", "強化型", "王牌型"]
 const GEAR_COST := [500, 1300, 3000]
-const SQUADS := 4               ## 三支可招募的小隊，加上 ACE 隊（BattleSim.ACE_SQUAD）
-const HIRE_COST := [350, 800, 1600]
+const SQUADS := 6               ## 五支可招募的小隊，加上 ACE 隊（BattleSim.ACE_SQUAD）
+const AIRSHIP := 6              ## 空中戰艦也要駐紮和移防，編號接在小隊後面
+const UNITS := 7
+const AIRSHIP_COST := [2000, 3500, 6000]
+const AIRSHIP_REPAIR := 5       ## 被打壞要修幾週
+const NAVAL_RANGE := 4
+const HIRE_COST := [350, 700, 1200, 1800, 2500]
 ## 領土推進：一個省份要連打好幾個階段才拿得下來，每階段戰場不同
 const DEPTH := 3
 const CAPITAL_DEPTH := 6
@@ -55,16 +60,18 @@ var pool: Array[float] = []     ## 各國累積中的增援
 var siege: Array[int] = []      ## 各省已被攻破的階段數
 var siege_by: Array[int] = []   ## 正在推進的國家，-1 = 沒有
 var siege_at: Array[int] = []   ## 最後一次推進是第幾週
-var gear: Array[int] = [0, 0, 0, 0]
-var hired: Array[int] = [0, 0, 0, 1]
+var gear: Array[int] = [0, 0, 0, 0, 0, 0, 0]
+var hired: Array[int] = [0, 0, 0, 1, 0, 0, 0]
 var forces: Array = [[], [], []]     ## [陸, 海, 空][省份]
 var reserve := 2                ## 還沒部署的預備隊
 var shifts := SHIFTS
-var bases: Array[int] = [0, 0, 0, 0]     ## 各精英小隊駐紮的省份
-var moved: Array[int] = [0, 0, 0, 0]     ## 上次移防是第幾週，一週一次
+var bases: Array[int] = [0, 0, 0, 0, 0, 0, 0]     ## 各精英小隊駐紮的省份
+var moved: Array[int] = [0, 0, 0, 0, 0, 0, 0]     ## 上次移防是第幾週，一週一次
+var airship := 0                ## 空中戰艦等級
+var airship_back := 0           ## 修好的週數
 var awacs := 0                  ## 預警機等級
 var wins := 0                   ## 進攻和防守打贏的場數
-var lost: Array[int] = [0, 0, 0, 0]          ## 各小隊還沒補的飛機
+var lost: Array[int] = [0, 0, 0, 0, 0, 0, 0]          ## 各小隊還沒補的飛機
 var threat := {}                ## 等待玩家處理的進攻：{"to", "from", "squads"}
 var news: Array[String] = []
 var crowned := false            ## 已宣布稱霸，之後可以繼續打
@@ -209,7 +216,7 @@ func _muster() -> void:
 		forces[Force.LAND].append(1 + big + int(is_border(i)))
 		forces[Force.SEA].append(1 + big if coastal(i) else 0)
 		forces[Force.AIR].append(1 + big)
-	for s in SQUADS:
+	for s in UNITS:
 		bases[s] = _refuge()
 
 
@@ -254,11 +261,19 @@ func hops(a: int, b: int) -> int:
 
 ## 這支精英小隊能不能到那個省份作戰
 func ready(squad: int, at: int) -> bool:
-	return available(squad) and hops(bases[squad], at) <= (ACE_RANGE if squad == BattleSim.ACE_SQUAD else SQUAD_RANGE)
+	if not available(squad):
+		return false
+	if squad == BattleSim.NAVAL_SQUAD:      # 艦載機跟著海軍走：從有艦隊的沿海省份起飛，只打沿海
+		return coastal(at) and _harbour(bases[squad]) and hops(bases[squad], at) <= NAVAL_RANGE
+	return hops(bases[squad], at) <= (ACE_RANGE if squad == BattleSim.ACE_SQUAD else SQUAD_RANGE)
+
+
+func _harbour(i: int) -> bool:
+	return coastal(i) and forces[Force.SEA][i] > 0
 
 
 func can_rebase(squad: int, to: int) -> bool:
-	return threat.is_empty() and hired[squad] == 1 and mine(to) and bases[squad] != to and moved[squad] != turn
+	return threat.is_empty() and hired[squad] == 1 and mine(to) and bases[squad] != to and moved[squad] != turn and (squad != BattleSim.NAVAL_SQUAD or _harbour(to))
 
 
 func rebase(squad: int, to: int) -> bool:
@@ -336,7 +351,7 @@ func gears() -> Array:
 
 
 func available(squad: int) -> bool:
-	return hired[squad] == 1 and lost[squad] == 0
+	return hired[squad] == 1 and lost[squad] == 0 and (squad != AIRSHIP or turn >= airship_back)
 
 
 ## ACE 隊目前的人數
@@ -350,7 +365,7 @@ func can_hire(squad: int) -> bool:
 
 
 func hire_cost() -> int:
-	return HIRE_COST[mini(hired.count(1) - 1, HIRE_COST.size() - 1)]
+	return HIRE_COST[clampi(hired.slice(0, SQUADS).count(1) - 1, 0, HIRE_COST.size() - 1)]
 
 
 func can_upgrade(squad: int) -> bool:
@@ -371,6 +386,7 @@ func attack_mission(i: int) -> Mission:
 	m.aces = aces()
 	m.awacs = awacs
 	m.support = supports()
+	m.airship = airship if ready(AIRSHIP, i) else 0
 	m.base_name = p.name
 	m.climate = p.climate
 	m.place = i
@@ -401,6 +417,7 @@ func defend_mission() -> Mission:
 	m.aces = aces()
 	m.awacs = awacs
 	m.support = supports()
+	m.airship = airship if ready(AIRSHIP, threat.to) else 0
 	m.place = threat.to
 	m.base_name = info(threat.to).name
 	m.climate = info(threat.to).climate
@@ -455,6 +472,26 @@ func supports() -> int:
 	return 1 + awacs
 
 
+func can_airship() -> bool:
+	return aces() == 4 and airship < AIRSHIP_COST.size() and funds >= AIRSHIP_COST[airship]
+
+
+## 建造空中戰艦，之後再付錢就是升級
+func build_airship() -> bool:
+	if not can_airship():
+		return false
+	funds -= AIRSHIP_COST[airship]
+	airship += 1
+	hired[AIRSHIP] = 1
+	return true
+
+
+## 戰艦被打壞，進廠修理
+func airship_wrecked() -> void:
+	airship_back = turn + AIRSHIP_REPAIR
+	news.append("空中戰艦蒼穹號受損返航，要修 %d 週。" % AIRSHIP_REPAIR)
+
+
 func _win() -> void:
 	var before := aces()
 	wins += 1
@@ -500,12 +537,12 @@ func finish_defence(held: bool, losses: Array, fought := true) -> void:
 ## 不出擊，交給地面守軍
 func defend_by_ground() -> bool:
 	var held := rng.randf() < ground_odds()
-	finish_defence(held, [0, 0, 0, 0], false)
+	finish_defence(held, [], false)
 	return held
 
 
 func _take_losses(losses: Array) -> void:
-	for i in SQUADS:
+	for i in losses.size():
 		lost[i] += losses[i]
 
 
@@ -603,7 +640,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 	for kind in 3:                    # 佔領軍先進駐，海空軍要另外調
 		forces[kind][i] = int(kind == Force.LAND or to != nation and (kind == Force.AIR or coastal(i)))
 	if from == nation:
-		for s in SQUADS:
+		for s in UNITS:
 			if bases[s] == i:
 				bases[s] = _refuge()
 	siege[i] = 0
@@ -624,7 +661,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "forces": forces, "reserve": reserve, "shifts": shifts, "bases": bases, "moved": moved, "awacs": awacs, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "forces": forces, "reserve": reserve, "shifts": shifts, "bases": bases, "moved": moved, "awacs": awacs, "airship": airship, "airship_back": airship_back, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
 			"pool": pool, "siege": siege, "siege_by": siege_by, "siege_at": siege_at, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
@@ -666,16 +703,20 @@ static func load_save() -> Campaign:
 	for s: String in d.news:
 		c.news.append(s)
 	if int(d.version) == 1:          # 舊存檔：原本三支小隊都留著，再加入 ACE 隊
-		c.hired = [1, 1, 1, 1]
-		c.gear.append(0)
-		c.lost.append(0)
+		c.hired = [1, 1, 1, 1, 0, 0, 0]
 		c.wins = ACE_WINS[-1]
 	else:
-		for i in SQUADS:
+		for i in d.hired.size():
 			c.hired[i] = int(d.hired[i])
 		c.wins = int(d.wins)
 	for x: float in d.get("shadows", SHADOWS):
 		c.shadows.append(int(x))
+	while c.gear.size() < UNITS:      # 舊存檔沒有後來加的單位
+		c.gear.append(0)
+	while c.lost.size() < UNITS:
+		c.lost.append(0)
+	c.airship = int(d.get("airship", 0))
+	c.airship_back = int(d.get("airship_back", 0))
 	c.awacs = int(d.get("awacs", 0))
 	c._muster()
 	if d.has("forces"):
@@ -684,7 +725,7 @@ static func load_save() -> Campaign:
 				c.forces[kind][i] = int(d.forces[kind][i])
 		c.reserve = int(d.reserve)
 		c.shifts = int(d.shifts)
-		for s in SQUADS:
+		for s in d.bases.size():
 			c.bases[s] = int(d.bases[s])
 			c.moved[s] = int(d.moved[s])
 	c.crowned = d.crowned

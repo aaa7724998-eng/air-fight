@@ -7,6 +7,8 @@ const INTRO := [
 	"火力兇猛。隊長不愛護航也不愛撤退，可能抗命。",
 	"面面俱到。隊長顧人，什麼任務都能扛。",
 	"不會被擊落、無視重力。燕子駕駛世界唯一的空優機「夜燕」。",
+	"打擊機。耐打，對地飛彈是別隊的兩倍，但空戰不拿手。",
+	"艦載機。從艦隊起飛，打軍艦特別痛，只能到沿海作戰。",
 ]
 const ROLES := [["牽制敵機", Squad.Order.AIR], ["對地攻擊", Squad.Order.STRIKE], ["護航", Squad.Order.ESCORT], ["留守", Squad.Order.NONE]]
 
@@ -23,7 +25,7 @@ var target := -1               ## 正在進攻的省份
 var map: MapScreen
 var _world: World
 var _land := ""                ## 目前的地形，換戰場才重建
-var roles: Array = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.NONE, Squad.Order.AIR]
+var roles: Array = [Squad.Order.AIR, Squad.Order.STRIKE, Squad.Order.NONE, Squad.Order.AIR, Squad.Order.NONE, Squad.Order.NONE]
 var _ui := CanvasLayer.new()
 var _panel: Control
 var _acc := 0.0
@@ -53,6 +55,7 @@ func _scout() -> void:
 		mission.climate = Campaign.info(mission.place).climate
 		mission.allies = 8
 		mission.foes = 8
+		mission.airship = 1
 
 
 func _new_battle() -> void:
@@ -218,7 +221,17 @@ func _row(parent: Node) -> HBoxContainer:
 
 ## 作戰計劃要列出的小隊：ACE 隊排第一，還沒招募的不列
 func _lineup() -> Array:
-	return [3, 0, 1, 2].filter(func(i: int) -> bool: return campaign == null or campaign.hired[i] == 1)
+	return [3, 0, 1, 2, 4, 5].filter(func(i: int) -> bool: return campaign == null or campaign.ready(i, mission.place))
+
+
+## 已招募但這場去不了的小隊，一行說明原因
+func _absent() -> String:
+	var out := []
+	if campaign:
+		for i in Campaign.SQUADS:
+			if campaign.hired[i] == 1 and not campaign.ready(i, mission.place):
+				out.append("%s（%s）" % [BattleSim.ALLY_FLIGHTS[i], "缺 %d 架" % campaign.lost[i] if campaign.lost[i] > 0 else "在%s，不在航程內" % Campaign.info(campaign.bases[i]).name])
+	return "、".join(out)
 
 
 ## 作戰計劃：看敵情、分配任務、決定打不打
@@ -239,6 +252,9 @@ func _show_briefing() -> void:
 		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 實力僅次於燕子" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
 	if mission.reserve > 0 and mission.kind not in [Theater.Kind.AIRFIELD, Theater.Kind.FLEET]:
 		_label(v, "敵方增援會從戰場外陸續趕到", 21, Color(1, 1, 1, 0.6))
+	var tight := _lineup().size() > 3       # 小隊多時省略說明文字，才放得進一個畫面
+	if tight:
+		v.add_theme_constant_override("separation", 6)
 	for i in _lineup():
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
@@ -254,19 +270,27 @@ func _show_briefing() -> void:
 		for p: Dictionary in BattleSim.ROSTER[i].slice(0, mission.aces if i == BattleSim.ACE_SQUAD else 4):
 			_label(names, p.nick, 23, BattleView.ACCENTS[["vet", "rookie", "ace", "care"].find(p.persona)])
 		_label(names, "戰力 %d" % mission.squad_power(i), 21, Color(1, 1, 1, 0.6))
-		var short := campaign != null and not campaign.ready(i, mission.place)
-		_label(col, ("缺 %d 架飛機，補滿前不能出擊。" % campaign.lost[i] if campaign.lost[i] > 0 else "駐紮在%s，不在航程內。" % Campaign.info(campaign.bases[i]).name) if short else INTRO[i], 20, Hud.FOE if short else Color(1, 1, 1, 0.75), 500)
+		if not tight:
+			_label(col, INTRO[i], 20, Color(1, 1, 1, 0.75), 500)
 		for d: Array in ROLES:
 			var b := _button(h, d[0], func() -> void:
+				if d[1] != Squad.Order.NONE and roles[i] == Squad.Order.NONE and roles.filter(func(o: int) -> bool: return o != Squad.Order.NONE).size() >= BattleSim.MAX_SORTIE:
+					return            # 最多四隊同時出擊，要先讓別隊留守
 				roles[i] = d[1]
 				_show_briefing(), roles[i] == d[1])
-			b.custom_minimum_size = Vector2(142, 66)
+			b.custom_minimum_size = Vector2(142, 48 if tight else 66)
 			b.add_theme_font_size_override("font_size", 25)
 			b.name = "Role_%d_%d" % [i, d[1]]
 			var grounded := campaign != null and not campaign.ready(i, mission.place)
 			b.disabled = d[1] != Squad.Order.NONE and (grounded or d[1] == Squad.Order.STRIKE and not mission.has_targets() or mission.defend and d[1] == Squad.Order.ESCORT)
 			if b.disabled:
 				b.modulate.a = 0.35
+	if tight:
+		_label(v, "一場最多 %d 隊精英出擊，要換隊請先讓別隊留守" % BattleSim.MAX_SORTIE, 19, Color(1, 1, 1, 0.6))
+	if _absent() != "":
+		_label(v, "無法出擊：" + _absent(), 19, Color(Hud.FOE, 0.9))
+	if mission.airship > 0:
+		_label(v, "空中戰艦 蒼穹號 %d 級隨隊出擊" % mission.airship, 21, Hud.GOOD)
 	if mission.allies + mission.foes > 0:
 		_label(v, "正規軍　我方戰機 %d　敵方戰機 %d%s%s" % [mission.allies, mission.foes, "　我方戰車 %d" % mission.tanks if mission.kind == Theater.Kind.PUSH else "",
 			"　陸軍讓防線更堅固" if mission.fortify > 0 else ("　艦隊先行砲擊" if mission.fleet > 0 and not mission.defend else "")], 21, Color(0.8, 0.88, 0.94))
@@ -350,6 +374,8 @@ func _show_map(c: Campaign) -> void:
 func _plan(m: Mission) -> void:
 	mission = m
 	mission.gears = campaign.gears()
+	while roles.filter(func(o: int) -> bool: return o != Squad.Order.NONE).size() > BattleSim.MAX_SORTIE:
+		roles[roles.rfind(roles.filter(func(o: int) -> bool: return o != Squad.Order.NONE)[-1])] = Squad.Order.NONE
 	for i in roles.size():
 		if not campaign.ready(i, m.place):
 			roles[i] = Squad.Order.NONE
@@ -364,7 +390,7 @@ func _plan(m: Mission) -> void:
 
 ## 把戰果記進戰役：領土轉移、損失，然後其他國家行動
 func _settle(won: bool) -> void:
-	var losses := [0, 0, 0, 0]
+	var losses := [0, 0, 0, 0, 0, 0]
 	var regular := [0, 0]           # 雙方正規空軍的損失
 	var downed := 0
 	for f in sim.fighters:
@@ -388,6 +414,9 @@ func _settle(won: bool) -> void:
 	for sq in sim.squads:
 		if sq.members[0].shadow and sq.members.all(func(f: Fighter) -> bool: return f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]):
 			campaign.shadow_down(sq.members[0].shadow)
+	var ship := sim.airship()
+	if ship and not ship.alive():
+		campaign.airship_wrecked()
 	campaign.save()
 
 
