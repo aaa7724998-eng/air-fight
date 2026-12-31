@@ -283,7 +283,7 @@ func _world() -> void:
 	await _shot("w_defend_brief")
 	await _press("執行計劃")
 	await _frames(3)
-	_check(main.sim.mission.defend and main.sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and q.index < BattleSim.REGULAR and not q.hidden).size() == 2, "防衛戰有兩隊敵方精銳")
+	_check(main.sim.mission.defend and main.sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and q.index < BattleSim.REGULAR and not q.hidden).size() >= 2 and main.sim.waves_ahead() >= 1, "防衛戰有兩隊以上精銳，分波到達")
 	_skip(12.0)
 	await _frames(3)
 	await _shot("w_defend")
@@ -540,7 +540,10 @@ func _run(scenario: String) -> void:
 		await _shot("crowd_map")
 		var pal: Fighter = main.sim.squads[2].leader()
 		await _tap(main.hud._map_point(pal.pos))
-		_check(main.hud.sel != main.sim.squads[0], "在戰術地圖上點友機選小隊")
+		_check(main.hud.aim is Squad and main.hud.aim.team == 0 and main.hud.aim != main.hud.sel, "在戰術地圖上點友機，設為掩護對象")
+		var other: Squad = main.hud.aim
+		await _tap(main.hud._map_point(pal.pos))
+		_check(main.hud.sel == other, "再點一次改為指揮那一隊")
 	else:
 		var shot := false
 		var late := false

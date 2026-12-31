@@ -149,6 +149,8 @@ func _draw() -> void:
 		var s: Dictionary = _steps[i]
 		var now := i == _at
 		var a := 1.0 if now else 0.45
+		if now:
+			Portrait.draw(self, Rect2(size.x - 210, size.y - 200, 164, 164), s.who, _chars < s.text.length())
 		_word(Vector2(x, y), s.who, 21, Color(Color("ffc44d") if s.who == "高塔" else Color("7fd4ff"), a))
 		var text: String = s.text.left(int(_chars)) if now else s.text
 		var h := _font.get_multiline_string_size(s.text, HORIZONTAL_ALIGNMENT_LEFT, w, 23).y

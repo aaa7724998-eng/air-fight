@@ -49,6 +49,14 @@ func _initialize() -> void:
 	map.page = 1
 	map._rebuild()
 	await _shot(out + "/m_units.png")
+	map.page = 0
+	Diplomacy.war(c, c.nation, 2 if c.nation != 2 else 1)      # 暫停中宣戰也要出號外
+	for i in 200:
+		await process_frame
+		if map._extra._t > 1.0:
+			break
+	print("PASS" if map._extra.busy() else "FAIL", " 宣戰出號外")
+	await _shot(out + "/m_extra.png")
 	# 陣前簡報與天氣
 	for i in c.owner.size():
 		if c.can_attack(i):

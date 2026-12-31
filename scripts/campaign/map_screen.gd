@@ -32,6 +32,7 @@ var _pic := TextureRect.new()
 var _mat := ShaderMaterial.new()
 var _fx := MapFx.new()          ## 戰火、箭頭、部隊圖示
 var _front_t := 0.0
+var _extra := Extra.new()      ## 報紙號外
 var _over := Control.new()      ## 名稱、戰火、箭頭畫在地圖上層
 var _side := PanelContainer.new()
 var _bar := HBoxContainer.new()
@@ -41,6 +42,7 @@ var _cards := VBoxContainer.new()
 var _map := Rect2()
 var _t := 0.0
 var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
+var campaign_seen: Campaign
 var _known: Array[int] = []     ## 上次畫出來的歸屬，用來找出易主的省份
 var _seen_alerts := 0
 var _seen_offers := 0
@@ -102,6 +104,7 @@ func _ready() -> void:
 		_speed_btns.append(b)
 	_cards.add_theme_constant_override("separation", 6)
 	add_child(_cards)
+	add_child(_extra)
 	resized.connect(_layout)
 	_layout()
 	_mark_speed()
@@ -126,6 +129,10 @@ func open(c: Campaign) -> void:
 	reply = ""
 	page = 0
 	_bar.visible = c != null
+	if c and c != campaign_seen:      # 剛開始或讀檔：舊聞不再出號外
+		campaign_seen = c
+		for f: Dictionary in c.feed:
+			f.seen = true
 	_cards.visible = c != null
 	if c == null:
 		sel = 0
@@ -199,6 +206,7 @@ func _run(dt: float) -> void:
 	if speed > 0 and not over and moving.is_empty():
 		c.tick(dt * SPEEDS[speed])
 	_ticker += dt
+	_headlines()
 	_clock.text = "第 %d 天　%02d:%02d　%s" % [c.day(), c.hour(), int(c.clock * 60.0) % 60 / 10 * 10, "夜" if c.night() else "晝"]
 	if c.alerts.size() > _seen_alerts or c.offers.size() > _seen_offers:      # 有急報就自動停下來
 		speed = 0
@@ -225,6 +233,22 @@ func _run(dt: float) -> void:
 			if _last_hour % 24 == 0:
 				c.save()
 		_update_cards()
+
+
+## 大事件出號外；一次補很多新聞時（打完仗回來）只登最大的兩則
+func _headlines() -> void:
+	var c := campaign
+	if c.feed.is_empty() or c.feed[-1].get("seen", false):
+		return
+	var fresh := []
+	for f: Dictionary in c.feed:
+		if not f.get("seen", false):
+			f.seen = true
+			var e := NewsDesk.extra(c, f)
+			if not e.is_empty():
+				fresh.append([f.text, e[1], e[0]])
+	for e: Array in fresh.slice(-2):
+		_extra.show_extra(e[0], e[1], e[2])
 
 
 ## 左側的緊急通報卡：點一下看詳情

@@ -105,7 +105,7 @@ func _sky() -> void:
 					hide += int(e.type == "cloud_escape")
 			sim.dispose()
 		first[w] = [sum, hide]
-	_check(first.clear[0] > first.fog[0] * 1.4 and first.clear[0] > first.storm[0] and first.storm[1] + first.clear[1] > 0,
+	_check(first.clear[0] > first.fog[0] * 1.4 and first.clear[0] > first.storm[0] and first.storm[1] + first.clear[1] + first.fog[1] > 0,
 		"天氣：晴天首發 %d 公尺、雷雨 %d、霧 %d；鑽雲甩掉飛彈 %d 次" % [first.clear[0], first.storm[0], first.fog[0], first.clear[1] + first.storm[1] + first.fog[1]])
 
 

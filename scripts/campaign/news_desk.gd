@@ -43,15 +43,30 @@ static func post(c: Campaign, kind: String, key: String, a := -1, b := -1, p := 
 			text = pool[c.rng.randi() % pool.size()]
 	var raw := text
 	text = text.replace("{a}", Campaign.NATIONS[a].short if a >= 0 else "").replace("{b}", Campaign.NATIONS[b].short if b >= 0 else "").replace("{p}", p)
-	c.feed.append({"t": c.clock, "kind": kind, "text": text, "raw": raw, "big": big})
+	c.feed.append({"t": c.clock, "kind": kind, "text": text, "raw": raw, "big": big, "key": key, "a": a, "b": b})
 	if c.feed.size() > 90:
 		c.feed.pop_front()
 
 
 static func plain(c: Campaign, kind: String, text: String, big := false) -> void:
-	c.feed.append({"t": c.clock, "kind": kind, "text": text, "raw": text, "big": big})
+	c.feed.append({"t": c.clock, "kind": kind, "text": text, "raw": text, "big": big, "key": "", "a": -1, "b": -1})
 	if c.feed.size() > 90:
 		c.feed.pop_front()
+
+
+## 夠格出號外的大事：[報紙圖案, 副標]；不夠大就回傳空陣列
+static func extra(c: Campaign, f: Dictionary) -> Array:
+	var ours: bool = c.nation in [int(f.get("a", -1)), int(f.get("b", -1))]
+	match f.get("key", ""):
+		"declare", "break": return ["war", "我國捲入戰火" if ours else "戰火再度擴大"] if f.big else []
+		"pact": return ["dip", "我國簽署條約" if ours else "世界局勢出現變化"]
+		"truce": return ["dip", "前線部隊奉命停火"] if ours else []
+		"capital": return ["front", "第 %d 天，歷史翻開新頁" % c.day()]
+		"fall": return ["front", "第 %d 天，一個國家走入歷史" % c.day()]
+		"capture": return ["front", "我國領土易主" if int(f.b) == c.nation else "我軍旗幟升起"] if ours else []
+		"evac": return ["front", "最後一輛車在黎明前通過"]
+		"boss_down": return ["ace", "各國空軍為之震動"]
+	return []
 
 
 ## 每天固定的版面：民生、傳聞、名人
