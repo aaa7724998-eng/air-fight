@@ -4,7 +4,7 @@ extends RefCounted
 ## -z 是前方，y = 0 是地面或海面，單位為公尺。
 
 const KINDS := ["CRANE", "DEPOT", "BUNKER", "RADAR", "POWER", "RAILGUN", "SILO", "TANK", "SPAA", "TRUCK",
-	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP", "BOMBER"]
+	"CARRIER", "DESTROYER", "CARGO", "LANDER", "HELI", "DRONE", "AIRSHIP", "BOMBER", "BATTLESHIP"]
 const OLIVE := Color(0.3, 0.31, 0.2)
 const NAVY := Color(0.42, 0.46, 0.49)
 const DARK := Color(0.09, 0.095, 0.1)
@@ -28,7 +28,10 @@ static func material() -> ShaderMaterial:
 
 
 static func build(parent: Node3D, g: Ground) -> void:
-	var mi := _part(parent, g.kind + ("_ALLY" if g.team == 0 else ""))
+	var id := "DESTROYER" if g.kind == "BATTLESHIP" else g.kind      # 戰艦先用放大的驅逐艦，等正式模型
+	var mi := _part(parent, id + ("_ALLY" if g.team == 0 else ""))
+	if g.kind == "BATTLESHIP":
+		mi.scale = Vector3.ONE * 1.7
 	if g.place == "air" and g.kind != "AIRSHIP":
 		mi.position.y = 6.0
 		mi.scale = Vector3.ONE * 1.4

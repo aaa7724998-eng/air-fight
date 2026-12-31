@@ -1,6 +1,6 @@
 extends SceneTree
 ## ACE 隊：不會被擊落、單機就能打下機場、守不住也會輸，以及歸隊與招募的規則。
-## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | flak | units | top]，不指定就全部跑
+## godot --headless -s tests/ace_test.gd -- [basic | shadow | support | flak | war | units | top]，不指定就全部跑
 
 var bad := 0
 
@@ -16,6 +16,8 @@ func _init() -> void:
 		_support()
 	if only in ["", "flak"]:
 		_flak()
+	if only in ["", "war"]:
+		_war()
 	if only in ["", "units"]:
 		_units()
 	if only in ["", "top"]:
@@ -89,6 +91,7 @@ func _flak() -> void:
 	for g in sim.grounds:
 		if g.key:
 			sim._hit_ground(g, 999.0, null)
+	sim._finish()
 	for i in 60 * 5:
 		sim.step(1.0 / 60.0)
 	var going := sim.done and sim.result == BattleSim.Result.ONGOING and not sim.homebound
@@ -97,6 +100,94 @@ func _flak() -> void:
 		sim.step(1.0 / 60.0)
 	_check(going and sim.result == BattleSim.Result.WIN, "目標達成後可以繼續打，按返航才結算")
 	sim.dispose()
+
+
+## 戰局：進佔階段、突發狀況、敵方指揮官、獎懲、錯誤情報
+func _war() -> void:
+	var plans := {}
+	var seen := {}
+	for t: String in ["ambush", "flak", "airship", "allies", "jam", "shadow"]:
+		Terrain.prepare(17)
+		var m := Mission.new()
+		m.place = 17
+		m.cap = 2
+		m.reserve = 0
+		m.twist = t
+		m.allies = 12
+		m.foes = 12
+		m.intel = {"cap": 1}
+		var sim := BattleSim.new(4, m, [1, 2, 0, 1])
+		while sim.time < 110.0 and sim.result == BattleSim.Result.ONGOING:
+			sim.step(1.0 / 60.0)
+			for e in sim.drain():
+				seen[e.type] = seen.get(e.type, 0) + 1
+				if e.type == "enemy_plan":
+					plans[e.plan] = true
+				if e.type == "twist":
+					seen["twist_" + e.kind] = 1
+		sim.dispose()
+	_check(["ambush", "flak", "airship", "allies", "jam", "shadow"].all(func(k: String) -> bool: return seen.has("twist_" + k)) and seen.get("bad_intel", 0) == 6, "六種突發狀況和簡報出錯都會發生")
+	_check(plans.size() >= 3 and seen.get("reward", 0) > 10, "敵方指揮官用了 %d 種調度，戰果獎金 %d 次" % [plans.size(), seen.get("reward", 0)])
+	# 三道防線與進度
+	Terrain.prepare(2)
+	var p := Mission.new()
+	p.place = 2
+	p.kind = Theater.Kind.PUSH
+	p.tanks = 12
+	p.cap = 1
+	p.reserve = 0
+	var push := BattleSim.new(1, p, [0, 0, 0, Squad.Order.STRIKE])
+	var steps := 0
+	var last := 0.0
+	var back := false
+	while push.result == BattleSim.Result.ONGOING and not push.done:
+		push.step(1.0 / 60.0)
+		for e in push.drain():
+			steps += int(e.type == "phase")
+		back = back or push.progress() < last - 0.25
+		last = push.progress()
+	_check(push.done and steps >= 3 and not back, "地面推進突破 %d 道防線，進度一路向前（%d 秒）" % [steps, push.time])
+	push.dispose()
+	# 進佔階段會自己完成
+	var o := Mission.new()
+	o.cap = 1
+	o.reserve = 0
+	Terrain.prepare(17)
+	o.place = 17
+	var occ := BattleSim.new(2, o, [1, 0, 0, Squad.Order.STRIKE])
+	var phased := 0.0
+	while occ.result == BattleSim.Result.ONGOING and not occ.done and occ.time < 590.0:
+		occ.step(1.0 / 60.0)
+		for e in occ.drain():
+			if e.type == "phase" and phased == 0.0:
+				phased = occ.time
+	_check(occ.done and phased > 0.0 and occ.time > phased + 30.0, "目標摧毀（%d 秒）後還要掩護空降部隊進佔（%d 秒完成，%d 波）" % [phased, occ.time, occ._waves])
+	occ.dispose()
+	# 我方艦隊會開火
+	Terrain.prepare(11)
+	var f := Mission.new()
+	f.place = 11
+	f.kind = Theater.Kind.FLEET
+	f.fleet = 4
+	f.cap = 1
+	f.reserve = 0
+	var sea := BattleSim.new(1, f, [1, 0, 0, 0])
+	sea.armed = false
+	var ours := sea.grounds.filter(func(g: Ground) -> bool: return g.team == 0).size()
+	var shells := 0
+	for i in 60 * 120:
+		if sea.result != BattleSim.Result.ONGOING:
+			break
+		sea.step(1.0 / 60.0)
+		for e in sea.drain():
+			shells += int(e.type == "shell")
+	_check(ours == 4 and shells > 20, "艦隊對轟：我方 %d 艘，兩分鐘內開火 %d 次，剩 %d 個敵方目標" % [ours, shells, sea.base_left()])
+	sea.dispose()
+	# 敵國會因損失變弱
+	var c := Campaign.start(0, 1)
+	var money := c.funds
+	c.spoils(300, 2, 14, 10)
+	_check(c.funds == money + 300 and c.weakness(2) > 0.4 and c._skill(2) < Campaign.start(0, 1)._skill(2), "擊落有獎金，敵國補充變慢 %d%%" % roundi(c.weakness(2) * 100.0))
 
 
 func _units() -> void:

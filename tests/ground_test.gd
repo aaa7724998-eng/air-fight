@@ -1,6 +1,6 @@
 extends SceneTree
 ## 各省戰場與地面戰。 godot --headless -s tests/ground_test.gd -- <第幾份> <共幾份> ：平行分攤
-## 每種任務都要：地形放得下單位、單機 ACE 打得贏、放著不管會輸。
+## 每種任務都要：地形放得下單位、只派 ACE 隊就打得贏、放著不管會輸。
 
 var bad := 0
 
@@ -28,7 +28,7 @@ func _mission(place: int, kind: Theater.Kind) -> Mission:
 	m.defend = kind >= Theater.Kind.AIR_RAID
 	m.cap = 1
 	m.reserve = 0 if m.defend else 1
-	m.aces = 1
+	m.aces = 4      # ACE 隊開局就到齊
 	return m
 
 

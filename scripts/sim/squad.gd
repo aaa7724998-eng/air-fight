@@ -13,6 +13,13 @@ var order := Order.NONE
 var led_by: Fighter       ## 目前的隊長
 var think := 0.0
 var launch_at := -1.0     ## 敵方待命小隊的起飛時間，-1 = 已在空中
+## 敵方小隊由敵軍指揮官分派：自由、攔截攻擊隊、圍攻一隊、守備、打大型目標、重整
+enum Plan { FREE, INTERCEPT, HUNT, GUARD, BIG_GAME, REGROUP }
+const PLAN_NAMES := ["自由交戰", "攔截攻擊隊", "圍攻", "守備基地", "攔截大型目標", "後撤重整"]
+var plan := Plan.FREE
+var focus: Squad          ## 圍攻的對象
+var mark: Ground          ## 要打的轟炸機或空中戰艦
+var hidden := false       ## 伏兵：現身前不顯示
 var strafe := false       ## 對地飛彈用完後，玩家仍要求用機砲掃射
 
 

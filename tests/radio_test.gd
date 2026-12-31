@@ -28,7 +28,8 @@ func _init() -> void:
 				if not font.has_char(part.unicode_at(c)):
 					bad += 1
 					print("缺字: ", part[c], " in ", part)
-	var src_enemy := FileAccess.get_file_as_string("res://scripts/radio/enemy_lines.gd")
+	var src_enemy := FileAccess.get_file_as_string("res://scripts/radio/enemy_lines.gd") + FileAccess.get_file_as_string("res://scripts/radio/war_lines.gd") \
+		+ FileAccess.get_file_as_string("res://scripts/campaign/theater.gd") + FileAccess.get_file_as_string("res://scripts/campaign/map_screen.gd") + FileAccess.get_file_as_string("res://scripts/sim/battle_sim.gd")
 	for i in src_enemy.length():
 		if src_enemy.unicode_at(i) > 127 and not font.has_char(src_enemy.unicode_at(i)):
 			bad += 1

@@ -30,6 +30,8 @@ var _last_said := {}      ## 事件+人 -> 時間
 var _recent: Array[String] = []
 var _next_chatter := 14.0
 var _next_taunt := 13.0    ## 下次敵人在公頻喊話的時間
+var _next_war := 18.0      ## 下次地面、艦隊或友軍插話的時間
+var _last_plan := -20.0
 var _next_ask := 9.0       ## 下次有人向沉默隊長問話的時間
 var _seq := 0
 
@@ -43,6 +45,7 @@ func handle(e: Dictionary) -> void:
 	if e.who and e.who.npc:           # 正規軍不上精英頻道
 		return
 	_enemy(type, e)
+	_war(type, e)
 	if type == "order":
 		var text: String = ["", "%s，纏住敵機！" % e.squad, "%s，去打%s！" % [e.squad, sim.mission.word()], "%s，掩護%s！" % [e.squad, e.group],
 			"%s全隊，撤退！" % e.squad][e.order]
@@ -114,6 +117,9 @@ func _warn_shadow(list: Array) -> void:
 
 func update(dt: float) -> void:
 	clock += dt
+	if clock > _next_war and sim.result == BattleSim.Result.ONGOING:
+		_next_war = clock + randf_range(13.0, 20.0)
+		_side_talk()
 	if clock > _next_taunt and sim.result == BattleSim.Result.ONGOING and not sim.done:
 		_next_taunt = clock + randf_range(20.0, 30.0)
 		_taunt()
@@ -152,6 +158,82 @@ func update(dt: float) -> void:
 
 func idle() -> bool:
 	return _queue.is_empty() and clock >= _busy_until
+
+
+## 挑一句最近沒講過的
+func _fresh(pool: Array) -> String:
+	var left := pool.filter(func(l: String) -> bool: return l not in _recent)
+	var line: String = (left if not left.is_empty() else pool).pick_random()
+	_recent.append(line)
+	if _recent.size() > 60:
+		_recent.pop_front()
+	return line
+
+
+func _talker() -> Fighter:
+	var pool := sim.team_flying(0).filter(func(f: Fighter) -> bool: return not f.quiet)
+	return null if pool.is_empty() else pool.pick_random()
+
+
+## 隊友接一句話
+func _echo(text: String, prio: int, delay: float) -> void:
+	var f := _talker()
+	if f:
+		_push(f.callsign, f.nick, f.persona, text, prio, 6.0, delay)
+
+
+## 戰局變化：敵方調度、突發狀況、階段推進
+func _war(type: String, e: Dictionary) -> void:
+	match type:
+		"enemy_plan":
+			if clock - _last_plan < 9.0 or not WarLines.COMMAND.has(e.plan) or clock < 8.0:
+				return
+			_last_plan = clock
+			var fill := func(l: String) -> String:
+				return l.replace("{s}", e.squad.name).replace("{g}", e.group if e.group != "" else "他們").replace("{p}", sim.mission.base_name)
+			_push("敵軍指揮官", "", "enemy", fill.call(_fresh(WarLines.COMMAND[e.plan])), 4, 6.0, 0.0)
+			if WarLines.READ.has(e.plan) and randf() < 0.6:
+				_echo(fill.call(_fresh(WarLines.READ[e.plan])), 3, 1.5)
+		"twist":
+			var set_: Array = WarLines.TWIST[e.kind]
+			_push(TOWER, "", "tower", set_[0], 7, 8.0, 0.0)
+			_echo(_fresh(set_.slice(1)), 5, 1.0)
+		"bad_intel":
+			_push(TOWER, "", "tower", _fresh(WarLines.BAD_INTEL), 7, 8.0, 0.0)
+			_echo(_fresh(WarLines.BAD_REPLY), 5, 1.0)
+		"phase":
+			_push(TOWER, "", "tower", e.text + "！", 6, 7.0, 0.0)
+			_echo(_fresh(WarLines.PHASE), 2, 1.5)
+		"base_down":
+			_push("敵軍指揮官", "", "enemy", _fresh(WarLines.ENEMY.done).replace("{p}", sim.mission.base_name), 5, 8.0, 2.0)
+
+
+## 地面、艦隊、友軍和敵方基層輪流插話，讓人感覺不只有自己在打
+func _side_talk() -> void:
+	var options := []
+	var tanks := sim.column_left()
+	if tanks > 0 and sim.mission.kind == Theater.Kind.PUSH:
+		options.append(["地面縱隊", "vet", WarLines.GROUND.tank_low if tanks <= 3 else WarLines.GROUND.tank])
+	if sim.grounds.any(func(g: Ground) -> bool: return g.team == 0 and g.place == "sea" and g.alive()):
+		options.append(["艦隊", "tower", WarLines.GROUND.ship])
+	if sim.phase == 1:
+		options.append(["空降部隊", "rookie", WarLines.GROUND.drop])
+		options.append(["空降部隊", "rookie", WarLines.GROUND.drop])
+	if sim.fighters.any(func(f: Fighter) -> bool: return f.npc and f.team == 0 and f.flying()):
+		options.append(["友軍", "care", WarLines.GROUND.regular])
+	if sim.enemy_grounds():
+		options.append(["敵方地面", "enemy", WarLines.ENEMY.ground])
+	if sim.bounty > 60:
+		options.append(["敵機", "enemy", WarLines.ENEMY.loss])
+	var f := _talker()
+	if f:
+		var chat: Array = WarLines.CHAT.get(f.voice, WarLines.CHAT.get(f.persona, []))
+		if not chat.is_empty():
+			options.append([f.callsign, f.persona, chat, f.nick])
+	if options.is_empty():
+		return
+	var o: Array = options.pick_random()
+	_push(o[0], o[3] if o.size() > 3 else "", o[1], _fresh(o[2]), 2, 5.0, 0.0)
 
 
 ## 敵人在公頻上對戰況的反應；一般敵機話少一點，免得蓋過自己人

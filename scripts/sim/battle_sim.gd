@@ -165,7 +165,18 @@ var _sent_home := false
 var salvo_marks: Array = []      ## 飛彈齊射鎖定的敵機，給介面標示
 var salvo_hits := 0
 var _salvo_left := 0
+var _tick := 0
 var _inbound: Array[Dictionary] = []   ## 正在路上的支援
+var phase := 0                 ## 0 摧毀目標、1 部隊進佔、2 達成
+var bounty := 0                ## 這場累積的戰果獎金
+var twisted := false           ## 突發狀況已發生
+var jam_t := 0.0               ## 通訊干擾的剩餘秒數
+var _twist_at := 60.0
+var _told := false             ## 已通報簡報有誤
+var _plan_t := 6.0
+var _waves := 0
+var _wave_t := 0.0
+var _lines_left := 3
 var done := false              ## 任務目標已達成；空戰可以繼續，直到玩家返航或敵機清光
 var homebound := false         ## 已下令返航，準備結算
 var done_t := 0.0
@@ -200,7 +211,7 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 			f.prime = f.wind and i == 0
 		lane += 1
 		_loadout(sq, roles[g])
-	for g in mission.cap + mission.reserve:
+	for g in mini(4, mission.cap + mission.reserve):
 		var number: int = mission.shadows[g] if g < mission.shadows.size() else 0
 		var sq := _squad(1, g, "SHADOW %d" % number if number else ENEMY_FLIGHTS[g])
 		var waiting := g >= mission.cap
@@ -224,9 +235,58 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 		_build_base()
 	if mission.airship > 0:
 		_launch_airship()
+	if mission.twist in ["ambush", "shadow"]:
+		_hide_ambush()
+	_friendly_fleet()
+	_twist_at = rng.randf_range(35.0, 80.0)
 	for team in 2:
 		_regulars(team, mission.allies if team == 0 else mission.foes)
 	_emit("start", null)
+
+
+## 伏兵：先藏著，突發狀況發生時才現身
+func _hide_ambush() -> void:
+	var number := 0
+	if mission.twist == "shadow":
+		number = [101, 211, 305][rng.randi() % 3]
+	var sq := _squad(1, mission.cap + mission.reserve, "SHADOW %d" % number if number else "禿鷹")
+	sq.hidden = true
+	for i in 4:
+		var f := _spawn(sq, i, 0, 1)
+		f.nick = f.callsign
+		f.persona = "enemy"
+		f.gear = mission.gear()
+		f.skill = clampf(mission.skill * f.gear + 0.05, 0.1, 0.95)
+		f.evasion = f.skill
+		f.aggression = 0.7
+		f.composure = 1.0
+		if number:
+			_make_shadow(f, number + i)
+		f.fate = Fighter.Fate.HANGAR
+
+
+## 我方艦隊：在沿海和外海的戰鬥裡一起推進開火
+func _friendly_fleet() -> void:
+	if mission.kind not in [Theater.Kind.FLEET, Theater.Kind.PORT, Theater.Kind.LANDING]:
+		return
+	var n := clampi(mission.fleet, 0, 4)
+	if mission.kind == Theater.Kind.FLEET:
+		n = maxi(n, 2)
+	var south := 5200.0 if not mission.defend else 1500.0
+	for i in n:
+		var g := Ground.make(["DESTROYER", "DESTROYER", "BATTLESHIP", "CARRIER"][i])
+		g.team = 0
+		g.pos = _settle(g, Terrain.BASE + Vector3((i - (n - 1) * 0.5) * 700.0, 0, south + (900.0 if g.kind == "CARRIER" else 0.0)))
+		if Terrain.height(g.pos) > 0.0:
+			continue
+		g.home = g.pos
+		g.goal = g.pos if mission.defend else g.pos - Vector3(0, 0, 1700.0)
+		g.speed = 14.0
+		g.moving = not mission.defend
+		g.heading = Vector3.FORWARD if not mission.defend else Vector3.BACK
+		g.charge = rng.randf_range(4.0, 9.0)
+		g.shot_cd = rng.randf_range(4.0, 9.0)
+		grounds.append(g)
 
 
 ## 正規空軍：四架一組，從精英小隊後方跟上來
@@ -399,6 +459,8 @@ func dispose() -> void:
 		f.goal = null
 		f.seen_who = null
 	for sq in squads:
+		sq.focus = null
+		sq.mark = null
 		sq.members.clear()
 		sq.led_by = null
 	squads.clear()
@@ -591,7 +653,7 @@ func _agm_in_air(sq: Squad) -> bool:
 # ---------------------------------------------------------------- 空中支援
 
 func can_support(kind: Support) -> bool:
-	if result != Result.ONGOING or homebound or support <= 0 or support_cd > 0.0:
+	if result != Result.ONGOING or homebound or support <= 0 or support_cd > 0.0 or jam_t > 0.0:
 		return false
 	return enemy_grounds() if kind == Support.BOMB else not team_flying(1).is_empty()
 
@@ -748,7 +810,9 @@ func _update_base(dt: float) -> void:
 				f.basis = Basis.looking_at(Vector3(0, 0.25 if pad else 0.0, 1).normalized())
 				f.track = f.fwd()
 			_emit("reinforce", null, {"group": sq.name})
-	for g in grounds:
+	_tick += 1
+	for i in grounds.size():
+		var g := grounds[i]
 		if not g.alive():
 			continue
 		if g.kind == "AIRSHIP":
@@ -756,14 +820,19 @@ func _update_base(dt: float) -> void:
 			continue
 		if g.kind == "BOMBER":        # 由空中支援那邊推進
 			continue
-		if g.moving or g.kind in ["HELI", "DRONE"]:
-			_move_ground(g, dt)
 		if g.kind == "RAILGUN":
 			_railgun(g, dt)
+			continue
+		if (i + _tick) % 3 != 0:      # 地面單位輪流更新，三步算一次就夠
+			continue
+		if g.moving or g.kind in ["HELI", "DRONE"]:
+			_move_ground(g, dt * 3.0)
 		if g.reach > 0.0:
-			_ground_fire(g, dt)
+			_ground_fire(g, dt * 3.0)
 		if g.weapon != "" and g.team == 1:
-			_flak(g, dt)
+			_flak(g, dt * 3.0)
+		elif g.weapon != "" and g.place == "sea":
+			_ship_air(g, dt * 3.0)
 
 
 func _move_ground(g: Ground, dt: float) -> void:
@@ -774,7 +843,7 @@ func _move_ground(g: Ground, dt: float) -> void:
 		g.pos = _settle(g, at)
 		return
 	# 推進的部隊遇到前方有敵人就停下來打
-	if g.team == 0 and grounds.any(func(o: Ground) -> bool: return o.team == 1 and o.alive() and o.place == "land" and o.key and o.pos.distance_to(g.pos) < g.reach * 0.85):
+	if g.team == 0 and g.kind == "TANK" and grounds.any(func(o: Ground) -> bool: return o.team == 1 and o.alive() and o.place == "land" and o.key and o.pos.distance_to(g.pos) < g.reach * 0.85):
 		return
 	var to := Vector3(g.goal.x - g.pos.x, 0, g.goal.z - g.pos.z)
 	if to.length() < g.speed * dt * 2.0 + 5.0:
@@ -788,7 +857,7 @@ func _move_ground(g: Ground, dt: float) -> void:
 func _arrive(g: Ground) -> void:
 	g.moving = false
 	if g.team == 0:
-		arrived += 1
+		arrived += int(g.place != "sea")
 		return
 	if mission.defend:
 		g.gone = true
@@ -815,9 +884,9 @@ func _launch_airship() -> void:
 	grounds.append(g)
 
 
-func airship() -> Ground:
+func airship(team := 0) -> Ground:
 	for g in grounds:
-		if g.kind == "AIRSHIP":
+		if g.kind == "AIRSHIP" and g.team == team:
 			return g
 	return null
 
@@ -832,23 +901,25 @@ func _airship(g: Ground, dt: float) -> void:
 	var near: Fighter
 	var near_d := INF
 	for f in fighters:
-		if f.team == 1 and f.flying():
+		if f.team != g.team and f.flying():
 			var d := f.pos.distance_to(g.pos)
-			if d < 1500.0:
+			if d < 1500.0 and g.team == 0:
 				g.hp -= AIRSHIP_WEAR * dt * (0.5 if f.npc else 1.0)
 			if d < near_d:
 				near_d = d
 				near = f
 	if g.hp <= 0.0:
 		g.hp = 0.0
-		_emit("airship_down", null, {"pos": g.pos})
+		if g.team == 0:
+			_emit("airship_down", null, {"pos": g.pos})
 		return
-	var power := 1.0 + 0.3 * (mission.airship - 1)
+	var power := 1.0 + 0.3 * (mission.airship - 1) if g.team == 0 else 0.8
 	g.cd -= dt
 	if near and near_d < 1700.0 and g.cd <= 0.0:
 		g.burst += 1
 		g.cd = 0.07 if g.burst % 18 != 0 else 1.6
 		var b := Bullet.new()
+		b.team = g.team
 		b.pos = g.pos + Vector3(rng.randf_range(-50, 50), 20.0, rng.randf_range(-90, 90))
 		b.prev_pos = b.pos
 		var aim := (near.pos + near.vel() * near_d / 1000.0 - b.pos).normalized()
@@ -862,6 +933,7 @@ func _airship(g: Ground, dt: float) -> void:
 		var m := Missile.new()
 		_mid += 1
 		m.id = _mid
+		m.team = g.team
 		m.target = near
 		m.pos = g.pos + Vector3.UP * 30.0
 		m.prev_pos = m.pos
@@ -869,7 +941,7 @@ func _airship(g: Ground, dt: float) -> void:
 		m.speed = 420.0
 		missiles.append(m)
 	g.shot_cd -= dt
-	if g.shot_cd <= 0.0 and not done:
+	if g.shot_cd <= 0.0 and not done and g.team == 0:
 		g.shot_cd = 9.0 / power
 		var best: Ground
 		var best_d := 5200.0
@@ -894,7 +966,7 @@ func _ground_fire(g: Ground, dt: float) -> void:
 	var best: Ground
 	var best_d := g.reach
 	for o in grounds:
-		if o.team != g.team and o.alive() and o.place == "land":
+		if o.team != g.team and o.alive() and (o.place == "land" or g.place == "sea" and o.place == "sea"):
 			var d := o.pos.distance_to(g.pos)
 			if d < best_d:
 				best_d = d
@@ -902,8 +974,8 @@ func _ground_fire(g: Ground, dt: float) -> void:
 	if best == null:
 		return
 	_emit("shell", null, {"pos": g.pos + Vector3.UP * 4.0, "to": best.pos})
-	if rng.randf() < (0.42 if g.team == 0 else 0.6):      # 沒有空中支援，我方戰車打不過
-		_hit_ground(best, 9.0, null)
+	if rng.randf() < (0.45 if g.team == 0 else 0.42):      # 沒有空中支援，我方戰車打不過
+		_hit_ground(best, g.power, null)
 
 
 ## 軌道砲：先充能瞄準，再沿直線瞬間貫穿。充能結束前改變方向就躲得掉
@@ -935,6 +1007,34 @@ func _railgun(g: Ground, dt: float) -> void:
 	_rail_target = pool[rng.randi() % pool.size()]
 	rail_aim = _rail_target.pos
 	_emit("rail_charge", _rail_target, {"pos": g.pos})
+
+
+## 我方軍艦對空射擊
+func _ship_air(g: Ground, dt: float) -> void:
+	g.charge -= dt
+	if g.charge > 0.0:
+		return
+	g.charge = 1.0
+	var best: Fighter
+	var best_d := SAM_RANGE
+	for f in fighters:
+		if f.team == 1 and f.flying():
+			var d := f.pos.distance_to(g.pos)
+			if d < best_d:
+				best_d = d
+				best = f
+	if best == null:
+		return
+	g.charge = 11.0
+	var m := Missile.new()
+	_mid += 1
+	m.id = _mid
+	m.target = best
+	m.pos = g.pos + Vector3.UP * 25.0
+	m.prev_pos = m.pos
+	m.dir = m.pos.direction_to(best.pos)
+	m.speed = 380.0
+	missiles.append(m)
 
 
 ## 目標附近還活著的防空武器，攔下對地飛彈的機率
@@ -1017,7 +1117,7 @@ func _flak(g: Ground, dt: float) -> void:
 		b.damage = 4.0
 		_add_bullet(b)
 		g.burst += 1
-		g.cd = 0.09 if g.burst % 14 != 0 else 2.2
+		g.cd += 0.09 if g.burst % 14 != 0 else 2.2
 
 
 func _hit_ground(g: Ground, amount: float, by: Fighter) -> void:
@@ -1029,10 +1129,249 @@ func _hit_ground(g: Ground, amount: float, by: Fighter) -> void:
 	_emit("ground_down", by if by and by.flying() else null, {"ground": g, "pos": g.pos, "group": g.name})
 	if g.team == 0:
 		return
+	_reward({"BATTLESHIP": 80, "CARRIER": 60, "DESTROYER": 30, "AIRSHIP": 200}.get(g.kind, 8 if g.key else 3), g.pos)
 	if g.kind in ["RUNWAY", "CARRIER"] and squads.any(func(q: Squad) -> bool: return q.launch_at >= 0.0):
 		_emit("runway_down", null)
-	if base_left() == 0 and escaped == 0 and not mission.defend:
+	if base_left() == 0 and escaped == 0 and not mission.defend and mission.kind != Theater.Kind.PUSH:
+		_targets_down()
+
+
+## 擊落與摧毀都有獎金，戰後匯進國庫
+func _reward(amount: int, at: Vector3) -> void:
+	bounty += amount
+	_emit("reward", null, {"amount": amount, "pos": at})
+
+
+## 主要目標全毀：有些戰場還要等部隊進佔，敵人也會反撲
+func _targets_down() -> void:
+	if done or phase > 0:
+		return
+	if not Theater.occupied(mission.kind):
 		_finish()
+		return
+	phase = 1
+	_emit("phase", null, {"text": "目標摧毀，空降部隊進場佔領"})
+	_wave()
+	# 反撲：直升機和防空車從四周趕來
+	for d: Array in [["HELI", 700.0, -500.0], ["HELI", -700.0, -450.0], ["HELI", 0.0, -750.0], ["SPAA", 480.0, -420.0], ["SPAA", -520.0, 300.0]]:
+		_reinforce_ground(d[0], Vector3(d[1], 0, d[2]), 1)
+
+
+func _reinforce_ground(kind: String, off: Vector3, team: int) -> Ground:
+	var g := Ground.make(kind)
+	g.team = team
+	g.pos = _settle(g, Terrain.BASE + off)
+	g.home = g.pos
+	g.goal = g.pos
+	g.cd = rng.randf_range(2.0, 5.0)
+	g.shot_cd = rng.randf_range(1.0, 4.0)
+	grounds.append(g)
+	_emit("unit_spawn", null, {"ground": g})
+	return g
+
+
+## 一波六架運輸直升機飛向目標；到兩架就算佔領
+func _wave() -> void:
+	_waves += 1
+	for i in 6:
+		var g := _reinforce_ground("HELI", Vector3((i % 3 - 1) * 170.0, 0, 4600.0 + (i / 3) * 220.0), 0)
+		g.name = "空降部隊"
+		g.reach = 0.0
+		g.speed = 62.0
+		g.hp = 60.0
+		g.goal = Terrain.BASE + Vector3((i % 3 - 1) * 90.0, 0, 120.0)
+		g.moving = true
+		g.heading = Vector3.FORWARD
+
+
+func landing_party() -> Array:
+	return grounds.filter(func(g: Ground) -> bool: return g.team == 0 and g.kind == "HELI" and g.alive())
+
+
+func _update_occupy(dt: float) -> void:
+	if phase != 1:
+		return
+	var left := landing_party()
+	for g: Ground in left:            # 防空和敵機會攔截
+		for o in grounds:
+			if o.team == 1 and o.weapon == "AAA" and o.alive() and Vector2(o.pos.x - g.pos.x, o.pos.z - g.pos.z).length() < 1100.0:
+				g.hp -= dt * 3.0
+		for f in fighters:
+			if f.team == 1 and f.flying() and f.pos.distance_squared_to(g.pos) < 810000.0:
+				g.hp -= dt * 2.0
+		if g.hp <= 0.0:
+			_emit("ground_down", null, {"ground": g, "pos": g.pos, "group": g.name})
+	if arrived >= 2:
+		phase = 2
+		_finish()
+	elif left.filter(func(g: Ground) -> bool: return g.moving).is_empty():
+		_wave_t += dt
+		if _wave_t > 6.0:
+			_wave_t = 0.0
+			arrived = 0
+			_emit("phase", null, {"text": "空降部隊受阻，第 %d 波出發" % (_waves + 1)})
+			_wave()
+
+
+## 0~1 的推進進度，畫成進度條
+func progress() -> float:
+	if done:
+		return 1.0
+	if mission.defend:
+		return clampf(1.0 - float(base_left()) / base_total(), 0.0, 1.0) if base_total() > 0 else clampf(time / DEFEND_TIME, 0.0, 1.0)
+	if mission.kind == Theater.Kind.PUSH:
+		var best := 2550.0
+		for g in grounds:
+			if g.team == 0 and g.kind == "TANK" and g.alive():
+				best = minf(best, g.pos.z - Terrain.BASE.z)
+		return clampf((2550.0 - best) / 2900.0, 0.0, 1.0)
+	var hit := 1.0 - float(base_left()) / maxf(base_total(), 1.0)
+	if not Theater.occupied(mission.kind):
+		return hit
+	if phase == 0:
+		return hit * 0.65
+	var near := 4600.0
+	for g: Ground in landing_party():
+		near = minf(near, g.pos.z - Terrain.BASE.z)
+	return 0.65 + 0.35 * clampf(1.0 - near / 4600.0, 0.0, 1.0)
+
+
+## 進度條上的分段點
+func milestones() -> Array:
+	if mission.kind == Theater.Kind.PUSH:
+		return [[0.31, "第一線"], [0.59, "第二線"], [0.86, "核心"]]
+	return [[0.65, "進佔"]] if Theater.occupied(mission.kind) and not mission.defend else []
+
+
+## 地面推進：每突破一道防線就通報
+func _update_lines() -> void:
+	if mission.kind != Theater.Kind.PUSH or done or _tick % 20 != 0:
+		return
+	var counts := [0, 0, 0]
+	for g in grounds:
+		if g.team == 1 and g.key and g.alive():
+			var z := g.home.z - Terrain.BASE.z
+			counts[0 if z > 1300.0 else (1 if z > 400.0 else 2)] += 1
+	var left := 3
+	for c: int in counts:
+		if c > 0:
+			break
+		left -= 1
+	if left < _lines_left:
+		_lines_left = left
+		_emit("phase", null, {"text": ["核心陣地攻破，全線推進", "第二道防線突破，直逼核心陣地", "第一道防線突破，縱隊繼續前進"][left]})
+		if left == 1:                 # 敵人派預備隊反攻
+			for i in 3:
+				_reinforce_ground("HELI", Vector3((i - 1) * 420.0, 0, -500.0), 1)
+
+
+# ---------------------------------------------------------------- 突發狀況
+
+func _update_twist(dt: float) -> void:
+	jam_t -= dt
+	if not _told and time > 12.0:
+		_told = true
+		if not mission.intel.is_empty():
+			_emit("bad_intel", null)
+	if twisted or mission.twist == "" or time < _twist_at or done:
+		return
+	twisted = true
+	match mission.twist:
+		"ambush", "shadow":
+			for sq in squads:
+				if sq.hidden:
+					sq.hidden = false
+					var side := 1.0 if rng.randf() < 0.5 else -1.0
+					for f in sq.members:
+						f.fate = Fighter.Fate.FLYING
+						f.pos = Vector3(side * 6800.0, 2900.0 + f.slot * 60.0, (f.slot - 1.5) * 260.0)
+						f.prev_pos = f.pos
+						f.basis = Basis.looking_at(Vector3(-side, 0, 0))
+						f.track = f.fwd()
+						f.speed = 420.0
+		"flak":
+			for at: Vector3 in [Vector3(-560, 0, 560), Vector3(560, 0, 620), Vector3(0, 0, -640)]:
+				if Terrain.height(Terrain.BASE + at) > 5.0:
+					var g := _reinforce_ground("SPAA", at, 1)
+					g.name = "隱藏防空車"
+					g.weapon = "SAM"
+		"airship":
+			_enemy_airship()
+		"allies":
+			support += 2
+			for f in fighters:
+				if f.team == 0 and f.flying():
+					f.hp = minf(f.max_hp, f.hp + 40.0)
+					f.missiles = maxi(f.missiles, 4)
+		"jam":
+			jam_t = 40.0
+	_emit("twist", null, {"kind": mission.twist})
+
+
+func _enemy_airship() -> void:
+	var g := Ground.make("AIRSHIP")
+	g.name = "敵方空中戰艦"
+	g.hp = 420.0
+	g.pos = Terrain.BASE + Vector3(1600.0, 0, -3400.0)
+	g.pos.y = AIRSHIP_HEIGHT
+	g.home = g.pos
+	g.goal = Terrain.BASE + Vector3(700.0, 0, 1500.0)
+	g.heading = Vector3(g.goal.x - g.pos.x, 0, g.goal.z - g.pos.z).normalized()
+	g.moving = true
+	grounds.append(g)
+	_emit("unit_spawn", null, {"ground": g})
+
+
+# ---------------------------------------------------------------- 敵軍指揮官
+
+## 每幾秒重新分派一次：攔轟炸機、攔攻擊隊、圍攻落單的小隊、守基地、讓殘隊重整
+func _command_enemy(dt: float) -> void:
+	_plan_t -= dt
+	if _plan_t > 0.0 or is_duel:
+		return
+	_plan_t = 7.0
+	var free: Array[Squad] = []
+	for sq in squads:
+		if sq.team == 1 and sq.index < REGULAR and not sq.fighting().is_empty():
+			free.append(sq)
+	var fresh := free.filter(func(q: Squad) -> bool: return q.fighting().size() > 2 or free.size() == 1)
+	for sq in free:
+		if sq not in fresh:
+			_set_plan(sq, Squad.Plan.REGROUP)
+	var big: Ground
+	for g in grounds:
+		if g.team == 0 and g.alive() and (g.kind == "BOMBER" or g.kind == "AIRSHIP" and big == null):
+			big = g
+	if big and not fresh.is_empty() and (fresh.size() > 1 or big.kind == "BOMBER"):
+		_set_plan(fresh.pop_back(), Squad.Plan.BIG_GAME, null, big)
+	var strikers := striker_squad()
+	if strikers and not fresh.is_empty():
+		_set_plan(fresh.pop_front(), Squad.Plan.INTERCEPT, strikers)
+	if fresh.size() > 1 and not mission.defend:
+		_set_plan(fresh.pop_back(), Squad.Plan.GUARD)
+	var weak: Squad                   # 挑最弱的下手，不死的 ACE 放最後
+	for q in squads:
+		if q.team == 0 and q.index < REGULAR and q.leader():
+			if weak == null or _worth(q) < _worth(weak):
+				weak = q
+	for sq: Squad in fresh:
+		_set_plan(sq, Squad.Plan.HUNT if weak else Squad.Plan.FREE, weak)
+
+
+func _worth(q: Squad) -> float:
+	return (1000.0 if q.index == ACE_SQUAD else 0.0) + q.fighting().size() * 100.0
+
+
+func _set_plan(sq: Squad, plan: Squad.Plan, focus: Squad = null, mark: Ground = null) -> void:
+	var changed := sq.plan != plan or sq.focus != focus and plan == Squad.Plan.HUNT
+	sq.plan = plan
+	sq.focus = focus
+	sq.mark = mark
+	if changed:
+		for f in sq.members:
+			f.think = 0.0
+			f.target = null
+		_emit("enemy_plan", null, {"squad": sq, "plan": plan, "group": focus.name if focus else ""})
 
 
 ## 目標達成，全隊返航
@@ -1061,6 +1400,7 @@ func go_home() -> void:
 func _pick_ground(f: Fighter) -> Ground:
 	var best: Ground
 	var best_s := INF
+	var lead := 2550.0 - 2900.0 * progress() if mission.kind == Theater.Kind.PUSH else 0.0
 	for g in grounds:
 		if not g.alive() or g.team == 0:
 			continue
@@ -1073,6 +1413,8 @@ func _pick_ground(f: Fighter) -> Ground:
 			s += 700.0
 		elif not g.key:                # 防空砲會攔截飛彈，先清掉一部分
 			s += 100.0 if f.slot % 2 == 1 else 500.0
+		if mission.kind == Theater.Kind.PUSH:      # 先清掉擋在縱隊前面的防線
+			s += clampf(lead - (g.pos.z - Terrain.BASE.z), 0.0, 3000.0) * 0.8
 		if g.moving:                  # 先攔最接近目的地的
 			s += minf(Vector2(g.goal.x - g.pos.x, g.goal.z - g.pos.z).length() * 0.25, 1200.0)
 		for a in f.squad.members:
@@ -1098,6 +1440,10 @@ func step(dt: float) -> void:
 			_lead(sq, dt)
 	_update_base(dt)
 	_update_support(dt)
+	_update_occupy(dt)
+	_update_lines()
+	_update_twist(dt)
+	_command_enemy(dt)
 	for f in fighters:
 		f.prev_pos = f.pos
 		f.prev_basis = f.basis
@@ -1263,6 +1609,9 @@ func _pick_target(f: Fighter) -> Fighter:
 					s *= 1.35
 			if f.persona == "care" and e.target and e.target.threat == e:
 				s *= 0.5
+			if f.team == 1 and not f.npc:
+				if f.squad.focus and e.squad == f.squad.focus:
+					s *= 0.3       # 指揮官指定的對象
 			if f.team == 1:
 				if e.target == f and to.length() < 3500.0:
 					s *= 0.3       # 有人纏著我，沒空去管別人：這就是牽制
@@ -1343,6 +1692,12 @@ func _steer(f: Fighter, dt: float) -> void:
 				if flat < 750.0 or fw.angle_to(to) > 1.2 and flat < 1500.0:
 					f.egress_t = rng.randf_range(5.0, 7.0)
 					f.jink = f.basis.x * (1.0 if rng.randf() < 0.5 else -1.0)
+		_ when f.team == 1 and f.squad.plan == Squad.Plan.BIG_GAME and f.squad.mark and f.squad.mark.alive() and f.squad.mark.pos.distance_to(f.pos) > 700.0:
+			want = f.squad.mark.pos - f.pos          # 直撲轟炸機或空中戰艦
+		_ when f.team == 1 and f.squad.plan == Squad.Plan.REGROUP and f.threat == null and f.pos.distance_to(Terrain.BASE + Vector3.UP * 2600.0) > 1800.0:
+			want = Terrain.BASE + Vector3.UP * 2600.0 - f.pos
+		_ when f.team == 1 and f.squad.plan == Squad.Plan.GUARD and f.threat == null and Vector2(f.pos.x - Terrain.BASE.x, f.pos.z - Terrain.BASE.z).length() > 3400.0:
+			want = Terrain.BASE + Vector3.UP * 2000.0 - f.pos
 		_:
 			if f.target == null or not f.target.flying():
 				# 沒有目標：護航跟著攻擊隊，其他人在機場上空盤旋
@@ -1445,7 +1800,7 @@ func _steer(f: Fighter, dt: float) -> void:
 		return
 	var old_vel := f.vel()
 	var used := _rotate_to(f, want.normalized(), turn, dt, 0.04 if aiming else 0.1)
-	# 能量：推力 − 空氣阻力 − 轉彎誘導阻力 − 爬升
+	# 能量：推力 - 空氣阻力 - 轉彎誘導阻力 - 爬升
 	var accel := THRUST * maxf(throttle, 0.0) + 26.0 * minf(throttle, 0.0)
 	if f.agm > 0:
 		accel -= 5.0                      # 對地掛載很重，飛不快
@@ -2174,6 +2529,8 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 			_begin_move(by, Fighter.Move.BARREL)     # 勝利翻滾
 		_emit("kill" if by.kills == 1 else "kill_multi", by, {"target": t})
 		_rescue(t, by)
+	if t.team == 1:
+		_reward(4 if t.npc else (250 if t.drift else (40 if t.shadow else 12)), t.pos)
 	if t.npc:
 		return
 	if t.team == 0:
@@ -2255,7 +2612,7 @@ func _check_end() -> void:
 		else:
 			failure = "車隊逃脫"
 			result = Result.LOSE
-	elif mission.kind == Theater.Kind.MISSILE and time > ICBM_TIME:
+	elif mission.kind == Theater.Kind.MISSILE and time > ICBM_TIME and phase == 0:
 		for g in grounds:
 			if g.kind == "SILO" and g.alive():
 				_emit("icbm", null, {"pos": g.pos})

@@ -17,6 +17,7 @@ var radio: RadioDirector
 var view: BattleView
 var hud: Hud
 var sfx := Sfx.new()
+var music := Music.new()
 var battle_seed := -1          ## 測試時可指定
 var level := -1                ## 測試時可指定敵情強度 0~2
 var mission: Mission
@@ -37,10 +38,37 @@ var _cam_mode := 0             ## 換場後保留鏡頭模式
 func _ready() -> void:
 	get_tree().quit_on_go_back = false
 	add_child(sfx)
+	add_child(music)
+	_load_settings()
 	add_child(_ui)
 	_scout()
 	_new_battle()
 	_show_map(null)
+
+
+func _load_settings() -> void:
+	var c := ConfigFile.new()
+	if c.load(Music.SETTINGS) == OK:
+		Mission.crowd_setting = c.get_value("battle", "crowd", 12)
+
+
+func _next_crowd() -> void:
+	var at := Mission.CROWDS.find(Mission.crowd_setting)
+	Mission.crowd_setting = Mission.CROWDS[(at + 1) % Mission.CROWDS.size()]
+	var c := ConfigFile.new()
+	c.load(Music.SETTINGS)
+	c.set_value("battle", "crowd", Mission.crowd_setting)
+	c.save(Music.SETTINGS)
+
+
+## 地圖、一般空戰、強敵當前各一首
+func _pick_music(on_map: bool) -> void:
+	if on_map or _panel and not _paused:
+		music.want("map")
+		return
+	var danger := sim.airship(1) != null or sim.mission.defend and sim.front < 50.0 \
+		or sim.squads.any(func(q: Squad) -> bool: return q.team == 1 and not q.hidden and q.members[0].shadow > 0 and q.members[0].shadow < 100 and not q.active().is_empty())
+	music.want("peril" if danger else "battle")
 
 
 ## 取得一份新的敵情
@@ -53,8 +81,13 @@ func _scout() -> void:
 		mission.kind = Theater.kind(mission.place)
 		mission.base_name = Campaign.info(mission.place).name
 		mission.climate = Campaign.info(mission.place).climate
-		mission.allies = 8
-		mission.foes = 8
+		mission.allies = Mission.crowd_setting
+		mission.foes = Mission.crowd_setting
+		mission.fleet = 3
+		mission.tanks = 12
+		mission.crowd = Mission.crowd_setting
+		mission.surprise(rng, true)
+		mission.muddle(rng)
 		mission.airship = 1
 
 
@@ -86,7 +119,7 @@ func _new_battle() -> void:
 	hud.hide()
 	radio.line_started.connect(func(who: String, nick: String, persona: String, text: String, dur: float) -> void:
 		hud.say(who, nick, persona, text, dur)
-		sfx.speak("vet" if persona == "enemy" else persona, dur))      # 敵人借用低沉的那一種
+		sfx.radio(dur))
 	hud.order_given.connect(_on_order)
 	hud.support_requested.connect(func(kind: int) -> void:
 		if sim.call_support(kind):
@@ -104,6 +137,7 @@ func _exit_tree() -> void:
 func _process(real: float) -> void:
 	real = minf(real, 0.1)
 	var on_map := map != null and map.visible
+	_pick_music(on_map)
 	get_viewport().disable_3d = on_map          # 看地圖時不用畫 3D，省電
 	if on_map:
 		return
@@ -244,12 +278,12 @@ func _show_briefing() -> void:
 	_label(v, mission.help(), 20 if tight else 23, WARN_TEXT)
 	var tier: String = Mission.TIERS[mission.tier][0]
 	if mission.defend:
-		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住，防線歸零就失守" % [mission.foe, mission.cap, tier, mission.pilots(),
+		_label(v, "敵情　%s來犯 %d 隊　%s、%s飛行員　撐過 %d 秒或打到對方撤退就算守住，防線歸零就失守" % [mission.foe, mission.seen("cap"), tier, mission.pilots(),
 			BattleSim.DEFEND_TIME], 20 if tight else 24, Color(0.8, 0.88, 0.94))
 	else:
-		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.cap, mission.reserve, tier,
-			mission.pilots(), mission.sam, mission.aaa], 20 if tight else 24, Color(0.8, 0.88, 0.94))
-	if not mission.shadows.is_empty():
+		_label(v, "敵情　空中巡邏 %d 隊　待命增援 %d 隊　%s、%s飛行員　防空飛彈 %d 座　防空砲 %d 座" % [mission.seen("cap"), mission.seen("reserve"), tier,
+			mission.pilots(), mission.seen("sam"), mission.seen("aaa")], 20 if tight else 24, Color(0.8, 0.88, 0.94))
+	if mission.shadow_text() != "":
 		_label(v, "警告　確認 %s%s" % [mission.shadow_text(), "　SHADOW 22 實力僅次於燕子" if Mission.TOP_SHADOW in mission.shadows else ""], 25, Hud.FOE)
 	if not tight and mission.reserve > 0 and mission.kind not in [Theater.Kind.AIRFIELD, Theater.Kind.FLEET]:
 		_label(v, "敵方增援會從戰場外陸續趕到", 21, Color(1, 1, 1, 0.6))
@@ -290,6 +324,7 @@ func _show_briefing() -> void:
 		notes.append("空中戰艦蒼穹號 %d 級隨隊" % mission.airship)
 	if mission.awacs > 0:
 		notes.append("預警機天眼 %d 級" % mission.awacs)
+	notes.append("情報可信度 %d%%" % roundi(mission.trust() * 100.0))
 	notes.append("空中支援 %d 次" % mission.support)
 	if mission.allies + mission.foes > 0:
 		notes.append("正規戰機 我方 %d、敵方 %d" % [mission.allies, mission.foes])
@@ -338,6 +373,12 @@ func _show_pause() -> void:
 	_paused = true
 	_label(v, "暫停", 48)
 	_button(v, "繼續", _close_panel)
+	_button(v, "音樂：%s" % ("開" if Music.enabled else "關"), func() -> void:
+		music.toggle()
+		_show_pause(), false)
+	_button(v, "戰場規模：%s（下一場生效）" % Mission.CROWD_NAMES[Mission.CROWDS.find(Mission.crowd_setting)], func() -> void:
+		_next_crowd()
+		_show_pause(), false)
 	var mute := AudioServer.is_bus_mute(0)
 	_button(v, "開啟聲音" if mute else "關閉聲音", func() -> void:
 		AudioServer.set_bus_mute(0, not mute)
@@ -415,6 +456,7 @@ func _settle(won: bool) -> void:
 			else:
 				downed += 1
 	campaign.news.clear()
+	var foe: int = campaign.owner[campaign.threat.from] if mission.defend else campaign.owner[target]
 	campaign.wear(mission.place, regular, mission.tanks - sim.column_left() if mission.kind == Theater.Kind.PUSH else 0, won)
 	if mission.defend:
 		campaign.finish_defence(won, losses)
@@ -426,6 +468,7 @@ func _settle(won: bool) -> void:
 	for sq in sim.squads:
 		if sq.members[0].shadow and sq.members.all(func(f: Fighter) -> bool: return f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]):
 			campaign.shadow_down(sq.members[0].shadow)
+	campaign.spoils(sim.bounty, foe, downed, regular[1])
 	var ship := sim.airship()
 	if ship and not ship.alive():
 		campaign.airship_wrecked()
@@ -456,6 +499,8 @@ func _show_result() -> void:
 	var downed := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]).size()
 	_label(v, "擊落敵機 %d" % downed if mission.defend else "摧毀目標 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))
 	_label(v, "損失 %d 架（出擊前預估 %.0f 架）" % [lost, mission.predict_loss(roles)], 32, Hud.GOOD if lost == 0 else WARN_TEXT)
+	var shot := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]).size()
+	_label(v, "戰果獎金 +%d%s" % [sim.bounty, "　敵國損失 %d 架，補充會變慢" % shot if campaign and shot > 0 else ""], 26, Hud.GOOD)
 	var cols := _row(v)
 	cols.add_theme_constant_override("separation", 40)
 	for sq in sim.squads:

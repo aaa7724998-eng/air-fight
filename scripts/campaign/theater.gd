@@ -64,6 +64,11 @@ static func any_place(rng: RandomNumberGenerator) -> int:
 	return rng.randi() % PLACES.size()
 
 
+## 目標打掉之後，要不要派部隊進佔
+static func occupied(k: Kind) -> bool:
+	return k in [Kind.AIRFIELD, Kind.PORT, Kind.RAILGUN, Kind.MISSILE]
+
+
 ## 依戰鬥類型排出地面單位： [種類, 相對戰場中心的位置, 是否為任務目標, 陣營, 目的地（可省略）]
 static func layout(m: Mission) -> Array:
 	var out := []
@@ -81,35 +86,56 @@ static func layout(m: Mission) -> Array:
 			if m.tier > 0:
 				add.call("DESTROYER", -650.0, 1700.0)
 			add.call("HELI", 200.0, 600.0)
+			add.call("HELI", -260.0, 520.0)
+			add.call("CARGO", 60.0, 1300.0, true)
+			if m.tier > 1 or m.crowd > 12:
+				add.call("BATTLESHIP", 650.0, 2300.0, true)
+			for i in 6:
+				add.call("TRUCK", -300.0 + i * 95.0, 330.0)
 		Kind.FLEET:
 			add.call("CARRIER", 0.0, 0.0, true)
-			for p: Vector2 in [Vector2(-900, 500), Vector2(900, 500), Vector2(0, 1300)].slice(0, 2 + int(m.tier > 0)):
+			for p: Vector2 in [Vector2(-900, 500), Vector2(900, 500), Vector2(-500, -900), Vector2(600, -1000)].slice(0, 3 + int(m.tier > 0)):
 				add.call("DESTROYER", p.x, p.y, true)
-			add.call("CARGO", 500.0, -700.0)
+			add.call("BATTLESHIP", 0.0, 1300.0, true)
+			add.call("CARGO", 1300.0, -600.0)
+			add.call("CARGO", -1300.0, -500.0)
 			add.call("HELI", -300.0, 400.0)
 			add.call("HELI", 300.0, 500.0)
 		Kind.PUSH:
 			for i in m.tanks:
-				add.call("TANK", (i % 4 - 1.5) * 130.0, 2500.0 + (i / 4) * 130.0, false, 0, Vector2((i % 4 - 1.5) * 130.0, -200.0))
-			for i in 6:
-				add.call("TANK", (i - 2.5) * 190.0, 700.0 + (i % 2) * 220.0, true)
+				add.call("TANK", (i % 5 - 2) * 130.0, 2550.0 + (i / 5) * 120.0, false, 0, Vector2((i % 5 - 2) * 130.0, -350.0))
+			# 三道防線，由外到內；縱隊要一道一道突破
+			for i in 5:
+				add.call("TANK", (i - 2) * 230.0, 1650.0 + (i % 2) * 90.0, true)
+			for i in 4:
+				add.call("TANK", (i - 1.5) * 260.0, 850.0, true)
+			for x: float in [-420.0, 420.0]:
+				add.call("BUNKER", x, 780.0, true)
 			for x: float in [-420.0, 0.0, 420.0]:
-				add.call("BUNKER", x, 150.0, true)
-			add.call("SPAA", -300.0, 420.0)
-			add.call("SPAA", 340.0, 460.0)
-			for i in 2:
-				add.call("HELI", i * 700.0 - 350.0, 100.0)
+				add.call("BUNKER", x, 60.0, true)
+			for i in 3:
+				add.call("TANK", (i - 1) * 300.0, -120.0, true)
+			for p: Vector2 in [Vector2(-300, 1500), Vector2(340, 700), Vector2(-340, -60)]:
+				add.call("SPAA", p.x, p.y)
+			for i in 3:
+				add.call("HELI", i * 600.0 - 600.0, 300.0 + i * 350.0)
+			for i in 5:
+				add.call("TRUCK", -240.0 + i * 110.0, -330.0)
 		Kind.CONVOY:
 			for i in 8:
 				add.call("TRUCK", -2600.0 - i * 110.0, 0.0, true, 1, Vector2(3300.0, 0.0))
 			for i in 2:
 				add.call("SPAA", -2500.0 - i * 480.0, 45.0, false, 1, Vector2(3300.0, 45.0))
 			add.call("TANK", -2400.0, -45.0, false, 1, Vector2(3300.0, -45.0))
-			add.call("HELI", -2500.0, 200.0, false, 1, Vector2(3300.0, 200.0))
+			for i in 2:
+				add.call("HELI", -2500.0 - i * 400.0, 200.0 - i * 400.0, false, 1, Vector2(3300.0, 200.0 - i * 400.0))
+			add.call("TANK", -3300.0, 45.0, false, 1, Vector2(3300.0, 45.0))
 		Kind.RAILGUN:
 			add.call("RAILGUN", 0.0, 0.0, true)
 			add.call("POWER", -430.0, -160.0, true)
 			add.call("RADAR", 420.0, -200.0, true)
+			for i in 4:
+				add.call("TANK", -300.0 + i * 200.0, 480.0)
 			for i in 6:
 				add.call("DRONE", cos(TAU * i / 6.0) * 700.0, sin(TAU * i / 6.0) * 700.0)
 		Kind.MISSILE:
@@ -118,10 +144,15 @@ static func layout(m: Mission) -> Array:
 			add.call("RADAR", 0.0, -420.0)
 			add.call("BUNKER", 250.0, 380.0)
 			add.call("HELI", -200.0, 500.0)
+			for i in 5:
+				add.call("TRUCK", -260.0 + i * 120.0, 240.0)
+			for i in 3:
+				add.call("TANK", -300.0 + i * 300.0, 600.0)
 		Kind.LANDING:
-			for i in 8 - mini(m.fleet, 3):       # 近海的我方艦隊先擋掉幾艘
+			for i in 13 - mini(m.fleet, 3):       # 近海的我方艦隊先擋掉幾艘
 				add.call("LANDER", (i % 4 - 1.5) * 260.0, 4300.0 + (i / 4) * 420.0, true, 1, Vector2((i % 4 - 1.5) * 200.0, 600.0))
-			add.call("DESTROYER", 0.0, 4700.0)
+			add.call("DESTROYER", -700.0, 4900.0)
+			add.call("BATTLESHIP", 500.0, 5400.0)
 		Kind.ARMOR:
 			for i in 9:
 				add.call("TANK", (i % 3 - 1) * 160.0, 2700.0 + (i / 3) * 260.0, true, 1, Vector2((i % 3 - 1) * 160.0, 0.0))
@@ -135,7 +166,17 @@ static func layout(m: Mission) -> Array:
 			d[1] = Vector2(-d[1].y, d[1].x)
 			d[4] = Vector2(-d[4].y, d[4].x)
 	if m.defend:
+		# 守城的友軍：會跟來犯的部隊互相射擊
+		if m.kind in [Kind.ARMOR, Kind.LANDING]:
+			for i in 2 + mini(m.fortify, 4):
+				add.call("TANK", (i - 2.5) * 190.0, 330.0 if m.kind == Kind.LANDING else 260.0, false, 0)
 		return out
+	if m.kind == Kind.AIRFIELD:
+		for i in 4:
+			add.call("TANK", -300.0 + i * 200.0, 520.0)
+		for i in 4:
+			add.call("TRUCK", -180.0 + i * 120.0, 330.0)
+		add.call("HELI", 420.0, 520.0)
 	# 固定的防空陣地：艦隊靠軍艦自己防空，車隊有自走砲隨行
 	var sams := [Vector2(620, -330), Vector2(-700, 380), Vector2(80, -520)]
 	var guns := [Vector2(330, -220), Vector2(-250, 420), Vector2(600, 330)]

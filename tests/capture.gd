@@ -120,6 +120,7 @@ func _world() -> void:
 	for g: Ground in main.sim.grounds:
 		if g.key:
 			main.sim._hit_ground(g, 999.0, null)
+	main.sim._finish()
 	main.sim.go_home()
 	_skip(20.0)
 	main._end_t = 20.0

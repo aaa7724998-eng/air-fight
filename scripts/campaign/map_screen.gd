@@ -213,7 +213,7 @@ func _draw_over() -> void:
 				_text(at + Vector2((x - (kinds.size() - 1) * 0.5) * 32.0, 23), "%s%d" % [["陸", "海", "空"][k], n], 16, Color([Color("a8d08a"), Color("7fc4ff"), Color("ffffff")][k], (1.0 if n > 0 else 0.45) * (1.0 if dim else 0.3)))
 			var here := range(Campaign.UNITS).filter(func(q: int) -> bool: return campaign.hired[q] == 1 and campaign.bases[q] == i)
 			if not here.is_empty():
-				_text(at + Vector2(0, -30 if p.capital or p.landmark != "" else -16), "・".join(here.map(func(q: int) -> String: return _unit(q))), 14, GOLD)
+				_text(at + Vector2(0, -30 if p.capital or p.landmark != "" else -16), "、".join(here.map(func(q: int) -> String: return _unit(q))), 14, GOLD)
 		if campaign and campaign.siege[i] > 0:       # 推進進度條
 			var total := campaign.depth(i)
 			for k in total:
@@ -457,8 +457,10 @@ func _province(v: VBoxContainer) -> void:
 		_deploy(v)
 		return
 	var m := c.attack_mission(sel)
-	_label(v, "推進 %d/%d　下一階段：%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
-	if not m.shadows.is_empty():
+	_label(v, "推進 %d/%d　下一階段：%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], m.seen("cap") + m.seen("reserve"), Mission.TIERS[m.tier][0], m.pilots(), m.seen("sam"), m.seen("aaa")], 21)
+	if c.strain[c.owner[sel]] > 5.0:
+		_label(v, "%s空軍耗損嚴重，補充變慢 %d%%" % [who.short, roundi(c.weakness(c.owner[sel]) * 100.0)], 19, Hud.GOOD)
+	if m.shadow_text() != "":
 		_label(v, "確認 %s" % m.shadow_text(), 21, Hud.FOE)
 	if p.capital and p.nation == c.owner[sel]:
 		_label(v, "攻下首都，接壤的省份會軍心動搖，各讓出一個階段。", 19, GOLD)

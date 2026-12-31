@@ -23,15 +23,23 @@ var gears: Array = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]     ## 我方各小隊的機�
 var shadows: Array = []   ## 敵方前幾隊是 SHADOW：各隊的起始編號，例如 [22, 101]
 var allies := 0           ## 我方正規空軍架數
 var foes := 0             ## 敵方正規空軍架數
-var tanks := 8            ## 地面推進時我方戰車數
+var tanks := 10            ## 地面推進時我方戰車數
 var fortify := 0          ## 防守時當地陸軍，讓防線更耐打
 var fleet := 0            ## 附近的我方海軍，開戰前先砲擊沿海目標
+## 簡報上寫的數字，可能和實際不同；空白表示完全正確
+var intel := {}
+var twist := ""           ## 突發狀況：ambush 伏兵、shadow、flak 隱藏防空、airship 敵方戰艦、allies 友軍來援、jam 通訊干擾
+var crowd := 12           ## 正規空軍的上限，也決定地面部隊的規模
 var support := 2          ## 可以呼叫幾次空中支援
 var airship := 0          ## 空中戰艦等級，0 = 沒來
 var awacs := 0            ## 預警機等級，0 = 沒有
 var aces := 4             ## ACE 隊目前有幾個人
 
 
+## 戰場規模設定：正規空軍每邊最多幾架
+const CROWDS := [8, 12, 16]
+const CROWD_NAMES := ["普通", "大型", "超大型"]
+static var crowd_setting := 12
 const ACE_POWER := 450.0
 const TOP_SHADOW := 22
 
@@ -47,6 +55,42 @@ static func generate(rng: RandomNumberGenerator, level: int) -> Mission:
 	m.sam = [rng.randi() % 2, 1 + rng.randi() % 2, 2 + rng.randi() % 2][level]
 	m.aaa = [1, 2, 3][level]
 	return m
+
+
+## 情報的可信度；預警機能提高
+func trust() -> float:
+	return minf(0.62 + 0.12 * awacs, 0.95)
+
+
+## 決定簡報哪裡寫錯。實際的敵情不變，只有玩家看到的數字會錯
+func muddle(r: RandomNumberGenerator) -> void:
+	if r.randf() < trust():
+		return
+	for k: String in [["reserve"], ["sam", "aaa"], ["cap"], ["reserve", "sam"]][r.randi() % 4]:
+		var real: int = get(k)
+		intel[k] = maxi(1 if k == "cap" else 0, real + (-1 if real > 0 and r.randf() < 0.7 else 1))
+	if not shadows.is_empty() and r.randf() < 0.5:
+		intel["shadows"] = true          # 沒偵查到 SHADOW
+
+
+func seen(k: String) -> int:
+	return intel.get(k, get(k))
+
+
+## 抽突發狀況
+func surprise(r: RandomNumberGenerator, late: bool, shadow_foe := false) -> void:
+	if r.randf() > 0.7:
+		return
+	var pool := ["jam", "allies"]
+	if cap + reserve <= 3:
+		pool.append_array(["ambush", "ambush"])
+		if shadow_foe:
+			pool.append("shadow")
+	if not defend and kind not in [Theater.Kind.FLEET, Theater.Kind.CONVOY]:
+		pool.append_array(["flak", "flak"])
+	if late:
+		pool.append_array(["airship", "airship"])
+	twist = pool[r.randi() % pool.size()]
 
 
 func title() -> String:
@@ -103,6 +147,8 @@ static func shadow_gear(rank: float) -> float:
 
 ## 「SHADOW 22 編隊、SHADOW 101 編隊」
 func shadow_text() -> String:
+	if intel.has("shadows"):
+		return ""
 	return "、".join(shadows.map(func(n: int) -> String: return "SHADOW %d 編隊" % n))
 
 

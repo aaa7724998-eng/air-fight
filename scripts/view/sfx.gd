@@ -3,11 +3,9 @@ extends Node
 ## 全部音效都在啟動時用程式合成，不需要音檔。
 
 const RATE := 22050
-const VOICES := {"tower": 120.0, "vet": 95.0, "rookie": 185.0, "ace": 135.0, "care": 205.0}
 
 var _clips := {}
 var _pool: Array[AudioStreamPlayer] = []
-var _voice := AudioStreamPlayer.new()
 var _wind := AudioStreamPlayer.new()
 var _next := 0
 var _voice_left := 0.0
@@ -18,7 +16,6 @@ func _ready() -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_pool.append(p)
-	add_child(_voice)
 	add_child(_wind)
 	_clips.boom = _make(1.6, func(t: float, m: Array) -> float:
 		m[0] += (randf_range(-1, 1) - m[0]) * (0.05 + 0.4 * exp(-t * 9.0))
@@ -35,8 +32,12 @@ func _ready() -> void:
 		return sin(t * TAU * (740.0 if t < 0.07 else 1110.0)) * 0.35 * exp(-t * 8.0))
 	_clips.click = _make(0.13, func(t: float, _m: Array) -> float:
 		return randf_range(-1, 1) * 0.28 * exp(-t * 16.0))
-	for who: String in VOICES:
-		_clips["v_" + who] = _make_voice(VOICES[who])
+	_clips.key = _make(0.11, func(t: float, m: Array) -> float:          # 按下發話鍵：短促的喀一聲加提示音
+		m[0] += (randf_range(-1, 1) - m[0]) * 0.6
+		return m[0] * 0.5 * exp(-t * 70.0) + (sin(t * TAU * 1250.0) * 0.16 if t > 0.03 and t < 0.085 else 0.0))
+	_clips.unkey = _make(0.2, func(t: float, m: Array) -> float:         # 對方放開：一小段雜訊尾音
+		m[0] += (randf_range(-1, 1) - m[0]) * 0.75
+		return m[0] * 0.34 * (1.0 if t < 0.12 else exp(-(t - 0.12) * 60.0)))
 	var wind := _make(3.0, func(_t: float, m: Array) -> float:
 		m[0] += (randf_range(-1, 1) - m[0]) * 0.06
 		return m[0] * 0.9)
@@ -51,8 +52,7 @@ func _process(dt: float) -> void:
 	if _voice_left > 0.0:
 		_voice_left -= dt
 		if _voice_left <= 0.0:
-			_voice.stop()
-			play("click", -8.0)
+			play("unkey", -9.0)
 
 
 func play(clip: String, db := 0.0, pitch := 1.0) -> void:
@@ -70,14 +70,10 @@ func play_at(clip: String, at: Vector3, cam: Vector3, db := 0.0) -> void:
 		play(clip, db - 20.0 * log(1.0 + d / 260.0) / log(10.0), randf_range(0.9, 1.1))
 
 
-## 聽不清楚的無線電人聲：每位飛行員音高不同
-func speak(persona: String, duration: float) -> void:
-	play("click", -5.0)
-	_voice.stream = _clips["v_" + persona]
-	_voice.volume_db = -13.0
-	_voice.pitch_scale = randf_range(0.96, 1.04)
-	_voice.play(randf() * 1.2)
-	_voice_left = duration * 0.72
+## 無線電：開頭是按下發話鍵，講完是收訊結束的尾音，中間不出聲
+func radio(duration: float) -> void:
+	play("key", -7.0)
+	_voice_left = duration
 
 
 func _make(length: float, gen: Callable) -> AudioStreamWAV:
@@ -91,26 +87,4 @@ func _make(length: float, gen: Callable) -> AudioStreamWAV:
 	w.format = AudioStreamWAV.FORMAT_16_BITS
 	w.mix_rate = RATE
 	w.data = data
-	return w
-
-
-func _make_voice(f0: float) -> AudioStreamWAV:
-	var formants: Array[float] = [420.0, 700.0, 550.0, 860.0, 480.0]
-	var st := {"ph": 0.0, "a": 0.0, "b": 0.0, "syl": 0, "next": 0.0, "start": 0.0, "pitch": f0, "fm": 500.0}
-	var w := _make(4.2, func(t: float, _m: Array) -> float:
-		if t >= st.next:
-			st.start = t
-			st.next = t + randf_range(0.11, 0.24)
-			st.pitch = f0 * randf_range(0.88, 1.18)
-			st.fm = formants[randi() % 5]
-		var k: float = (t - st.start) / (st.next - st.start)
-		st.ph = fmod(st.ph + st.pitch / RATE, 1.0)
-		var src: float = (st.ph * 2.0 - 1.0) * sin(PI * k) + randf_range(-0.12, 0.12)
-		# 共振濾波器，再限制成無線電頻寬
-		var g: float = 2.0 * sin(PI * st.fm / RATE)
-		st.a += g * st.b
-		st.b += g * (src - st.a - 0.25 * st.b)
-		return clampf(st.b * 1.4, -0.6, 0.6) + randf_range(-0.03, 0.03))
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = int(4.2 * RATE)
 	return w

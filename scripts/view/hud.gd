@@ -27,6 +27,13 @@ var sel: Squad                 ## 目前要下令的小隊
 var duel := false              ## 一對一測試場：沒有任務按鈕和機場資訊
 var map_open := false          ## 玩家展開的戰術地圖
 var alpha := 0.0
+## 突發狀況的標題
+const TWISTS := {"ambush": ["伏兵！側翼出現一隊敵機", FOE], "shadow": ["SHADOW 突襲！", FOE], "flak": ["隱藏防空現身！", FOE],
+	"airship": ["敵方空中戰艦進入戰區！", FOE], "allies": ["友軍來援：補給飛彈，支援 +2", GOOD], "jam": ["通訊遭干擾，40 秒內無法呼叫支援", WARN]}
+var _gains: Array[Dictionary] = []      ## 飄起的獎金數字
+var _banner := ""
+var _banner_t := 0.0
+var _banner_c := Color.WHITE
 var toast := ""
 var _toast_t := 0.0
 var _font: Font
@@ -84,6 +91,10 @@ func handle(e: Dictionary) -> void:
 				_call(e.who, "飛彈被攔截", 1.6)
 		"driven_off": _call(e.who, "防空火網，拉開！", 1.8)
 		"bomber_down": show_toast("一架轟炸機被擊落！")
+		"reward": _gains.append({"text": "+%d" % e.amount, "pos": e.pos, "t": 1.8})
+		"phase": show_banner(e.text, GOOD)
+		"bad_intel": show_banner("簡報有誤！實際敵情和情報不符", FOE)
+		"twist": show_banner(TWISTS[e.kind][0], TWISTS[e.kind][1])
 		"tired": show_toast("SHADOW 22 露出破綻！")
 		"clash": _call(e.who, "被逼退", 2.2)
 
@@ -91,6 +102,13 @@ func handle(e: Dictionary) -> void:
 func _call(f: Fighter, text: String, life: float) -> void:
 	_calls = _calls.filter(func(c: Dictionary) -> bool: return c.who != f)
 	_calls.append({"who": f, "text": text, "t": life})
+
+
+## 戰局轉折用的大字，停留較久
+func show_banner(text: String, c: Color) -> void:
+	_banner = text
+	_banner_c = c
+	_banner_t = 4.0
 
 
 func show_toast(text: String) -> void:
@@ -104,6 +122,10 @@ func tick(real: float, a: float) -> void:
 	if _t > 4.0:                   # 剛進場時載入造成的停頓不算
 		_fps_low = minf(_fps_low, Engine.get_frames_per_second())
 	_toast_t -= real
+	_banner_t -= real
+	for g in _gains:
+		g.t -= real
+	_gains = _gains.filter(func(g: Dictionary) -> bool: return g.t > 0.0)
 	_line_t -= real
 	for c in _calls:
 		c.t -= real
@@ -139,7 +161,7 @@ func _layout() -> void:
 	_rows.clear()
 	var rows: Array[int] = [0, 0]
 	for q in sim.squads:
-		if q.index >= BattleSim.REGULAR:
+		if q.index >= BattleSim.REGULAR or q.hidden:
 			continue
 		var x := m.x if q.team == 0 else size.x - m.y - 4 * (CELL.x + 4) + 4
 		var y := (18.0 if q.team == 0 else 96.0) + rows[q.team] * 94.0
@@ -372,6 +394,12 @@ func _draw_markers() -> void:
 				if call.who == f:
 					var y := 80.0 if f == subject else s + 34.0
 					_text(p + Vector2(-100, y), call.text, 26 if f == subject else 21, Color(WARN, minf(1.0, call.t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 200)
+	for g in _gains:
+		var at: Vector3 = g.pos
+		if not view.cam.is_position_behind(at):
+			var p := view.cam.unproject_position(at)
+			if screen.has_point(p):
+				_text(p + Vector2(-50, -30.0 * (1.8 - g.t)), g.text, 24, Color(1.0, 0.85, 0.35, minf(1.0, g.t)), HORIZONTAL_ALIGNMENT_CENTER, 100)
 	for b: Ground in sim.bombers():       # 轟炸機：顯示耐久，提醒要護送
 		if not view.cam.is_position_behind(b.pos):
 			var p := view.cam.unproject_position(b.pos)
@@ -391,7 +419,7 @@ func _draw_markers() -> void:
 			_text(p + Vector2(-90, -40), "蒼穹號 %d%%" % ceili(100.0 * ship.hp / full), 18, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 180)
 	var named: Array[Vector2] = []       # 已經標了名稱的位置，太近就不再標，免得疊成一團
 	for g in sim.grounds:
-		if not g.alive() or g.kind in ["AIRSHIP", "BOMBER"] or view.cam.is_position_behind(g.pos):
+		if not g.alive() or (g.team == 0 and g.kind in ["AIRSHIP", "BOMBER"]) or view.cam.is_position_behind(g.pos):
 			continue
 		var p := view.cam.unproject_position(g.pos)
 		if screen.has_point(p):
@@ -574,7 +602,7 @@ func _short(f: Fighter) -> Array:
 func _order_text(q: Squad) -> String:
 	if q.team == 1:
 		if q.launch_at < 0.0 or not sim.runway_ok():
-			return ""
+			return "" if q.fighting().is_empty() else Squad.PLAN_NAMES[q.plan] + (q.focus.name if q.plan == Squad.Plan.HUNT and q.focus else "")
 		return "%d 秒後起飛" % maxi(0, ceili(q.launch_at - sim.time))
 	return "" if q.leader() == null else ["自由交戰", "牽制敵機", "對地攻擊", "護航", "撤退中"][q.order]
 
@@ -657,6 +685,8 @@ func _draw_detail() -> void:
 
 func _progress() -> String:
 	var total := sim.base_total()
+	if sim.phase == 1:
+		return "掩護空降部隊　%d 架在途中，抵達 2 架就佔領" % sim.landing_party().filter(func(g: Ground) -> bool: return g.moving).size()
 	if sim.done:
 		return "返航中" if sim.homebound else "目標達成！可以按「返航」，或繼續打空戰"
 	var text := "%s　已摧毀 %d/%d" % [sim.mission.word(), total - sim.base_left() - sim.escaped, total]
@@ -670,6 +700,25 @@ func _progress() -> String:
 	return text
 
 
+## 戰線進度條：目前推進到哪、下一個關卡在哪；右邊是累積獎金
+func _draw_progress() -> void:
+	var w := 380.0
+	var r := Rect2(size.x * 0.5 - w * 0.5, 94, w, 9)
+	var k := sim.progress()
+	draw_rect(r.grow(2.0), Color(0, 0.02, 0.05, 0.6))
+	draw_rect(Rect2(r.position, Vector2(w * k, 9)), GOOD if sim.done else ALLY)
+	for m: Array in sim.milestones():
+		var x := r.position.x + w * float(m[0])
+		var reached := k >= float(m[0]) - 0.005
+		draw_rect(Rect2(x - 1.5, r.position.y - 4, 3, 17), Color.WHITE if reached else Color(1, 1, 1, 0.5))
+		_text(Vector2(x - 50, r.position.y + 29), m[1], 15, Color(1, 1, 1, 0.95 if reached else 0.55), HORIZONTAL_ALIGNMENT_CENTER, 100)
+	_text(Vector2(r.end.x + 12, r.position.y + 11), "獎金 %d" % sim.bounty, 17, Color(1.0, 0.85, 0.35))
+	if _banner_t > 0.0:
+		var a := minf(1.0, _banner_t)
+		draw_rect(Rect2(size.x * 0.5 - 330, 134, 660, 46), Color(0, 0.03, 0.06, 0.55 * a))
+		_text(Vector2(size.x * 0.5 - 330, 167), _banner, 28, Color(_banner_c, a), HORIZONTAL_ALIGNMENT_CENTER, 660)
+
+
 func _draw_top() -> void:
 	var left := maxi(0, ceili(BattleSim.AFTER_TIME - sim.done_t if sim.done else sim.time_limit() - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
@@ -681,6 +730,8 @@ func _draw_top() -> void:
 			"　%s %d" % [sim.mission.word(), sim.base_left()] if sim.base_total() > 0 else ""], 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	elif not duel:
 		_text(Vector2(size.x * 0.5 - 300, 80), "%s　%s" % [sim.mission.base_name, _progress()], 23, WARN if not sim.done else GOOD, HORIZONTAL_ALIGNMENT_CENTER, 600)
+	if not duel:
+		_draw_progress()
 	_box(_pause, PANEL, Color(1, 1, 1, 0.2))
 	for i in 2:
 		draw_rect(Rect2(_pause.position + Vector2(25 + i * 14, 19), Vector2(8, 26)), Color.WHITE)

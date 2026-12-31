@@ -69,6 +69,7 @@ var bases: Array[int] = [0, 0, 0, 0, 0, 0, 0]     ## 各精英小隊駐紮的省
 var moved: Array[int] = [0, 0, 0, 0, 0, 0, 0]     ## 上次移防是第幾週，一週一次
 var airship := 0                ## 空中戰艦等級
 var airship_back := 0           ## 修好的週數
+var strain: Array[float] = []   ## 各國的空軍耗損，越高補充越慢，每週慢慢恢復
 var awacs := 0                  ## 預警機等級
 var wins := 0                   ## 進攻和防守打贏的場數
 var lost: Array[int] = [0, 0, 0, 0, 0, 0, 0]          ## 各小隊還沒補的飛機
@@ -95,6 +96,7 @@ static func start(player: int, game_seed: int = -1) -> Campaign:
 			c.garrison[i] = 2
 	for n in NATIONS:
 		c.pool.append(0.0)
+		c.strain.append(0.0)
 	c._muster()
 	c.shadows.assign(SHADOWS)
 	c.news = ["%s宣布動員，世界大戰開始。" % NATIONS[player].name]
@@ -401,13 +403,15 @@ func attack_mission(i: int) -> Mission:
 		m.sam = mini(3, m.sam + 1)
 	m.shadows = _shadows_at(i, garrison[i])
 	m.stage = progress(i, nation)
-	m.allies = mini(8, 2 * support_from(Force.AIR, i))
-	m.foes = mini(8, 2 * forces[Force.AIR][i])
-	m.tanks = clampi(3 + support_from(Force.LAND, i), 4, 10)
+	var most := Mission.crowd_setting
+	m.allies = clampi(4 + 2 * support_from(Force.AIR, i), 4, most)      # 盟軍至少會派一個分隊
+	m.foes = clampi(4 + 2 * forces[Force.AIR][i], 4, most)
+	m.tanks = clampi(8 + support_from(Force.LAND, i), 8, 15)
 	m.fleet = support_from(Force.SEA, i) if coastal(i) else 0
 	var field := Theater.stage(i, m.stage, depth(i))
 	m.style = field[0]
 	m.kind = field[1]
+	_fog(m, i, owner[i])
 	return m
 
 
@@ -429,19 +433,46 @@ func defend_mission() -> Mission:
 	m.sam = 0
 	m.aaa = 0
 	m.shadows = _shadows_at(threat.from, m.cap, true)
-	m.allies = mini(8, 2 * forces[Force.AIR][threat.to])
-	m.foes = mini(8, 2 * forces[Force.AIR][threat.from])
+	m.allies = clampi(4 + 2 * forces[Force.AIR][threat.to], 4, Mission.crowd_setting)
+	m.foes = clampi(4 + 2 * forces[Force.AIR][threat.from], 4, Mission.crowd_setting)
 	m.fortify = forces[Force.LAND][threat.to]
 	m.fleet = forces[Force.SEA][threat.to]
 	m.kind = Theater.defence(threat.to, turn)
 	if m.has_targets():               # 地面部隊來犯時，空中掩護少一隊
 		m.cap = maxi(1, m.cap - 1)
+	_fog(m, threat.to, owner[threat.from])
 	return m
+
+
+## 簡報誤差與突發狀況；同一週同一地點固定，反覆打開簡報不會變
+func _fog(m: Mission, i: int, foe: int) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([i, turn, 53])
+	m.crowd = Mission.crowd_setting
+	m.surprise(r, turn > 10 or info(i).capital, foe == shadow_nation() and not shadows.is_empty())
+	m.muddle(r)
+
+
+## 戰果：獎金進國庫，被打掉的飛機讓對方國力受損
+func spoils(money: int, foe: int, elites: int, regulars: int) -> void:
+	funds += money
+	if money > 0:
+		news.append("戰果獎金 +%d。" % money)
+	var hurt := elites + regulars * 0.3
+	if foe < 0 or hurt < 1.0:
+		return
+	strain[foe] += hurt
+	news.append("%s損失 %d 架戰機，補充變慢%s。" % [NATIONS[foe].short, elites + regulars, "，士氣崩潰" if strain[foe] > 25.0 else ("，飛行員短缺" if strain[foe] > 12.0 else "")])
+
+
+## 損耗越重，補充越慢、替補的飛行員越嫩
+func weakness(n: int) -> float:
+	return clampf(strain[n] / 30.0, 0.0, 0.75)
 
 
 ## 戰爭越久，各國飛行員越老練
 func _skill(n: int) -> float:
-	return minf(NATIONS[n].skill + turn * 0.0012, 0.72)
+	return minf(NATIONS[n].skill + turn * 0.0012, 0.72) - 0.1 * weakness(n)
 
 
 # ---------------------------------------------------------------- 玩家行動
@@ -512,11 +543,11 @@ func upgrade(squad: int) -> bool:
 ## 進攻結束。downed = 擊落的敵機數
 func finish_attack(i: int, won: bool, downed: int, losses: Array) -> void:
 	_take_losses(losses)
+	garrison[i] = maxi(1, garrison[i] - downed / 6)      # 打掉的飛機不會馬上補回來
 	if won:
 		_advance(i, nation, true)
 		_win()
 	else:
-		garrison[i] = maxi(1, garrison[i] - downed / 4)
 		news.append("進攻%s失敗。" % info(i).name)
 
 
@@ -578,14 +609,15 @@ func end_turn() -> void:
 # ---------------------------------------------------------------- 其他國家
 
 func _reinforce(n: int) -> void:
-	if rng.randf() < 0.5:             # 正規軍也慢慢補到前線
+	strain[n] = maxf(0.0, strain[n] * 0.9 - 0.2)
+	if rng.randf() < 0.5 * (1.0 - weakness(n)):             # 正規軍也慢慢補到前線
 		var front := provinces(n).filter(is_border)
 		if not front.is_empty():
 			var at: int = front[rng.randi() % front.size()]
 			var kind := rng.randi() % 3
 			if kind != Force.SEA or coastal(at):
 				forces[kind][at] = mini(FORCE_MAX - 1, forces[kind][at] + 1)
-	pool[n] += income(n) / 6.0 * REINFORCE
+	pool[n] += income(n) / 6.0 * REINFORCE * (1.0 - weakness(n))
 	while pool[n] >= 1.0:
 		pool[n] -= 1.0
 		var spots := provinces(n).filter(func(i: int) -> bool: return garrison[i] < (4 if info(i).capital or turn > 12 else 3) and is_border(i))
@@ -661,7 +693,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "forces": forces, "reserve": reserve, "shifts": shifts, "bases": bases, "moved": moved, "awacs": awacs, "airship": airship, "airship_back": airship_back, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "forces": forces, "reserve": reserve, "shifts": shifts, "bases": bases, "moved": moved, "awacs": awacs, "strain": strain, "airship": airship, "airship_back": airship_back, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
 			"pool": pool, "siege": siege, "siege_by": siege_by, "siege_at": siege_at, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
@@ -718,6 +750,8 @@ static func load_save() -> Campaign:
 	c.airship = int(d.get("airship", 0))
 	c.airship_back = int(d.get("airship_back", 0))
 	c.awacs = int(d.get("awacs", 0))
+	for n in NATIONS.size():
+		c.strain.append(float(d.strain[n]) if d.has("strain") else 0.0)
 	c._muster()
 	if d.has("forces"):
 		for kind in 3:
