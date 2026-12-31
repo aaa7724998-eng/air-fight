@@ -1,47 +1,77 @@
 class_name Hud
 extends Control
-## 戰鬥介面：全部自繪，觸控區用矩形判定。
+## 戰鬥介面，全部自繪。
+## 為了容納更多飛機：每個小隊只佔一列四格，細節只顯示「目前鏡頭主角」，
+## 位置資訊交給雷達；下指令時雷達展開成戰術地圖來選目標。
 
 signal order_given(order: int, target: Fighter)
 signal follow_requested(f: Fighter)
+signal mode_changed(mode: int)
 signal pause_requested
 
 const ALLY := Color("7fd4ff")
 const FOE := Color("ff6b5a")
 const WARN := Color("ffc44d")
+const GOOD := Color("66e08a")
 const PANEL := Color(0.02, 0.06, 0.1, 0.62)
 const NAMES := ["集火", "掩護", "脫離"]
-const HINTS := ["選一架敵機，全隊優先攻擊", "選一位隊友，最近的兩人會去救", "選一位隊友，讓他活著離開戰場"]
+const HINTS := ["集火：選一架敵機", "掩護：選一位隊友，最近兩人會去救", "脫離：選一位隊友，讓他活著離開"]
+const CELL := Vector2(66, 62)
+const RADAR_R := 104.0
+const RADAR_RANGE := 5200.0
 
 var sim: BattleSim
 var view: BattleView
 var pending := -1              ## 正在選目標的指令，-1 = 無
-var alpha := 0.0               ## 模擬內插
+var map_open := false          ## 玩家自己展開的地圖（不放慢時間）
+var alpha := 0.0
 var toast := ""
 var _toast_t := 0.0
 var _font: Font
 var _log: Array[Dictionary] = []
+var _calls: Array[Dictionary] = []   ## 飛機旁的 FOX 2 / GUNS 字樣
 var _line_t := 0.0
 var _t := 0.0
-var _cards := {}               ## Fighter -> Rect2
+var _cells := {}               ## Fighter -> Rect2
 var _btns: Array[Rect2] = []
 var _pause := Rect2()
+var _mode := Rect2()
 var _auto := Rect2()
+var _detail := Rect2()
+var _radar := Vector2.ZERO
+var _map := Rect2()
+var _map_mid := Vector2.ZERO    ## 戰術地圖中心（世界 xz）
+var _map_half := 3000.0         ## 戰術地圖半寬（公尺），自動縮放到交戰範圍
+var _press := Vector2.ZERO
+var _dragging := false
+var _moved := false
 
 
 func setup(battle: BattleSim, v: BattleView) -> void:
 	sim = battle
 	view = v
-	_font = ThemeDB.get_project_theme().default_font if ThemeDB.get_project_theme() and ThemeDB.get_project_theme().default_font else load("res://assets/fonts/NotoSansTC-subset.ttf")
+	_font = load("res://assets/fonts/NotoSansTC-subset.ttf")
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
 
 
-func say(who: String, persona: String, text: String, duration: float) -> void:
-	_log.append({"who": who, "persona": persona, "text": text})
+func say(who: String, nick: String, persona: String, text: String, duration: float) -> void:
+	_log.append({"who": who if nick == "" else "%s %s" % [who, nick], "persona": persona, "text": text})
 	if _log.size() > 3:
 		_log.pop_front()
 	_line_t = duration + 1.5
+
+
+func handle(e: Dictionary) -> void:
+	match e.type:
+		"launch": _call(e.who, "FOX 2", 1.6)
+		"guns": _call(e.who, "GUNS", 1.0)
+		"kill", "kill_multi": _call(e.who, "SPLASH", 2.0)
+
+
+func _call(f: Fighter, text: String, life: float) -> void:
+	_calls = _calls.filter(func(c: Dictionary) -> bool: return c.who != f)
+	_calls.append({"who": f, "text": text, "t": life})
 
 
 func show_toast(text: String) -> void:
@@ -54,9 +84,13 @@ func tick(real: float, a: float) -> void:
 	_t += real
 	_toast_t -= real
 	_line_t -= real
+	for c in _calls:
+		c.t -= real
+	_calls = _calls.filter(func(c: Dictionary) -> bool: return c.t > 0.0)
 	if pending >= 0 and sim.cp < 1.0:
 		pending = -1
 	_layout()
+	_fit_map(1.0 - exp(-6.0 * real) if big_map() else 1.0)
 	queue_redraw()
 
 
@@ -75,64 +109,130 @@ static func safe_margins(c: Control) -> Vector2:
 
 func _layout() -> void:
 	var m := safe_margins(self)
-	_cards.clear()
+	_cells.clear()
+	var rows := 0
 	for f in sim.fighters:
-		if f.team == 0:
-			_cards[f] = Rect2(m.x, 96 + f.id * 104, 262, 94)
-		else:
-			_cards[f] = Rect2(size.x - m.y - 218, 96 + (f.id - 4) * 82, 218, 74)
+		rows = maxi(rows, f.flight + 1)
+		var x := m.x if f.team == 0 else size.x - m.y - 4 * (CELL.x + 4) + 4
+		var y := (18.0 if f.team == 0 else 96.0) + f.flight * 94.0
+		_cells[f] = Rect2(Vector2(x + f.slot * (CELL.x + 4), y + 26.0), CELL)
+	_detail = Rect2(m.x, 24.0 + rows * 94.0, 276, 92)
 	_btns.clear()
 	for i in 3:
 		_btns.append(Rect2(size.x - m.y - (3 - i) * 138 + 10, size.y - 128, 128, 108))
 	_pause = Rect2(size.x - m.y - 72, 16, 72, 64)
-	_auto = Rect2(m.x, size.y - 92, 170, 64)
+	_mode = Rect2(_pause.position.x - 166, 16, 156, 64)
+	_auto = Rect2(_mode.position.x - 146, 16, 136, 64)
+	_radar = Vector2(m.x + RADAR_R, size.y - RADAR_R - 16.0)
+	var side := size.y - 196.0
+	_map = Rect2(size.x * 0.5 - side * 0.5, 92, side, side)
+
+
+func _fit_map(k: float) -> void:
+	var box := Rect2()
+	var first := true
+	for f in sim.fighters:
+		if f.flying():
+			var p := Vector2(f.pos.x, f.pos.z)
+			box = Rect2(p, Vector2.ZERO) if first else box.expand(p)
+			first = false
+	_map_mid = _map_mid.lerp(box.get_center(), k)
+	_map_half = lerpf(_map_half, maxf(1300.0, maxf(box.size.x, box.size.y) * 0.5 * 1.25), k)
+
+
+func big_map() -> bool:
+	return pending >= 0 or map_open
 
 
 func _gui_input(ev: InputEvent) -> void:
-	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
 		accept_event()
-		_tap(ev.position)
+		if ev.pressed:
+			_moved = false
+			_press = ev.position
+			_dragging = not _tap_ui(ev.position)
+		elif _dragging:
+			_dragging = false
+			if not _moved:
+				_tap_world(ev.position)
+	elif ev is InputEventMouseMotion and _dragging:
+		if ev.position.distance_to(_press) > 16.0:
+			_moved = true
+		if _moved and not big_map():
+			view.rig.drag(ev.relative)
 
 
-func _tap(p: Vector2) -> void:
+## 點到固定介面就處理並回傳 true
+func _tap_ui(p: Vector2) -> bool:
 	if _pause.has_point(p):
 		pause_requested.emit()
-		return
+		return true
+	if _mode.has_point(p):
+		mode_changed.emit((view.rig.mode + 1) % 3)
+		return true
+	if view.rig.follow and _auto.has_point(p):
+		follow_requested.emit(null)
+		return true
 	for i in 3:
 		if _btns[i].has_point(p):
+			map_open = false
 			if pending == i:
 				pending = -1
 			elif sim.cp < 1.0:
 				show_toast("指揮點不足")
 			else:
 				pending = i
-			return
-	if _auto.has_point(p) and view.follow:
-		follow_requested.emit(null)
-		return
-	var hit: Fighter
-	for f: Fighter in _cards:
-		if _cards[f].has_point(p):
-			hit = f
-	if hit == null:   # 也可以直接點畫面上的飛機
-		var best := 80.0
-		for f in sim.fighters:
-			if f.flying() and not view.cam.is_position_behind(f.pos):
-				var d := view.cam.unproject_position(view.pose(f, alpha)).distance_to(p)
-				if d < best and (pending < 0 or _valid(f)):
-					best = d
-					hit = f
-	if pending >= 0:
-		if hit and _valid(hit):
-			var o := pending
-			pending = -1
-			order_given.emit(o, hit)
-		elif hit:
-			show_toast("這個指令不能用在%s" % hit.callsign)
+			return true
+	for f: Fighter in _cells:
+		if _cells[f].grow(2).has_point(p):
+			_pick(f)
+			return true
+	if big_map():
+		if _map.has_point(p):
+			var best := 60.0
+			var hit: Fighter
+			for f in sim.fighters:
+				if f.flying() and (pending < 0 or _valid(f)):
+					var d := _map_point(f.pos).distance_to(p)
+					if d < best:
+						best = d
+						hit = f
+			if hit:
+				_pick(hit)
 		else:
 			pending = -1
-	elif hit and hit.team == 0 and hit.flying():
-		follow_requested.emit(null if view.follow == hit else hit)
+			map_open = false
+		return true
+	if p.distance_to(_radar) < RADAR_R:
+		map_open = true
+		return true
+	return false
+
+
+func _tap_world(p: Vector2) -> void:
+	var best := 80.0
+	var hit: Fighter
+	for f in sim.fighters:
+		if f.flying() and f.team == 0 and not view.cam.is_position_behind(f.pos):
+			var d := view.cam.unproject_position(view.pose(f, alpha)).distance_to(p)
+			if d < best:
+				best = d
+				hit = f
+	if hit:
+		_pick(hit)
+
+
+func _pick(f: Fighter) -> void:
+	if pending >= 0:
+		if _valid(f):
+			var o := pending
+			pending = -1
+			order_given.emit(o, f)
+		else:
+			show_toast("%s不能用在%s" % [NAMES[pending], f.callsign])
+	elif f.team == 0 and f.flying():
+		map_open = false
+		follow_requested.emit(null if view.rig.follow == f else f)
 
 
 func _valid(f: Fighter) -> bool:
@@ -154,14 +254,15 @@ func _box(r: Rect2, fill: Color, edge: Color, w := 2.0) -> void:
 func _draw() -> void:
 	if sim == null or _btns.is_empty():
 		return
-	_draw_markers()
-	if pending >= 0:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.08, 0.14, 0.32))
-	for f: Fighter in _cards:
-		if f.team == 0:
-			_ally_card(f, _cards[f])
-		else:
-			_foe_card(f, _cards[f])
+	if not big_map():
+		_draw_markers()
+		_draw_flight_data()
+		_draw_radar()
+	else:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.05, 0.1, 0.45))
+		_draw_map()
+	_draw_strips()
+	_draw_detail()
 	_draw_top()
 	_draw_buttons()
 	_draw_radio()
@@ -169,6 +270,7 @@ func _draw() -> void:
 
 func _draw_markers() -> void:
 	var screen := Rect2(Vector2.ZERO, size).grow(-30)
+	var subject := view.rig.subject
 	for f in sim.fighters:
 		if not f.flying():
 			continue
@@ -176,46 +278,222 @@ func _draw_markers() -> void:
 		if f == sim.focus:
 			c = WARN
 		var pos := view.pose(f, alpha)
-		var behind := view.cam.is_position_behind(pos)
+		if view.cam.is_position_behind(pos):
+			continue
 		var p := view.cam.unproject_position(pos)
+		if not screen.has_point(p):
+			continue
 		var dist := view.cam.global_position.distance_to(pos)
-		if behind or not screen.has_point(p):
-			if f.team == 0 and f != sim.ward:
-				continue
-			# 畫面外的敵機用箭頭指示
-			var local := view.cam.global_transform.affine_inverse() * pos
-			var dir := Vector2(local.x, -local.y).normalized()
-			var half := Vector2(size.x * 0.27, size.y * 0.3)
-			var tip := Vector2(size.x * 0.5, size.y * 0.42) + dir * half
-			var n := dir.orthogonal()
-			draw_colored_polygon([tip + dir * 14, tip - dir * 8 + n * 10, tip - dir * 8 - n * 10], Color(c, 0.75))
-			continue
-		if f == view.subject and f.team == 0:
-			continue
-		var s := clampf(9000.0 / dist, 13.0, 44.0)
-		if f.team == 1:
-			draw_rect(Rect2(p - Vector2.ONE * s, Vector2.ONE * s * 2), c, false, 2.0)
-			if view.subject and view.subject.target == f and view.subject.lock > 0.3:
-				var k := clampf(view.subject.lock / 1.8, 0.0, 1.0)
-				draw_arc(p, s + 24.0 * (1.0 - k) + 6.0, _t * 3.0, _t * 3.0 + TAU * k, 24, WARN, 3.0)
-		else:
-			draw_polyline([p + Vector2(-s * 0.6, -s), p + Vector2(0, -s * 0.5), p + Vector2(s * 0.6, -s)], c, 2.0)
-		if _valid(f):
-			draw_arc(p, s + 16 + sin(_t * 8.0) * 4.0, 0, TAU, 32, Color.WHITE, 3.0)
-		_text(p + Vector2(-90, -s - 10), f.callsign.right(1) if f.team == 1 else f.callsign, 22, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
+		var s := clampf(9000.0 / dist, 11.0, 44.0)
+		if f != subject:
+			if f.team == 1:
+				draw_rect(Rect2(p - Vector2.ONE * s, Vector2.ONE * s * 2), c, false, 2.0)
+				if subject.target == f:
+					_text(p + Vector2(s + 8, 8), "%.1f" % (subject.pos.distance_to(pos) / 1000.0), 19, Color(c, 0.9))
+					if subject.lock > 0.3:
+						var k := clampf(subject.lock / 1.8, 0.0, 1.0)
+						draw_arc(p, s + 24.0 * (1.0 - k) + 6.0, _t * 3.0, _t * 3.0 + TAU * k, 24, WARN, 3.0)
+			else:
+				draw_polyline([p + Vector2(-s * 0.6, -s), p + Vector2(0, -s * 0.5), p + Vector2(s * 0.6, -s)], c, 2.0)
+			# 遠處只留重要目標的名字，避免疊成一團
+			if dist < 2200.0 or subject.target == f or subject.threat == f or f == sim.focus:
+				_text(p + Vector2(-90, -s - 10), f.callsign, 19, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
+		if f.team == 0:
+			for call in _calls:
+				if call.who == f:
+					var y := 80.0 if f == subject else s + 34.0
+					_text(p + Vector2(-100, y), call.text, 26 if f == subject else 21, Color(WARN, minf(1.0, call.t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 200)
 	for m in sim.missiles:
 		if m.target and m.target.team == 0 and not view.cam.is_position_behind(m.pos):
-			var p := view.cam.unproject_position(m.prev_pos.lerp(m.pos, alpha))
+			var p := view.cam.unproject_position(view.missile_pos(m, alpha))
 			draw_colored_polygon([p + Vector2(0, -9), p + Vector2(9, 0), p + Vector2(0, 9), p + Vector2(-9, 0)], FOE)
 
 
-func _status(f: Fighter) -> Array:
+## 主角的速度與高度，箭頭表示能量正在增加或消耗
+func _draw_flight_data() -> void:
+	var f := view.rig.subject
+	if not f.flying():
+		return
+	var y := size.y * 0.45
+	for side in 2:
+		var x := size.x * 0.5 + (-330.0 if side == 0 else 210.0)
+		var rate := f.accel if side == 0 else f.vel().y
+		var lim := 8.0 if side == 0 else 25.0
+		var c := Color(0.75, 1.0, 0.8, 0.95)
+		if side == 0 and f.speed < BattleSim.LOW_ENERGY:
+			c = FOE if fmod(_t, 0.4) < 0.25 else Color(FOE, 0.5)
+		_text(Vector2(x, y - 26), "SPEED" if side == 0 else "ALT", 17, Color(c, 0.75), HORIZONTAL_ALIGNMENT_CENTER, 120)
+		_text(Vector2(x, y + 4), str(int(f.speed * 3.6) if side == 0 else int(f.pos.y)), 28, c, HORIZONTAL_ALIGNMENT_CENTER, 120)
+		if absf(rate) > lim:
+			var up := -1.0 if rate > 0.0 else 1.0
+			var o := Vector2(x + 60, y + 22)
+			var n := 1 + int(absf(rate) > lim * 3.5)
+			for i in n:
+				var q := o + Vector2(0, up * i * 9.0)
+				draw_colored_polygon([q + Vector2(0, up * 8), q + Vector2(-9, 0), q + Vector2(9, 0)], c)
+
+
+# ---------------------------------------------------------------- 雷達與戰術地圖
+
+func _arrow(p: Vector2, dir: Vector2, s: float, c: Color) -> void:
+	var n := dir.orthogonal()
+	draw_colored_polygon([p + dir * s, p - dir * s * 0.7 + n * s * 0.65, p - dir * s * 0.3, p - dir * s * 0.7 - n * s * 0.65], c)
+
+
+func _draw_radar() -> void:
+	# 上方 = 鏡頭朝向，畫面左邊的敵機在雷達上也在左邊
+	var z := view.cam.global_basis.z
+	var rot := Transform2D(-atan2(-z.x, z.z), Vector2.ZERO)
+	var k := RADAR_R / RADAR_RANGE
+	var centre := Vector2(view.rig.subject.pos.x, view.rig.subject.pos.z)
+	draw_circle(_radar, RADAR_R, Color(0.01, 0.07, 0.1, 0.7))
+	var disc := PackedVector2Array()
+	for i in 40:
+		disc.append(_radar + Vector2.from_angle(TAU * i / 40.0) * RADAR_R)
+	for coast in Terrain.coasts():
+		var poly := PackedVector2Array()
+		for v in coast:
+			poly.append(_radar + rot * ((v - centre) * k))
+		for piece in Geometry2D.intersect_polygons(poly, disc):
+			if not Geometry2D.triangulate_polygon(piece).is_empty():
+				draw_colored_polygon(piece, Color(0.25, 0.42, 0.35, 0.55))
+	# 鏡頭視野
+	var half := deg_to_rad(view.cam.fov) * 0.8
+	draw_colored_polygon([_radar, _radar + Vector2(-sin(half), -cos(half)) * RADAR_R * 0.98, _radar + Vector2(0, -RADAR_R * 0.98),
+		_radar + Vector2(sin(half), -cos(half)) * RADAR_R * 0.98], Color(1, 1, 1, 0.07))
+	draw_arc(_radar, RADAR_R * 0.5, 0, TAU, 32, Color(1, 1, 1, 0.13), 1.0)
+	draw_arc(_radar, RADAR_R, 0, TAU, 48, Color(1, 1, 1, 0.4), 2.0)
+	for m in sim.missiles:
+		var d := rot * ((Vector2(m.pos.x, m.pos.z) - centre) * k)
+		if d.length() < RADAR_R:
+			var v := (rot * Vector2(m.dir.x, m.dir.z)).normalized()
+			draw_line(_radar + d - v * 7.0, _radar + d, WARN if m.owner.team == 0 else Color.WHITE, 2.0)
+	for f in sim.fighters:
+		if not f.flying():
+			continue
+		var d := rot * ((Vector2(f.pos.x, f.pos.z) - centre) * k)
+		var edge := d.length() > RADAR_R - 7.0
+		if edge:
+			d = d.normalized() * (RADAR_R - 7.0)
+		var c := Color.WHITE if f == view.rig.subject else (ALLY if f.team == 0 else (WARN if f == sim.focus else FOE))
+		var dir := (rot * Vector2(f.fwd().x, f.fwd().z)).normalized()
+		_arrow(_radar + d, dir, 6.0 if edge else 9.0, Color(c, 0.6 if edge else 1.0))
+
+
+func _map_point(p: Vector3) -> Vector2:
+	var k := _map.size.x * 0.5 / _map_half
+	return (_map.get_center() + (Vector2(p.x, p.z) - _map_mid) * k).clamp(_map.position + Vector2.ONE * 12, _map.end - Vector2.ONE * 12)
+
+
+func _draw_map() -> void:
+	_box(_map, Color(0.01, 0.08, 0.12, 0.88), Color(1, 1, 1, 0.4))
+	var k := _map.size.x * 0.5 / _map_half
+	var frame := PackedVector2Array([_map.position, Vector2(_map.end.x, _map.position.y), _map.end, Vector2(_map.position.x, _map.end.y)])
+	for coast in Terrain.coasts():
+		var poly := PackedVector2Array()
+		for v in coast:
+			poly.append(_map.get_center() + (v - _map_mid) * k)
+		for piece in Geometry2D.intersect_polygons(poly, frame):
+			if not Geometry2D.triangulate_polygon(piece).is_empty():
+				draw_colored_polygon(piece, Color(0.2, 0.36, 0.3, 0.7))
+	# 1 公里格線
+	for i in range(ceili((_map_mid.x - _map_half) / 1000.0), floori((_map_mid.x + _map_half) / 1000.0) + 1):
+		var x := _map.get_center().x + (i * 1000.0 - _map_mid.x) * k
+		draw_line(Vector2(x, _map.position.y), Vector2(x, _map.end.y), Color(1, 1, 1, 0.08))
+	for i in range(ceili((_map_mid.y - _map_half) / 1000.0), floori((_map_mid.y + _map_half) / 1000.0) + 1):
+		var y := _map.get_center().y + (i * 1000.0 - _map_mid.y) * k
+		draw_line(Vector2(_map.position.x, y), Vector2(_map.end.x, y), Color(1, 1, 1, 0.08))
+	# 誰在追誰：先畫線，圖示蓋在上面
+	for f in sim.fighters:
+		if f.flying() and f.target and f.target.flying() and f.state != Fighter.State.RETREAT:
+			draw_dashed_line(_map_point(f.pos), _map_point(f.target.pos), Color(ALLY if f.team == 0 else FOE, 0.38), 1.5, 7.0)
+	for m in sim.missiles:
+		var p := _map_point(m.pos)
+		draw_line(p - Vector2(m.dir.x, m.dir.z) * 12.0, p, WARN, 3.0)
+	for f in sim.fighters:
+		if not f.flying():
+			continue
+		var p := _map_point(f.pos)
+		var on := pending < 0 or _valid(f)
+		var c := ALLY if f.team == 0 else (WARN if f == sim.focus else FOE)
+		_arrow(p, Vector2(f.fwd().x, f.fwd().z).normalized(), 13.0, Color(c, 1.0 if on else 0.35))
+		if _valid(f):
+			draw_arc(p, 21 + sin(_t * 8.0) * 3.0, 0, TAU, 28, Color.WHITE, 2.5)
+		if on:
+			var danger := f.team == 0 and f.in_danger()
+			_text(p + Vector2(18, -10), f.callsign, 19, FOE if danger else Color.WHITE)
+			draw_rect(Rect2(p + Vector2(18, -5), Vector2(54, 5)), Color(1, 1, 1, 0.2))
+			draw_rect(Rect2(p + Vector2(18, -5), Vector2(54 * f.hp / f.max_hp, 5)), _hp_color(f))
+
+
+# ---------------------------------------------------------------- 編隊列
+
+func _hp_color(f: Fighter) -> Color:
+	var k := f.hp / f.max_hp
+	return GOOD if k > 0.6 else (WARN if k > 0.35 else FOE)
+
+
+## 一格能放下的兩個字狀態
+func _short(f: Fighter) -> Array:
 	match f.fate:
-		Fighter.Fate.KIA: return ["陣亡", Color(0.6, 0.6, 0.62)]
-		Fighter.Fate.EJECTED: return ["已跳傘", Color(0.75, 0.75, 0.78)]
-		Fighter.Fate.WITHDRAWN: return ["已脫離", Color(0.6, 0.85, 0.7)]
+		Fighter.Fate.KIA: return ["陣亡" if f.team == 0 else "擊落", Color(0.6, 0.6, 0.62)]
+		Fighter.Fate.EJECTED: return ["跳傘" if f.team == 0 else "擊落", Color(0.7, 0.7, 0.72)]
+		Fighter.Fate.WITHDRAWN: return ["離場", Color(0.6, 0.85, 0.7)]
+	if f == sim.focus:
+		return ["集火", WARN]
 	if f.state == Fighter.State.RETREAT:
-		return ["脫離中", Color(0.6, 0.95, 0.7)]
+		return ["脫離", GOOD]
+	if f.state == Fighter.State.EVADE:
+		return ["飛彈", FOE]
+	if f.state == Fighter.State.PANIC:
+		return ["恐慌", WARN]
+	if f.threat:
+		return ["被咬", FOE]
+	if f.firing:
+		return ["機砲", WARN]
+	if f.ward:
+		return ["掩護", ALLY]
+	if f.extend_t > 0.0:
+		return ["補速", Color(0.75, 0.85, 0.95)]
+	return ["交戰", Color(0.75, 0.85, 0.95)]
+
+
+func _draw_strips() -> void:
+	for f: Fighter in _cells:
+		var r: Rect2 = _cells[f]
+		if f.slot == 0:
+			var up := 0
+			for a in sim.fighters:
+				up += int(a.team == f.team and a.flight == f.flight and a.flying())
+			_text(r.position + Vector2(2, -7), "%s　%d/4" % [f.callsign.left(-1), up], 20, ALLY if f.team == 0 else FOE)
+		var alive := f.flying()
+		var on := alive and (pending < 0 or _valid(f))
+		var fill := PANEL
+		if alive and f.team == 0 and f.in_danger():
+			fill = PANEL.lerp(Color(0.7, 0.08, 0.05, 0.8), 0.5 + 0.5 * sin(_t * 9.0))
+		var edge := Color(1, 1, 1, 0.14)
+		if _valid(f):
+			edge = Color.WHITE.lerp(WARN, 0.5 + 0.5 * sin(_t * 8.0))
+		elif f == view.rig.subject or f == sim.focus:
+			edge = Color.WHITE if f.team == 0 else WARN
+		_box(r, fill, edge, 3.0 if edge.a > 0.5 else 2.0)
+		var dim := 1.0 if on else 0.4
+		var num: Color = BattleView.ACCENTS[f.slot] if f.team == 0 else FOE
+		_text(r.position + Vector2(6, 25), str(f.slot + 1), 24, Color(num, dim))
+		var st := _short(f)
+		_text(r.position + Vector2(18, 24), st[0], 18, Color(st[1], maxf(dim, 0.6)), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 23)
+		if alive:
+			draw_rect(Rect2(r.position + Vector2(6, 35), Vector2(r.size.x - 12, 7)), Color(1, 1, 1, 0.14))
+			draw_rect(Rect2(r.position + Vector2(6, 35), Vector2((r.size.x - 12) * f.hp / f.max_hp, 7)), _hp_color(f))
+			for i in 4:
+				draw_rect(Rect2(r.position + Vector2(6 + i * 14, 48), Vector2(11, 6)), Color(1, 1, 1, 0.8 if i < f.missiles else 0.12))
+
+
+func _status(f: Fighter) -> Array:
+	if not f.flying():
+		return _short(f)
+	if f.state == Fighter.State.RETREAT:
+		return ["脫離中", GOOD]
 	if f.state == Fighter.State.EVADE:
 		return ["飛彈來襲！", FOE]
 	if f.state == Fighter.State.PANIC:
@@ -224,75 +502,46 @@ func _status(f: Fighter) -> Array:
 		return ["被%s咬住" % f.threat.callsign, FOE]
 	if f.ward:
 		return ["掩護%s" % f.ward.callsign, ALLY]
-	if f.target:
-		return ["追擊%s" % f.target.callsign, Color(0.85, 0.92, 1.0)]
-	return ["巡航", Color.WHITE]
+	if f.extend_t > 0.0:
+		return ["拉開補速度", Color(0.85, 0.92, 1.0)]
+	return ["追擊%s" % f.target.callsign if f.target else "巡航", Color(0.85, 0.92, 1.0)]
 
 
-func _edge(f: Fighter) -> Color:
-	if _valid(f):
-		return Color.WHITE.lerp(WARN, 0.5 + 0.5 * sin(_t * 8.0))
-	return Color(1, 1, 1, 0.14)
-
-
-func _hp_bar(r: Rect2, f: Fighter) -> void:
-	var k := f.hp / f.max_hp
-	draw_rect(r, Color(1, 1, 1, 0.14))
-	var c := Color("66e08a") if k > 0.6 else (WARN if k > 0.35 else FOE)
-	draw_rect(Rect2(r.position, Vector2(r.size.x * k, r.size.y)), c)
-
-
-func _ally_card(f: Fighter, r: Rect2) -> void:
-	var alive := f.flying()
-	var fill := PANEL
-	if alive and f.in_danger():
-		fill = PANEL.lerp(Color(0.6, 0.08, 0.05, 0.7), 0.5 + 0.5 * sin(_t * 9.0))
-	var dim := 1.0 if alive and (pending < 0 or _valid(f)) else 0.45
-	_box(r, fill, _edge(f), 4.0 if _valid(f) else 2.0)
-	var accent: Color = BattleView.ACCENTS[f.id]
-	draw_rect(Rect2(r.position, Vector2(7, r.size.y)), Color(accent, dim))
-	_text(r.position + Vector2(20, 32), f.callsign, 27, Color(1, 1, 1, dim))
-	_text(r.position + Vector2(82, 30), f.tag, 19, Color(accent, dim))
-	if f.kills > 0:
-		_text(r.position + Vector2(150, 30), "擊落 %d" % f.kills, 20, Color(WARN, dim), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 162)
+## 只顯示鏡頭主角的細節
+func _draw_detail() -> void:
+	var f := view.rig.subject
+	var r := _detail
+	draw_rect(r, PANEL)
+	var accent: Color = BattleView.ACCENTS[f.slot]
+	draw_rect(Rect2(r.position, Vector2(6, r.size.y)), accent)
+	_text(r.position + Vector2(18, 29), "%s %s" % [f.callsign, f.nick], 25, Color.WHITE)
+	_text(r.position + Vector2(170, 28), f.tag, 18, accent, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 182)
 	var st := _status(f)
-	_text(r.position + Vector2(20, 60), st[0], 21, Color(st[1], maxf(dim, 0.7)))
-	if alive:
-		_hp_bar(Rect2(r.position + Vector2(20, 74), Vector2(r.size.x - 100, 9)), f)
-		for i in 4:
-			draw_rect(Rect2(r.position + Vector2(r.size.x - 66 + i * 14, 68), Vector2(7, 16)), Color(1, 1, 1, 0.85 if i < f.missiles else 0.15))
-	if view.follow == f:
-		draw_colored_polygon([r.position + Vector2(r.size.x + 6, 36), r.position + Vector2(r.size.x + 20, 47), r.position + Vector2(r.size.x + 6, 58)], Color.WHITE)
-
-
-func _foe_card(f: Fighter, r: Rect2) -> void:
-	var alive := f.flying()
-	var dim := 1.0 if alive and (pending < 0 or _valid(f)) else 0.4
-	_box(r, PANEL, WARN if f == sim.focus else _edge(f), 4.0 if _valid(f) or f == sim.focus else 2.0)
-	_text(r.position + Vector2(14, 30), f.callsign, 23, Color(FOE, dim))
-	if not alive:
-		_text(r.position + Vector2(90, 30), "擊落", 20, Color(1, 1, 1, 0.5), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 104)
-		return
-	if f == sim.focus:
-		_text(r.position + Vector2(90, 30), "集火 %d" % ceili(sim.focus_t), 20, WARN, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 104)
-	elif f.target:
-		_text(r.position + Vector2(90, 30), "→%s" % f.target.callsign, 20, Color(1, 1, 1, 0.75 * dim), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 104)
-	_hp_bar(Rect2(r.position + Vector2(14, 48), Vector2(r.size.x - 28, 9)), f)
+	_text(r.position + Vector2(18, 56), st[0], 20, st[1])
+	if f.kills > 0:
+		_text(r.position + Vector2(150, 56), "擊落 %d" % f.kills, 19, WARN, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 162)
+	if f.flying():
+		var gun := WARN if f.firing else Color(1, 1, 1, 0.65)
+		_text(r.position + Vector2(18, 82), "飛彈 %d　機砲 ∞" % f.missiles, 18, gun if f.firing or f.missiles == 0 else Color(1, 1, 1, 0.65))
+		if view.rig.in_cockpit():
+			_text(r.position + Vector2(150, 82), "看%s" % view.rig.gazing_at, 18, Color(0.75, 1.0, 0.8), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 162)
 
 
 func _draw_top() -> void:
 	var left := maxi(0, ceili(BattleSim.TIME_LIMIT - sim.time))
 	_text(Vector2(size.x * 0.5 - 100, 44), "%d:%02d" % [left / 60, left % 60], 32, WARN if left < 30 else Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 200)
-	if pending >= 0:
-		_text(Vector2(size.x * 0.5 - 300, 90), HINTS[pending], 26, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
-	elif _toast_t > 0.0:
-		_text(Vector2(size.x * 0.5 - 300, 90), toast, 26, Color(WARN, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
+	if _toast_t > 0.0:
+		_text(Vector2(size.x * 0.5 - 300, 82), toast, 25, Color(FOE, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 600)
+	elif pending >= 0:
+		_text(Vector2(size.x * 0.5 - 300, 82), HINTS[pending], 25, WARN, HORIZONTAL_ALIGNMENT_CENTER, 600)
 	_box(_pause, PANEL, Color(1, 1, 1, 0.2))
 	for i in 2:
 		draw_rect(Rect2(_pause.position + Vector2(25 + i * 14, 19), Vector2(8, 26)), Color.WHITE)
-	if view.follow:
-		_box(_auto, PANEL, Color(1, 1, 1, 0.3))
-		_text(_auto.position + Vector2(0, 41), "自動運鏡", 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, _auto.size.x)
+	_box(_mode, PANEL, Color(1, 1, 1, 0.2))
+	_text(_mode.position + Vector2(0, 41), "視角 %s" % CameraRig.MODE_NAMES[view.rig.mode], 23, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, _mode.size.x)
+	if view.rig.follow:
+		_box(_auto, PANEL, WARN)
+		_text(_auto.position + Vector2(0, 41), "取消鎖定", 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, _auto.size.x)
 
 
 func _draw_buttons() -> void:
@@ -303,7 +552,6 @@ func _draw_buttons() -> void:
 		var fill := Color(0.95, 0.7, 0.2, 0.9) if on else (Color(0.05, 0.2, 0.32, 0.85) if ready else PANEL)
 		_box(r, fill, Color(1, 1, 1, 0.55 if ready else 0.15), 3.0)
 		_text(r.position + Vector2(0, 65), "取消" if on else NAMES[i], 34, Color(1, 1, 1, 1.0 if ready else 0.4), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
-	# 指揮點
 	var o := Vector2(_btns[0].position.x, _btns[0].position.y - 26)
 	_text(o + Vector2(0, 11), "指揮點", 21, Color(1, 1, 1, 0.85))
 	for i in 3:
@@ -324,20 +572,22 @@ static func persona_color(p: String) -> Color:
 func _draw_radio() -> void:
 	if _log.is_empty() or _line_t <= -2.0:
 		return
-	var m := safe_margins(self)
-	var x := m.x + 280.0
+	var x := _radar.x + RADAR_R + 24.0
 	var w := _btns[0].position.x - x - 24.0
 	var y := size.y - 34.0
 	var fade := clampf((_line_t + 2.0) / 1.0, 0.0, 1.0)
 	for i in range(_log.size() - 1, -1, -1):
+		if big_map() and i < _log.size() - 1:
+			break
 		var l := _log[i]
 		var now := i == _log.size() - 1
 		var sz := 29 if now else 21
 		var a := fade * (1.0 if now else 0.72)
-		var tw := _font.get_string_size("%s　%s" % [l.who, l.text], HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+		var line := "%s　%s" % [l.who, l.text]
+		var tw := _font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 		if tw > w:
 			sz = int(sz * w / tw)
-		var full := _font.get_string_size("%s　%s" % [l.who, l.text], HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+		var full := _font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 		var name_w := _font.get_string_size(l.who + "　", HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 		var px := x + (w - full) * 0.5
 		if now:

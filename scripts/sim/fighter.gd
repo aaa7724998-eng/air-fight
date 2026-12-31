@@ -7,7 +7,10 @@ enum Fate { FLYING, WITHDRAWN, EJECTED, KIA }
 
 var id := 0
 var team := 0            ## 0 = 我方, 1 = 敵方
-var callsign := ""
+var flight := 0          ## 第幾個小隊
+var slot := 0            ## 小隊內 0~3，對應 1~4 號機
+var callsign := ""       ## 小隊呼號加編號，例如「蒼鷺2」
+var nick := ""           ## 綽號，隊友私下用
 var persona := ""        ## 對應無線電台詞的個性
 var tag := ""
 
@@ -27,7 +30,9 @@ var fate := Fate.FLYING
 
 var pos := Vector3.ZERO
 var basis := Basis.IDENTITY
-var speed := 230.0
+var speed := 380.0
+var accel := 0.0         ## 目前加減速，給介面顯示能量趨勢
+var throttle := 1.0
 var prev_pos := Vector3.ZERO
 var prev_basis := Basis.IDENTITY
 
@@ -45,6 +50,8 @@ var jink_t := 0.0
 var jink := Vector3.ZERO
 var panic_t := 0.0
 var defend_t := 0.0
+var extend_t := 0.0      ## 放掉急轉、補回速度的剩餘時間
+var burst_t := 0.0
 var firing := false
 
 var kills := 0

@@ -1,6 +1,7 @@
 extends SceneTree
 ## 用真實輸入事件操作遊戲並截圖： godot -s tests/capture.gd -- <輸出資料夾> <種子> <情境>
-## 情境： orders = 下三種指令；full = 快轉打完整場到結算再重來
+## 情境： orders = 下三種指令；full = 快轉打完整場到結算再重來；
+##       cams = 每種鏡位與座艙轉頭；crowd = 每方三個小隊，檢查介面擠不擠
 
 var main: Node3D
 var out := ""
@@ -11,6 +12,7 @@ func _initialize() -> void:
 	seed(int(a[1]))
 	main = load("res://main.tscn").instantiate()
 	main.battle_seed = int(a[1])
+	main.flights = 3 if a[2] == "crowd" else 1
 	root.add_child(main)
 	_run(a[2])
 
@@ -46,6 +48,7 @@ func _skip(secs: float) -> void:
 			main.radio.handle(e)
 			if e.type != "flare":
 				main.view.handle(e)
+				main.hud.handle(e)
 		if i % 4 == 0:
 			main.radio.update(4.0 / 60.0)
 			main.view.render(4.0 / 60.0, 4.0 / 60.0, 1.0)
@@ -86,10 +89,10 @@ func _run(scenario: String) -> void:
 		await _frames(8)
 		_check(main._scale < 0.5, "選目標時慢動作")
 		await _shot("3_focus_pick")
-		await _tap(main.hud._cards[main.sim.fighters[0]].get_center())
+		await _tap(main.hud._cells[main.sim.fighters[0]].get_center())
 		_check(main.hud.pending == 0, "集火不能點隊友")
 		var foe: Fighter = main.sim.team_flying(1)[0]
-		await _tap(main.hud._cards[foe].get_center())
+		await _tap(main.hud._cells[foe].get_center())
 		await _frames(3)
 		_check(main.sim.focus == foe, "集火成立")
 		for i in 3:
@@ -97,12 +100,12 @@ func _run(scenario: String) -> void:
 			await _frames(3)
 			await _shot("4_fight_%d" % i)
 		var pal: Fighter = main.sim.team_flying(0)[0]
-		await _tap(main.hud._cards[pal].get_center())
+		await _tap(main.hud._cells[pal].get_center())
 		await _frames(2)
-		_check(main.view.follow == pal, "點隊友跟拍")
+		_check(main.view.rig.follow == pal, "點隊友跟拍")
 		main.sim.cp = 3.0
 		await _tap(main.hud._btns[2].get_center())
-		await _tap(main.hud._cards[pal].get_center())
+		await _tap(main.hud._cells[pal].get_center())
 		_check(pal.state == Fighter.State.RETREAT, "脫離成立")
 		await _frames(3)
 		await _shot("5_retreat")
@@ -116,12 +119,85 @@ func _run(scenario: String) -> void:
 		await _press("繼續")
 		await _frames(3)
 		_check(main.sim.time > t, "繼續後恢復")
+	elif scenario == "cams":
+		_skip(2.0)
+		var rig: CameraRig = main.view.rig
+		var seen := {}
+		for i in 260:              # 導播自己選鏡位，每種各拍一張
+			_skip(0.5)
+			if not seen.has(rig.shot) and rig._shot_t > 0.8:
+				seen[rig.shot] = true
+				await _frames(2)
+				await _shot("cam_" + CameraRig.Shot.keys()[rig.shot].to_lower())
+			if seen.size() >= 6 or main.sim.result != BattleSim.Result.ONGOING:
+				break
+		print("導播用過的鏡位 ", seen.keys().map(func(k: int) -> String: return CameraRig.Shot.keys()[k]))
+		_check(seen.size() >= 4, "導播會換鏡位")
+		main._restart()
+		main.view.rig.set_mode(CameraRig.Mode.CHASE)
+		var got := {}
+		for i in 900:              # 用機砲追尾、跟拍飛彈、側拍各拍一張
+			_skip(0.1)
+			rig = main.view.rig
+			if main.sim.result != BattleSim.Result.ONGOING or got.size() == 3:
+				break
+			if not got.has("guns") and rig.subject.firing and rig.subject.burst_t > 0.45 and rig.subject.target.pos.distance_to(rig.subject.pos) < 800.0:
+				got["guns"] = true
+				for k in 3:
+					await _frames(1)
+					await _shot("guns_%d" % k)
+				rig.set_mode(CameraRig.Mode.DIRECTOR)
+			if got.has("guns") and not got.has("missile") and rig.shot != CameraRig.Shot.MISSILE:
+				for m: Missile in main.sim.missiles:
+					if m.owner.team == 0 and m.target and m.life > 7.0:
+						rig._missile = m
+						rig._begin(CameraRig.Shot.MISSILE)
+						break
+			for s: Array in [["missile", CameraRig.Shot.MISSILE], ["side", CameraRig.Shot.SIDE]]:
+				if not got.has(s[0]) and rig.shot == s[1] and rig._shot_t > 0.9:
+					got[s[0]] = true
+					await _frames(1)
+					await _shot(s[0])
+		_check(got.has("guns"), "拍到機砲射擊")
+		main._restart()
+		await _frames(3)
+		await _tap(main.hud._mode.get_center())
+		await _tap(main.hud._mode.get_center())
+		await _frames(2)
+		_check(main.view.rig.in_cockpit(), "切到座艙視角")
+		rig = main.view.rig
+		var gaze := {}
+		var widest := 0.0
+		for i in 200:
+			_skip(0.4)
+			if main.sim.result != BattleSim.Result.ONGOING:
+				break
+			if not rig.in_cockpit():
+				continue
+			widest = maxf(widest, rig.head.get_angle())
+			if not gaze.has(rig._gaze) and rig._gaze_t < 0.9 and (rig._gaze == 0 or rig.head.get_angle() > 0.4):
+				gaze[rig._gaze] = true
+				await _frames(2)
+				await _shot("head_%d" % rig._gaze)
+		_check(gaze.size() >= 3, "座艙會看前方、目標、後方")
+		_check(widest > 1.6, "頭會轉到側後方 (%.0f 度)" % rad_to_deg(widest))
+	elif scenario == "crowd":
+		_skip(12.0)
+		await _frames(3)
+		await _shot("crowd")
+		await _tap(main.hud._btns[0].get_center())
+		await _frames(8)
+		await _shot("crowd_map")
+		var foe: Fighter = main.sim.team_flying(1)[5]
+		await _tap(main.hud._map_point(foe.pos))
+		await _frames(2)
+		_check(main.sim.focus != null, "在戰術地圖上點敵機集火")
 	else:
 		var shot := false
 		while main.sim.result == BattleSim.Result.ONGOING:
 			_skip(0.4)
 			await _frames(1)
-			if not shot and main.view._hold > 0.0:
+			if not shot and main.view.rig.shot == CameraRig.Shot.WRECK:
 				shot = true
 				await _frames(2)
 				await _shot("7_down")

@@ -2,15 +2,27 @@ class_name BattleSim
 extends RefCounted
 ## 4 對 4 空戰模擬。不依賴場景樹，可以無畫面大量執行來調平衡。
 
-const ARENA := 4500.0
-const FLOOR := 350.0
-const CEILING := 3800.0
+const ARENA := 7000.0
+const CEILING := 5500.0
 const TIME_LIMIT := 240.0
-const TURN_RATE := 0.6
-const MISSILE_SPEED := 620.0
-const MISSILE_TURN := 0.95
-const GUN_RANGE := 750.0
-const MISSILE_RANGE := 2300.0
+
+# 飛行模型（公尺、秒）。改這幾個數字就能調整能量感
+const GRAVITY := 17.0          ## 位能與動能互換的比例，比現實的 9.8 誇張
+const THRUST := 46.0           ## 全推力加速度
+const TOP_SPEED := 600.0       ## 全推力平飛極速
+const DRAG := THRUST / (TOP_SPEED * TOP_SPEED)
+const CORNER_SPEED := 330.0    ## 轉彎率最高的速度；更快或更慢都轉不動
+const TURN_RATE := 0.74        ## 最佳速度下的轉彎率（弧度/秒）
+const TURN_COST := 82.0        ## 全力轉彎時每秒損失的速度
+const STALL_SPEED := 160.0
+const LOW_ENERGY := 245.0
+
+const MISSILE_SPEED := 980.0
+const MISSILE_TURN := 1.0
+const MISSILE_RANGE := 3400.0
+const GUN_RANGE := 1100.0
+const BULLET_SPEED := 1500.0
+const GUN_DAMAGE := 2.6
 const ORDER_TIME := 15.0
 const CP_MAX := 3.0
 const CP_REGEN := 1.0 / 13.0
@@ -18,14 +30,17 @@ const CP_REGEN := 1.0 / 13.0
 enum Order { FOCUS, COVER, RETREAT }
 enum Result { ONGOING, WIN, LOSE, DRAW }
 
+const ALLY_FLIGHTS := ["蒼鷺", "白鷗", "夜鷹"]
+const ENEMY_FLIGHTS := ["赤蠍", "黑蟒", "灰狼"]
+## 每個小隊的 1~4 號機。nick 是隊友之間私下叫的綽號
 const ROSTER := [
-	{"callsign": "鐵砧", "persona": "vet", "tag": "老鳥", "skill": 0.62, "evasion": 0.65,
+	{"nick": "鐵砧", "persona": "vet", "tag": "老鳥", "skill": 0.62, "evasion": 0.65,
 		"composure": 0.95, "aggression": 0.5, "obedience": 1.0},
-	{"callsign": "麻雀", "persona": "rookie", "tag": "菜鳥", "skill": 0.4, "evasion": 0.42,
+	{"nick": "麻雀", "persona": "rookie", "tag": "菜鳥", "skill": 0.4, "evasion": 0.42,
 		"composure": 0.25, "aggression": 0.45, "obedience": 1.0},
-	{"callsign": "鬼牌", "persona": "ace", "tag": "狂人", "skill": 0.8, "evasion": 0.55,
+	{"nick": "鬼牌", "persona": "ace", "tag": "狂人", "skill": 0.8, "evasion": 0.55,
 		"composure": 0.75, "aggression": 0.95, "obedience": 0.45},
-	{"callsign": "燈塔", "persona": "care", "tag": "老媽子", "skill": 0.52, "evasion": 0.55,
+	{"nick": "燈塔", "persona": "care", "tag": "老媽子", "skill": 0.52, "evasion": 0.55,
 		"composure": 0.7, "aggression": 0.4, "obedience": 1.0},
 ]
 
@@ -43,31 +58,38 @@ var ward_t := 0.0
 var _mid := 0
 
 
-func _init(battle_seed: int, enemy_skill := 0.5) -> void:
+func _init(battle_seed: int, enemy_skill := 0.5, flights := 1) -> void:
 	rng.seed = battle_seed
-	for i in 4:
-		var f := _spawn(i, 0)
-		for k: String in ROSTER[i]:
-			f.set(k, ROSTER[i][k])
-	for i in 4:
-		var f := _spawn(i, 1)
-		f.callsign = "敵機" + "ABCD"[i]
-		f.persona = "enemy"
-		f.skill = enemy_skill + rng.randf_range(-0.1, 0.1)
-		f.evasion = enemy_skill + rng.randf_range(-0.1, 0.1)
-		f.aggression = 0.6
-		f.composure = 1.0
-		f.max_hp = 125.0
-		f.hp = f.max_hp
+	for team in 2:
+		for g in flights:
+			for i in 4:
+				var f := _spawn(team, g, i, flights)
+				if team == 0:
+					f.callsign = "%s%d" % [ALLY_FLIGHTS[g], i + 1]
+					for k: String in ROSTER[i]:
+						f.set(k, ROSTER[i][k])
+				else:
+					f.callsign = "%s%d" % [ENEMY_FLIGHTS[g], i + 1]
+					f.nick = f.callsign
+					f.persona = "enemy"
+					f.skill = enemy_skill + rng.randf_range(-0.1, 0.1)
+					f.evasion = enemy_skill + rng.randf_range(-0.1, 0.1)
+					f.aggression = 0.6
+					f.composure = 1.0
+					f.max_hp = 115.0
+					f.hp = f.max_hp
 	_emit("start", null)
 
 
-func _spawn(i: int, team: int) -> Fighter:
+func _spawn(team: int, flight: int, slot: int, flights: int) -> Fighter:
 	var f := Fighter.new()
-	f.id = i + team * 4
+	f.id = fighters.size()
 	f.team = team
+	f.flight = flight
+	f.slot = slot
 	var side := 1.0 if team == 0 else -1.0
-	f.pos = Vector3((i - 1.5) * 260.0, 1700.0 + rng.randf_range(-150, 150), side * (2300.0 + absf(i - 1.5) * 120.0))
+	f.pos = Vector3((slot - 1.5) * 260.0 + (flight - (flights - 1) * 0.5) * 1500.0,
+		2600.0 + rng.randf_range(-250, 250), side * (3900.0 + absf(slot - 1.5) * 120.0))
 	f.basis = Basis.looking_at(Vector3(0, 0, -side))
 	f.prev_pos = f.pos
 	f.prev_basis = f.basis
@@ -206,10 +228,12 @@ func step(dt: float) -> void:
 func _update_fighter(f: Fighter, dt: float) -> void:
 	f.missile_cd -= dt
 	f.gun_cd -= dt
+	f.burst_t -= dt
 	f.flare_cd -= dt
 	f.jink_t -= dt
 	f.panic_t -= dt
 	f.defend_t -= dt
+	f.extend_t -= dt
 	f.stress = maxf(0.0, f.stress - dt * 2.5 * (0.5 + f.composure))
 	f.think -= dt
 	if f.think <= 0.0:
@@ -239,7 +263,7 @@ func _decide(f: Fighter) -> void:
 
 	if f.state == Fighter.State.RETREAT:
 		return
-	if incoming(f) and incoming(f).pos.distance_to(f.pos) < 1300.0:
+	if incoming(f) and incoming(f).pos.distance_to(f.pos) < 2300.0:
 		f.state = Fighter.State.EVADE
 		return
 	if f.panic_t > 0.0:
@@ -254,6 +278,13 @@ func _decide(f: Fighter) -> void:
 	# 被咬住時，越好戰的人越可能硬撐著繼續攻擊
 	if f.threat and f.defend_t < -2.0 and rng.randf() > f.aggression * 0.75:
 		f.defend_t = rng.randf_range(2.5, 4.5)
+	# 速度耗光時先放掉急轉，把能量補回來
+	if f.speed < LOW_ENERGY and f.extend_t <= 0.0:
+		var close: bool = f.target != null and f.target.pos.distance_to(f.pos) < 700.0 \
+			and f.fwd().angle_to(f.target.pos - f.pos) < 0.35
+		if not close:
+			f.extend_t = rng.randf_range(3.5, 5.5)
+			_emit("low_energy", f)
 	if f.defend_t > 0.0:
 		f.state = Fighter.State.DEFEND
 	elif f.ward:
@@ -264,7 +295,7 @@ func _decide(f: Fighter) -> void:
 
 func _on_tail(e: Fighter, f: Fighter) -> bool:
 	var to := f.pos - e.pos
-	return to.length() < 1300.0 and e.fwd().angle_to(to) < 0.5 and f.fwd().dot(to.normalized()) > 0.2
+	return to.length() < 1900.0 and e.fwd().angle_to(to) < 0.5 and f.fwd().dot(to.normalized()) > 0.2
 
 
 func _pick_target(f: Fighter) -> Fighter:
@@ -273,7 +304,7 @@ func _pick_target(f: Fighter) -> Fighter:
 	if f.team == 1 and ward and ward == f.target and rng.randf() < 0.5:
 		# 掩護火力會逼咬尾的敵機轉頭應付
 		for a in team_flying(0):
-			if a.ward and a.target == f and a.pos.distance_to(f.pos) < 1800.0:
+			if a.ward and a.target == f and a.pos.distance_to(f.pos) < 2600.0:
 				return a
 	var best: Fighter
 	var best_s := INF
@@ -301,68 +332,111 @@ func _pick_target(f: Fighter) -> Fighter:
 
 
 func _steer(f: Fighter, dt: float) -> void:
-	var want := f.fwd()
-	var spd := 240.0
-	var agility := 0.85 + f.evasion * 0.3
+	var fw := f.fwd()
+	var want := fw
+	var throttle := 1.0
+	var agility := 0.88 + f.evasion * 0.24
+	var m := incoming(f)
+	var ground := Terrain.height(f.pos)
 	match f.state:
 		Fighter.State.RETREAT:
-			# 往最近的邊界衝，但避開追兵的方向
-			want = Vector3(f.pos.x, 0, f.pos.z).normalized() * 0.6 + Vector3(0, 0.05, 0.4)
+			# 往最近的邊界衝，但避開追兵的方向，並用高度換速度
+			want = Vector3(f.pos.x, 0, f.pos.z).normalized() * 0.6 + Vector3(0, -0.06 if f.pos.y - ground > 1200.0 else 0.02, 0.4)
 			if f.threat:
 				want += (f.pos - f.threat.pos).normalized() * 0.5
-			spd = 370.0
-			var m := incoming(f)
-			if m and m.pos.distance_to(f.pos) < 900.0:
+			if m and m.pos.distance_to(f.pos) < 1300.0:
 				want = _break_dir(f, m.dir)
 		Fighter.State.EVADE:
-			var m := incoming(f)
 			if m:
 				want = _break_dir(f, m.dir)
-				spd = 290.0
-				agility *= 1.15
+				agility *= 1.12
 		Fighter.State.DEFEND, Fighter.State.PANIC:
 			if f.jink_t <= 0.0:
-				f.jink_t = rng.randf_range(1.0, 2.4)
+				f.jink_t = rng.randf_range(1.2, 2.8)
 				var s := 1.0 if rng.randf() < 0.5 else -1.0
-				f.jink = f.basis.x * s + Vector3.UP * rng.randf_range(-0.5, 0.6)
-			want = f.fwd() * 0.3 + f.jink
-			spd = 270.0
+				# 有速度就往上拉換高度，沒速度就俯衝換速度
+				var climb := rng.randf_range(0.2, 0.9) if f.speed > 340.0 else rng.randf_range(-0.8, 0.1)
+				f.jink = f.basis.x * s + Vector3.UP * climb
+			want = fw * 0.3 + f.jink
 			if f.state == Fighter.State.PANIC:
 				agility *= 0.8
 		_:
 			if f.target:
 				var to := f.target.pos - f.pos
 				var d := to.length()
-				want = to + f.target.vel() * clampf(d / 1000.0, 0.0, 1.2)
-				spd = 320.0 if d > 1500.0 else clampf(f.target.speed + (d - 350.0) * 0.12, 190.0, 310.0)
-				if d < 220.0 and f.fwd().dot(f.target.fwd()) < 0.3:
-					want = f.fwd() + f.basis.y * 0.8   # 避免對撞
-				elif f.state == Fighter.State.COVER:
-					agility *= 1.2
+				var ang := fw.angle_to(to)
+				want = to + f.target.vel() * minf(d / BULLET_SPEED, 1.4)
+				if d < 1500.0:
+					# 咬尾：配合對方速度，留在機砲距離內
+					var spd := clampf(f.target.speed + (d - 420.0) * 0.22, 230.0, TOP_SPEED)
+					throttle = clampf(0.5 + (spd - f.speed) * 0.03, -0.8, 1.0)
+					var closing := (f.vel() - f.target.vel()).dot(to / maxf(d, 1.0))
+					if ang > 0.6 and closing > 90.0 and f.speed > CORNER_SPEED:
+						want += Vector3.UP * d * 0.55     # 高位 Yo-Yo：拉高減速，避免衝過頭
+					if d < maxf(130.0, closing * 0.75) and f.fwd().dot(f.target.fwd()) < 0.5:
+						want = fw + f.basis.y * 0.8       # 避免對撞
+				elif d > 3000.0:
+					want.y += 250.0                       # 接敵前先存高度
+				elif f.speed < 280.0 and f.pos.y - ground > 1500.0:
+					want.y -= d * 0.25                    # 低位 Yo-Yo：俯衝追速度
+				if f.state == Fighter.State.COVER:
+					agility *= 1.15
 	want = want.normalized()
+	if f.extend_t > 0.0 and f.state != Fighter.State.EVADE:
+		var dive := -0.28 if f.pos.y - ground > 1100.0 else 0.0
+		want = (Vector3(fw.x, 0, fw.z).normalized() + Vector3.UP * dive).normalized().lerp(want, 0.18).normalized()
+		throttle = 1.0
+		if f.speed > 400.0:
+			f.extend_t = 0.0
 	# 友機間隔
 	for a in fighters:
 		if a != f and a.flying():
 			var away := f.pos - a.pos
-			var d2 := away.length()
-			if d2 < 130.0 and d2 > 0.1:
-				want += away / d2 * (1.0 - d2 / 130.0) * 1.2
+			var gap := away.length()
+			if gap < 150.0 and gap > 0.1:
+				want += away / gap * (1.0 - gap / 150.0) * 1.2
 	# 邊界
 	if f.state != Fighter.State.RETREAT:
 		var flat := Vector3(f.pos.x, 0, f.pos.z)
 		if flat.length() > ARENA:
-			want += -flat.normalized() * clampf((flat.length() - ARENA) / 400.0, 0.0, 3.0)
-	var floor_gap := f.pos.y + f.vel().y * 1.8 - FLOOR
-	if floor_gap < 250.0:
-		want.y += clampf((250.0 - floor_gap) / 200.0, 0.0, 3.0)
+			want += -flat.normalized() * clampf((flat.length() - ARENA) / 500.0, 0.0, 3.0)
 	if f.pos.y > CEILING:
-		want.y -= clampf((f.pos.y - CEILING) / 200.0, 0.0, 3.0)
+		want.y -= clampf((f.pos.y - CEILING) / 300.0, 0.0, 3.0)
+	if f.speed < STALL_SPEED + 30.0:
+		want.y = minf(want.y, -0.35)                      # 快失速，機頭自然下沉
+	# 地面：算出改平需要多少高度，不夠就優先拉起
+	var turn := TURN_RATE * agility * _turn_factor(f.speed)
+	var ahead := maxf(ground, maxf(Terrain.height(f.pos + f.vel() * 1.5), Terrain.height(f.pos + f.vel() * 3.5)))
+	var dive_ang := maxf(0.0, -asin(clampf(fw.y, -1.0, 1.0)))
+	var need := f.speed / turn * (1.0 - cos(dive_ang)) * 1.35 + 230.0
+	var room := f.pos.y - ahead - need
+	if room < 200.0:
+		var pull := clampf((200.0 - room) / 200.0, 0.0, 1.0)
+		var level := Vector3(fw.x, 0, fw.z)
+		if level.length() < 0.05:
+			level = Vector3(f.basis.y.x, 0, f.basis.y.z)
+		want = want.normalized().lerp(level.normalized() + Vector3.UP * (0.15 + pull * 0.6), pull)
 	if want.length_squared() < 0.0001:
-		want = f.fwd()
-	_rotate_to(f, want.normalized(), TURN_RATE * agility, dt)
-	f.speed = move_toward(f.speed, spd, 60.0 * dt)
+		want = fw
+	# 速度不足又沒有立即威脅時，只用撐得住的轉彎率，不硬拉
+	if f.state != Fighter.State.EVADE and room > 200.0:
+		turn *= clampf(remap(f.speed, 230.0, 370.0, 0.55, 1.0), 0.55, 1.0)
+	var used := _rotate_to(f, want.normalized(), turn, dt)
+	# 能量：推力 − 空氣阻力 − 轉彎誘導阻力 − 爬升
+	var accel := THRUST * maxf(throttle, 0.0) + 26.0 * minf(throttle, 0.0)
+	accel -= DRAG * f.speed * f.speed
+	accel -= TURN_COST * pow(used / TURN_RATE, 2.0)
+	accel -= GRAVITY * f.fwd().y
+	f.accel = lerpf(f.accel, accel, 1.0 - exp(-4.0 * dt))
+	f.throttle = throttle
+	f.speed = clampf(f.speed + accel * dt, STALL_SPEED - 20.0, 720.0)
 	f.pos += f.vel() * dt
-	f.pos.y = maxf(f.pos.y, 60.0)
+	f.pos.y = maxf(f.pos.y, Terrain.height(f.pos) + 40.0)
+
+
+## 轉彎能力隨速度變化：慢時升力不足，快時受 G 力限制
+func _turn_factor(speed: float) -> float:
+	return speed / CORNER_SPEED if speed < CORNER_SPEED else CORNER_SPEED / speed
 
 
 func _break_dir(f: Fighter, threat_dir: Vector3) -> Vector3:
@@ -372,21 +446,22 @@ func _break_dir(f: Fighter, threat_dir: Vector3) -> Vector3:
 	return side.normalized() + Vector3.UP * 0.15
 
 
-func _rotate_to(f: Fighter, want: Vector3, rate: float, dt: float) -> void:
+## 轉向 want，回傳實際用掉的轉彎率
+func _rotate_to(f: Fighter, want: Vector3, rate: float, dt: float) -> float:
 	var fw := f.fwd()
 	var ang := fw.angle_to(want)
 	var turn := want - fw * fw.dot(want)
-	var hard := clampf(ang / 0.35, 0.0, 1.0)
+	var step := minf(ang, rate * clampf(ang / 0.1, 0.0, 1.0) * dt)
 	var new_fw := fw
 	if ang > 0.0005:
 		var axis := fw.cross(want)
 		if axis.length() < 0.001:
 			axis = f.basis.x
-		new_fw = fw.rotated(axis.normalized(), minf(ang, rate * (0.25 + 0.75 * hard) * dt)).normalized()
+		new_fw = fw.rotated(axis.normalized(), step).normalized()
 	# 機身往轉彎方向壓坡度
 	var up := Vector3.UP
 	if turn.length() > 0.001:
-		up += turn.normalized() * hard * 3.0
+		up += turn.normalized() * clampf(ang / 0.3, 0.0, 1.0) * 3.0
 	up = up - new_fw * up.dot(new_fw)
 	var cur := f.basis.y - new_fw * f.basis.y.dot(new_fw)
 	if up.length() < 0.15:
@@ -395,6 +470,7 @@ func _rotate_to(f: Fighter, want: Vector3, rate: float, dt: float) -> void:
 	if blended.length() < 0.05:
 		blended = cur + f.basis.x * 0.2
 	f.basis = Basis.looking_at(new_fw, blended.normalized())
+	return step / dt
 
 
 # ---------------------------------------------------------------- 武器
@@ -410,24 +486,32 @@ func _weapons(f: Fighter, dt: float) -> void:
 		var ang := f.fwd().angle_to(to)
 		var ordered := 1.0
 		if f.team == 0 and (t == focus or f.state == Fighter.State.COVER):
-			ordered = 1.7
+			ordered = 2.2
 		# 飛彈鎖定
-		if d < MISSILE_RANGE and d > 350.0 and ang < 0.4:
+		if d < MISSILE_RANGE and d > 600.0 and ang < 0.45:
 			f.lock += dt * (0.4 + f.skill) * ordered
 			if f.lock > 1.8 and f.missiles > 0 and f.missile_cd <= 0.0:
 				_launch(f, t)
 		else:
 			f.lock = maxf(0.0, f.lock - dt * 2.0)
-		# 機砲
-		var lead := to + t.vel() * (d / 1000.0) - f.vel() * (d / 1000.0) * 0.3
-		if d < GUN_RANGE and f.fwd().angle_to(lead) < 0.12:
+		# 機砲：進入射程並對準前置點就連續射擊，彈藥不限
+		var lead := to + t.vel() * (d / BULLET_SPEED)
+		var miss := f.fwd().angle_to(lead)
+		if d < GUN_RANGE and miss < (0.16 if f.burst_t > 0.0 else 0.09):
 			f.firing = true
+			if f.burst_t <= 0.0:
+				_emit("guns", f, {"target": t})
+			f.burst_t = 0.5        # 稍微偏離時仍把這一輪打完
 			if f.gun_cd <= 0.0:
-				f.gun_cd = 0.12
-				if rng.randf() < (0.12 + f.skill * 0.32) * ordered * (1.0 - t.evasion * 0.35) * _shelter(t):
-					_damage(t, 4.0, f, false)
+				f.gun_cd = 0.1
+				var aim := (1.0 - miss / 0.2) * (1.15 - d / GUN_RANGE * 0.6)
+				if rng.randf() < (0.1 + f.skill * 0.3) * aim * ordered * (1.0 - t.evasion * 0.35) * _shelter(t):
+					_emit("gun_hit", t)
+					_damage(t, GUN_DAMAGE, f, false)
+		elif f.burst_t > 0.0 and d < GUN_RANGE * 1.2 and miss < 0.3:
+			f.firing = true
 	var m := incoming(f)
-	if m and f.flares > 0 and f.flare_cd <= 0.0 and m.pos.distance_to(f.pos) < 650.0:
+	if m and f.flares > 0 and f.flare_cd <= 0.0 and m.pos.distance_to(f.pos) < 950.0:
 		f.flares -= 1
 		f.flare_cd = 2.2
 		_emit("flare", f)
@@ -439,7 +523,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 
 ## 被掩護或奉命脫離的人比較難被打中（1 = 沒有保護）
 func _shelter(f: Fighter) -> float:
-	return 0.5 if f == ward or f.state == Fighter.State.RETREAT else 1.0
+	return 0.4 if f == ward or f.state == Fighter.State.RETREAT else 1.0
 
 
 func _launch(f: Fighter, t: Fighter) -> void:
@@ -454,6 +538,7 @@ func _launch(f: Fighter, t: Fighter) -> void:
 	m.pos = f.pos - f.basis.y * 6.0
 	m.prev_pos = m.pos
 	m.dir = f.fwd()
+	m.speed = f.speed + 200.0
 	missiles.append(m)
 	_emit("launch", f, {"target": t})
 	_emit("missile_in", t, {"target": f})
@@ -465,6 +550,8 @@ func _launch(f: Fighter, t: Fighter) -> void:
 func _update_missile(m: Missile, dt: float) -> void:
 	m.prev_pos = m.pos
 	m.life -= dt
+	# 火箭燃燒 2.5 秒後開始減速，遠距離發射容易被甩掉
+	m.speed = move_toward(m.speed, MISSILE_SPEED, 420.0 * dt) if m.life > 5.5 else m.speed - 75.0 * dt
 	if m.life <= 0.0:
 		m.dead = true
 		return
@@ -472,14 +559,14 @@ func _update_missile(m: Missile, dt: float) -> void:
 		m.target = null
 	if m.target:
 		var to := m.target.pos - m.pos
-		var lead := to + m.target.vel() * (to.length() / MISSILE_SPEED) * 0.8
+		var lead := to + m.target.vel() * (to.length() / m.speed) * 0.8
 		var ang := m.dir.angle_to(lead)
 		if ang > 1.3:
 			m.target = null
 		elif ang > 0.0005:
 			m.dir = m.dir.rotated(m.dir.cross(lead).normalized(), minf(ang, MISSILE_TURN * dt)).normalized()
-	m.pos += m.dir * MISSILE_SPEED * dt
-	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 22.0:
+	m.pos += m.dir * m.speed * dt
+	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 24.0:
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})
 		_damage(m.target, rng.randf_range(36.0, 54.0), m.owner, true)
@@ -527,7 +614,7 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 ## by 打中了正咬著隊友的 pursuer → 記為救援，回傳被救的人
 func _rescue(pursuer: Fighter, by: Fighter) -> Fighter:
 	var v := pursuer.target
-	if v == null or v == by or v.team != by.team or not v.flying() or v.pos.distance_to(pursuer.pos) > 1800.0:
+	if v == null or v == by or v.team != by.team or not v.flying() or v.pos.distance_to(pursuer.pos) > 2600.0:
 		return null
 	if v.threat != pursuer and v != ward and pursuer.fwd().angle_to(v.pos - pursuer.pos) > 0.9:
 		return null

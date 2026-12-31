@@ -20,13 +20,6 @@ static func build(enemy: bool, accent: Color) -> ArrayMesh:
 	var tail := _ring(secs[-1])
 	for k in range(1, tail.size() - 1):
 		_tri(st, tail[0], tail[k + 1], tail[k], Color(0.08, 0.08, 0.09))
-	# 座艙罩
-	var c := Color(0.06, 0.12, 0.2)
-	var top := Vector3(0, 1.45, -3.6)
-	var rim: Array[Vector3] = [Vector3(0, 0.5, -5.9), Vector3(0.55, 0.65, -4.2), Vector3(0.5, 0.75, -2.4),
-		Vector3(0, 0.85, -1.0), Vector3(-0.5, 0.75, -2.4), Vector3(-0.55, 0.65, -4.2)]
-	for k in rim.size():
-		_tri(st, top, rim[k], rim[(k + 1) % rim.size()], c)
 	for s: float in [-1.0, 1.0]:
 		# 主翼：敵機前掠三角翼，我方後掠翼，剪影好分辨
 		if enemy:
@@ -40,6 +33,10 @@ static func build(enemy: bool, accent: Color) -> ArrayMesh:
 		_plate(st, Vector3(s * 0.95, 0.5, 2.9), Vector3(s * 1.7, 3.0, 6.0), Vector3(s * 1.7, 3.0, 7.2), Vector3(s * 0.95, 0.4, 6.6), accent, 0.12)
 		# 進氣道
 		_quad(st, Vector3(s * 1.0, 0.3, -2.6), Vector3(s * 1.75, 0.2, -1.6), Vector3(s * 1.75, -0.7, -1.6), Vector3(s * 0.9, -0.7, -2.3), dark)
+	return _finish(st)
+
+
+static func _finish(st: SurfaceTool) -> ArrayMesh:
 	st.generate_normals()
 	var mesh := st.commit()
 	var mat := StandardMaterial3D.new()
@@ -50,6 +47,70 @@ static func build(enemy: bool, accent: Color) -> ArrayMesh:
 	mat.roughness = 0.45
 	mesh.surface_set_material(0, mat)
 	return mesh
+
+
+## 外觀用的座艙罩；第一人稱時要隱藏
+static func build_canopy() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var top := Vector3(0, 1.45, -3.6)
+	var rim: Array[Vector3] = [Vector3(0, 0.5, -5.9), Vector3(0.55, 0.65, -4.2), Vector3(0.5, 0.75, -2.4),
+		Vector3(0, 0.85, -1.0), Vector3(-0.5, 0.75, -2.4), Vector3(-0.55, 0.65, -4.2)]
+	for k in rim.size():
+		_tri(st, top, rim[k], rim[(k + 1) % rim.size()], Color(0.06, 0.12, 0.2))
+	return _finish(st)
+
+
+## 飛行員眼睛的位置（機體座標）
+const EYE := Vector3(0, 1.2, -3.3)
+
+
+## 第一人稱才顯示的座艙內裝：儀表板、罩框、側板、座椅
+static func build_cockpit() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	var panel := Color(0.09, 0.1, 0.11)
+	var frame := Color(0.17, 0.19, 0.21)
+	_box(st, Vector3(0, 0.72, -4.35), Vector3(0.92, 0.36, 0.3), panel)
+	_box(st, Vector3(0, 0.92, -4.42), Vector3(0.7, 0.05, 0.42), Color(0.05, 0.05, 0.055))
+	for x: float in [-0.24, 0.0, 0.24]:       # 多功能顯示器
+		_box(st, Vector3(x, 0.74, -4.195), Vector3(0.19, 0.19, 0.02), Color(0.05, 0.3, 0.2))
+	for s: float in [-1.0, 1.0]:
+		_box(st, Vector3(s * 0.5, 0.76, -3.2), Vector3(0.1, 0.12, 2.3), frame)
+		_box(st, Vector3(s * 0.1, 1.05, -4.5), Vector3(0.012, 0.24, 0.012), frame)   # 抬頭顯示器支架
+	_box(st, Vector3(0, 1.0, -2.72), Vector3(0.34, 0.5, 0.12), Color(0.14, 0.13, 0.12))
+	# 罩框：前後兩道拱
+	for arch: Array in [[-4.25, 0.56, 0.035], [-2.35, 0.54, 0.05]]:
+		var prev := Vector3.ZERO
+		for k in 13:
+			var a := PI * k / 12.0
+			var p := Vector3(cos(a) * float(arch[1]), 0.78 + sin(a) * 0.72, float(arch[0]))
+			if k > 0:
+				var thick: float = arch[2]
+				var out := Vector3(cos(a), sin(a), 0) * thick
+				var b := PI * (k - 1) / 12.0
+				var prev_out := Vector3(cos(b), sin(b), 0) * thick
+				var z := Vector3(0, 0, thick)
+				_quad(st, prev - z, p - z, p + z, prev + z, frame)
+				_quad(st, prev + prev_out, p + out, p + z, prev + z, frame)
+				_quad(st, prev + prev_out, p + out, p - z, prev - z, frame)
+			prev = p
+	return _finish(st)
+
+
+static func _box(st: SurfaceTool, c: Vector3, size: Vector3, col: Color) -> void:
+	var h := size * 0.5
+	for ax in 3:
+		var n := Vector3.ZERO
+		n[ax] = h[ax]
+		var u := Vector3.ZERO
+		u[(ax + 1) % 3] = h[(ax + 1) % 3]
+		var v := Vector3.ZERO
+		v[(ax + 2) % 3] = h[(ax + 2) % 3]
+		for s: float in [-1.0, 1.0]:
+			_quad(st, c + n * s - u - v, c + n * s + u - v, c + n * s + u + v, c + n * s - u + v, col)
 
 
 static func _ring(s: Array) -> Array[Vector3]:

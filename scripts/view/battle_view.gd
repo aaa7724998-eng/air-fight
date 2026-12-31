@@ -8,8 +8,7 @@ const ACCENTS := [Color("4fb3ff"), Color("ffd34f"), Color("ff5a4a"), Color("6fe0
 var sim: BattleSim
 var sfx: Sfx
 var cam := Camera3D.new()
-var follow: Fighter            ## 玩家指定要跟的人；null = 自動
-var subject: Fighter
+var rig: CameraRig
 
 var _planes := {}              ## Fighter -> Node3D
 var _trails := {}              ## Fighter -> Array[Ribbon]
@@ -18,15 +17,12 @@ var _missiles := {}            ## Missile -> {node, trail}
 var _fx: Array[Dictionary] = []
 var _loose: Array[Ribbon] = [] ## 已脫離主體、等待消散的拖尾
 var _quad := QuadMesh.new()
+var _muzzle_mat := _sprite(Color(1.0, 0.6, 0.18), 1.8)
+var _canopy := PlaneMeshBuilder.build_canopy()
+var _inside := PlaneMeshBuilder.build_cockpit()
 var _tracer := MeshInstance3D.new()
 var _tracer_mesh := ImmediateMesh.new()
 var _gun_t := 0.0
-var _cut_t := 0.0
-var _hold := 0.0               ## 停在墜毀點的剩餘時間
-var _hold_at := Vector3.ZERO
-var _cam_dir := Vector3.FORWARD
-var _shake := 0.0
-var _snap := true
 var _clock := 0.0
 
 
@@ -34,19 +30,19 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	sim = battle
 	sfx = sound
 	cam.far = 26000.0
-	cam.near = 1.0
-	cam.fov = 62.0
+	cam.near = 0.2
 	add_child(cam)
 	cam.make_current()
 	_tracer.mesh = _tracer_mesh
 	_tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_tracer.custom_aabb = AABB(Vector3.ONE * -12000, Vector3.ONE * 24000)
-	_tracer.material_override = _glow(Color(1.0, 0.85, 0.45), 3.0)
+	_tracer.material_override = _glow(Color(1.0, 0.42, 0.06), 1.5)
+	_tracer.material_override.cull_mode = BaseMaterial3D.CULL_DISABLED   # 單面會永遠背對鏡頭而看不見
 	add_child(_tracer)
 	for f in sim.fighters:
 		var enemy := f.team == 1
 		var mi := MeshInstance3D.new()
-		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else ACCENTS[f.id])
+		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else ACCENTS[f.slot])
 		mi.scale = Vector3.ONE * PLANE_SCALE
 		var burner := MeshInstance3D.new()
 		var cone := CylinderMesh.new()
@@ -60,13 +56,30 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		burner.position = Vector3(0, 0, 9.0)
 		burner.name = "Burner"
 		mi.add_child(burner)
+		var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
+		muzzle.mesh = _quad
+		muzzle.material_override = _muzzle_mat
+		muzzle.position = Vector3(0.9, 0.35, -6.2)
+		muzzle.name = "Muzzle"
+		muzzle.hide()
+		mi.add_child(muzzle)
+		var canopy := MeshInstance3D.new()
+		canopy.mesh = _canopy
+		canopy.name = "Canopy"
+		mi.add_child(canopy)
+		if not enemy:
+			var inside := MeshInstance3D.new()
+			inside.mesh = _inside
+			inside.name = "Cockpit"
+			inside.hide()
+			mi.add_child(inside)
 		var pivot := Node3D.new()
 		pivot.add_child(mi)
 		add_child(pivot)
 		_planes[f] = pivot
-		_trails[f] = [_ribbon(1.1, Color(1, 1, 1, 0.5), 1.5), _ribbon(1.1, Color(1, 1, 1, 0.5), 1.5)]
+		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
 		_smoke[f] = null
-	subject = sim.fighters[2]
+	rig = CameraRig.new(sim, cam, self)
 
 
 func _ribbon(width: float, color: Color, fade: float, grow := 0.0) -> Ribbon:
@@ -86,12 +99,22 @@ func _glow(c: Color, energy: float) -> StandardMaterial3D:
 	return m
 
 
+## 永遠面向鏡頭的柔邊光團
+func _sprite(c: Color, energy: float) -> StandardMaterial3D:
+	var m := _glow(c, energy)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_texture = World.puff_texture()
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	return m
+
+
 func handle(e: Dictionary) -> void:
 	match e.type:
 		"launch":
 			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
 		"missile_in":
-			if e.who == subject and e.who.team == 0:
+			if e.who == rig.subject and e.who.team == 0:
 				sfx.play("alarm", -12.0)
 		"boom":
 			_explode(e.pos, 0.6)
@@ -111,16 +134,13 @@ func handle(e: Dictionary) -> void:
 			if f.fate == Fighter.Fate.EJECTED:
 				_parachute(e.pos + Vector3.UP * 25.0)
 			_drop_trails(f)
-			if f == subject:
-				_hold = 2.4
-				_hold_at = e.pos
-			elif f.team == 0 and follow == null:
-				_hold = 0.0
 		"withdrawn":
 			_drop_trails(e.who)
-		"kill", "kill_multi":
-			if follow == null and e.who.team == 0 and _hold <= 0.0 and not (subject and subject.team == 0 and subject.in_danger()):
-				_cut(e.who)
+		"gun_hit":
+			var f: Fighter = e.who
+			var at := f.pos + Vector3(randf_range(-9, 9), randf_range(-3, 3), randf_range(-9, 9))
+			_add_ball(at, f.vel() * 0.9, Color(1.0, 0.6, 0.2), randf_range(12, 20), 0.2, 2.0, false)
+	rig.handle(e)
 
 
 func _drop_trails(f: Fighter) -> void:
@@ -143,17 +163,13 @@ func _explode(at: Vector3, power: float) -> void:
 	for i in int(12 * power):
 		var d := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 26.0 * power
 		_add_ball(at + d * 0.4, d * 1.2, Color(1.0, randf_range(0.28, 0.5), 0.08), randf_range(34, 60) * power, randf_range(0.6, 1.1), 1.5, false)
-	_shake = maxf(_shake, clampf(power * 1.2 - at.distance_to(cam.global_position) / 700.0, 0.0, 1.4))
+	rig.shake(power * 1.2 - at.distance_to(cam.global_position) / 700.0)
 
 
 func _add_ball(at: Vector3, v: Vector3, c: Color, size: float, life: float, energy: float, flare: bool) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = _quad
-	var m := _glow(c, energy)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_texture = World.puff_texture()
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	m.billboard_keep_scale = true
+	var m := _sprite(c, energy)
 	mi.material_override = m
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = at
@@ -184,10 +200,19 @@ func pose(f: Fighter, a: float) -> Vector3:
 	return f.prev_pos.lerp(f.pos, a)
 
 
+func plane_basis(f: Fighter, a: float) -> Basis:
+	return Basis(f.prev_basis.get_rotation_quaternion().slerp(f.basis.get_rotation_quaternion(), a))
+
+
+## 飛彈目前的位置，給鏡頭跟拍
+func missile_pos(m: Missile, a: float) -> Vector3:
+	return m.prev_pos.lerp(m.pos, a)
+
+
 ## dt = 遊戲時間（慢動作時會變小），real = 真實時間，a = 兩個模擬步之間的內插
 func render(dt: float, real: float, a: float) -> void:
 	_clock += dt
-	_camera(dt, real, a)
+	rig.update(dt, real, a)
 	var eye := cam.global_position
 	for f: Fighter in _planes:
 		var node: Node3D = _planes[f]
@@ -195,11 +220,21 @@ func render(dt: float, real: float, a: float) -> void:
 		if not f.flying():
 			continue
 		node.position = pose(f, a)
-		node.quaternion = f.prev_basis.get_rotation_quaternion().slerp(f.basis.get_rotation_quaternion(), a)
+		node.basis = plane_basis(f, a)
+		var body: Node3D = node.get_child(0)
+		var muzzle: Node3D = body.get_node("Muzzle")
+		muzzle.visible = f.firing and dt > 0.0 and fmod(_clock, 0.075) < 0.045
+		muzzle.scale = Vector3.ONE * randf_range(3.8, 6.0)
+		if body.has_node("Cockpit"):
+			var inside := rig.in_cockpit() and f == rig.subject
+			body.get_node("Cockpit").visible = inside
+			body.get_node("Canopy").visible = not inside
 		var burner: Node3D = node.get_child(0).get_node("Burner")
-		burner.scale = Vector3(1, clampf((f.speed - 190.0) / 80.0, 0.25, 2.0) * randf_range(0.85, 1.15), 1)
+		burner.scale = Vector3(1, clampf(f.throttle * 1.5, 0.2, 1.6) * randf_range(0.85, 1.15), 1)
 		for i in 2:
 			var tip := Vector3((i * 2 - 1) * (5.8 if f.team == 1 else 6.2), 0, 3.4) * PLANE_SCALE
+			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
+			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else 0.22, dt * 1.5)
 			_trails[f][i].advance(node.transform * tip, dt, eye)
 		if f.hp / f.max_hp <= 0.35 and _smoke[f] == null:
 			_smoke[f] = _ribbon(4.0, Color(0.12, 0.12, 0.12, 0.7), 2.4, 16.0)
@@ -304,105 +339,13 @@ func _update_tracers(dt: float, a: float, eye: Vector3) -> void:
 			_tracer_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 			begun = true
 		var from := pose(f, a) + f.fwd() * 18.0
-		var dir := (pose(f.target, a) + f.target.vel() * 0.12 - from).normalized().lerp(f.fwd(), 0.25).normalized()
-		for i in 5:
-			var d := fmod(_clock * 1500.0 + i * 170.0, 850.0)
+		var dir := (pose(f.target, a) + f.target.vel() * (f.pos.distance_to(f.target.pos) / BattleSim.BULLET_SPEED) - from).normalized().lerp(f.fwd(), 0.25).normalized()
+		for i in 12:
+			var d := fmod(_clock * 2600.0 + i * 108.0, 1300.0)
 			var p := from + dir * d
-			var side := dir.cross(eye - p).normalized() * 0.55
-			var q := p + dir * 42.0
+			var side := dir.cross(eye - p).normalized() * clampf(eye.distance_to(p) * 0.0055, 0.9, 3.4)   # 遠處也看得清楚
+			var q := p + dir * 70.0
 			for v: Vector3 in [p - side, p + side, q]:
 				_tracer_mesh.surface_add_vertex(v)
 	if begun:
 		_tracer_mesh.surface_end()
-
-
-# ---------------------------------------------------------------- 鏡頭
-
-func _cut(f: Fighter) -> void:
-	_cut_t = 0.0
-	if f == subject:
-		return
-	subject = f
-	_snap = true
-
-
-func set_follow(f: Fighter) -> void:
-	follow = f
-	if f and f.flying():
-		_hold = 0.0
-		_cut(f)
-
-
-## 分數越高越值得拍。偏好我方、有危險、正在開火的人
-func _interest(f: Fighter) -> float:
-	var s := randf() * 0.6
-	if f.in_danger():
-		s += 2.0
-	if f.firing:
-		s += 2.2
-	if f.lock > 0.8:
-		s += 1.0
-	if f.hp / f.max_hp < 0.35:
-		s += 0.8
-	return s
-
-
-func _camera(dt: float, real: float, a: float) -> void:
-	_cut_t += dt
-	if follow and not follow.flying():
-		if _hold <= 0.0:
-			follow = null
-	if _hold > 0.0:
-		_hold -= dt
-		var to := (_hold_at - cam.global_position).normalized()
-		_cam_dir = _cam_dir.slerp(to, 1.0 - exp(-5.0 * real)).normalized()
-		_aim(_cam_dir, real)
-		return
-	if follow:
-		if subject != follow:
-			_cut(follow)
-	elif subject == null or not subject.flying() or _cut_t > 7.0 or (_cut_t > 4.0 and _interest(subject) < 0.7):
-		var best: Fighter
-		var best_s := -1.0
-		for f in sim.team_flying(0):
-			var s := _interest(f) - (0.5 if f == subject else 0.0)
-			if s > best_s:
-				best_s = s
-				best = f
-		if best:
-			_cut(best)
-		_cut_t = 0.0
-	if subject == null or not subject.flying():
-		return
-	var p := pose(subject, a)
-	var fwd := subject.fwd()
-	# 目標在前半球時，鏡頭朝目標偏，讓兩架同時入鏡
-	var look := fwd
-	if subject.target and subject.target.flying():
-		var to := (subject.target.pos - subject.pos).normalized()
-		var dot := fwd.dot(to)
-		if dot > 0.1:
-			look = fwd.slerp(to, 0.55 * clampf((dot - 0.1) * 1.6, 0.0, 1.0)).normalized()
-	if _snap:
-		_cam_dir = look
-		_snap = false
-	else:
-		_cam_dir = _cam_dir.slerp(look, 1.0 - exp(-2.6 * dt)).normalized()
-	var dist := 78.0 + (subject.speed - 230.0) * 0.12
-	cam.global_position = p - _cam_dir * dist + Vector3.UP * 17.0
-	cam.global_position.y = maxf(cam.global_position.y, 20.0)
-	cam.fov = lerpf(cam.fov, 58.0 + clampf((subject.speed - 200.0) / 130.0, 0, 1) * 14.0, 1.0 - exp(-2.0 * real))
-	_aim(_cam_dir, real)
-
-
-func _aim(dir: Vector3, real: float) -> void:
-	var up := Vector3.UP
-	if _hold <= 0.0 and subject:
-		up = Vector3.UP.lerp(subject.basis.y, 0.22).normalized()   # 輕微跟著壓坡度
-	if absf(dir.dot(up)) > 0.98:
-		up = cam.global_basis.y
-	cam.global_basis = Basis.looking_at(dir, up)
-	if _shake > 0.0:
-		_shake = maxf(0.0, _shake - real * 2.2)
-		cam.rotate_object_local(Vector3.RIGHT, randf_range(-1, 1) * _shake * 0.018)
-		cam.rotate_object_local(Vector3.UP, randf_range(-1, 1) * _shake * 0.018)

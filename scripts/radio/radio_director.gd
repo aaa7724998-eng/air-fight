@@ -2,18 +2,19 @@ class_name RadioDirector
 extends RefCounted
 ## 把模擬事件變成無線電對話：挑台詞、排優先順序、避免洗頻。
 
-signal line_started(who: String, persona: String, text: String, duration: float)
+signal line_started(who: String, nick: String, persona: String, text: String, duration: float)
 
 const TOWER := "高塔"
 ## 事件： [優先度, 同一人同事件的冷卻秒數, 在佇列中的保存秒數]
 const RULES := {
-	"start": [2, 0.0, 8.0], "launch": [0, 14.0, 1.5], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
+	"start": [2, 0.0, 8.0], "launch": [3, 3.0, 1.8], "kill": [3, 0.0, 6.0], "kill_multi": [3, 0.0, 6.0],
 	"saved": [4, 0.0, 9.0], "tailed": [1, 16.0, 2.5], "missile_in": [1, 14.0, 1.5], "hit": [2, 8.0, 3.0],
 	"hp_low": [3, 0.0, 6.0], "panic": [3, 0.0, 5.0], "ack_focus": [5, 0.0, 5.0], "ack_cover": [5, 0.0, 5.0],
 	"covered": [2, 0.0, 5.0], "refuse_cover": [4, 0.0, 6.0], "ack_retreat": [5, 0.0, 6.0],
 	"refuse_retreat": [5, 0.0, 6.0], "withdrawn": [2, 0.0, 8.0], "no_missiles": [1, 0.0, 4.0],
 	"eject": [6, 0.0, 9.0], "kia": [6, 0.0, 9.0], "ally_eject": [5, 0.0, 12.0], "ally_kia": [5, 0.0, 14.0],
 	"alone": [4, 0.0, 14.0], "last_enemy": [2, 0.0, 6.0], "win": [7, 0.0, 30.0], "draw": [7, 0.0, 30.0],
+	"guns": [2, 9.0, 1.2], "low_energy": [0, 30.0, 2.0],
 	"chatter": [0, 0.0, 1.0],
 }
 
@@ -36,16 +37,16 @@ func handle(e: Dictionary) -> void:
 	if type == "order":
 		var name: String = e.target.callsign
 		var text: String = ["全隊，集火%s！", "掩護%s！", "%s，立刻脫離！"][e.order] % name
-		_push(TOWER, "tower", text, 8, 4.0, 0.0)
+		_push(TOWER, "", "tower", text, 8, 4.0, 0.0)
 		return
 	if type == "start":
 		# 開場固定兩人報到，避免一口氣講四句
-		var a := randi() % 4
+		var a := randi() % sim.team_flying(0).size()
 		_say("start", sim.fighters[a], e)
-		_say("start", sim.fighters[(a + 1 + randi() % 3) % 4], e)
+		_say("start", sim.fighters[(a + 1 + randi() % (sim.team_flying(0).size() - 1)) % sim.team_flying(0).size()], e)
 		return
 	if type == "lose":
-		_push(TOWER, "tower", "……全隊請回答。任何人，請回答。", 7, 30.0, 2.0)
+		_push(TOWER, "", "tower", "……全隊請回答。任何人，請回答。", 7, 30.0, 2.0)
 		return
 	if type in ["eject", "kia"]:   # 離開的人不會再說原本排隊中的話
 		_queue = _queue.filter(func(q: Dictionary) -> bool: return q.who != e.who.callsign)
@@ -70,10 +71,10 @@ func update(dt: float) -> void:
 				_say("chatter", pool[randi() % pool.size()], {})
 		return
 	_queue.erase(best)
-	var dur := clampf(0.9 + best.text.length() * 0.095, 1.5, 3.6)
+	var dur := clampf(0.75 + best.text.length() * 0.085, 1.1, 3.4)
 	_busy_until = clock + dur + 0.15
 	_next_chatter = maxf(_next_chatter, clock + 9.0)
-	line_started.emit(best.who, best.persona, best.text, dur)
+	line_started.emit(best.who, best.nick, best.persona, best.text, dur)
 
 
 func idle() -> bool:
@@ -90,12 +91,12 @@ func _say(type: String, f: Fighter, e: Dictionary) -> void:
 		return
 	_last_said[key] = clock
 	# 有人陣亡後，留一段沉默再讓隊友開口
-	_push(f.callsign, f.persona, text, rule[0], rule[2], 3.2 if type == "ally_kia" else 0.0)
+	_push(f.callsign, f.nick, f.persona, text, rule[0], rule[2], 3.2 if type == "ally_kia" else 0.0)
 
 
-func _push(who: String, persona: String, text: String, prio: int, keep: float, delay: float) -> void:
+func _push(who: String, nick: String, persona: String, text: String, prio: int, keep: float, delay: float) -> void:
 	_seq += 1
-	_queue.append({"who": who, "persona": persona, "text": text, "prio": prio, "expire": clock + delay + keep,
+	_queue.append({"who": who, "nick": nick, "persona": persona, "text": text, "prio": prio, "expire": clock + delay + keep,
 		"ready": clock + delay, "seq": _seq})
 	if prio >= 6:   # 重要台詞插隊，清掉閒聊
 		_busy_until = minf(_busy_until, clock + 0.25)
@@ -126,6 +127,7 @@ func pick(type: String, f: Fighter, e: Dictionary) -> String:
 	if _recent.size() > 30:
 		_recent.pop_front()
 	var t: Fighter = e.get("target")
+	raw = _fill(_fill(raw, "{me}", f.callsign), "{n}", other.nick if other else "兄弟")
 	return _fill(_fill(raw, "{t}", t.callsign if t else "敵機"), "{o}", other.callsign if other else "隊友")
 
 

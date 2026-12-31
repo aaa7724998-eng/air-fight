@@ -1,0 +1,348 @@
+class_name CameraRig
+extends RefCounted
+## 鏡頭。玩家是旁觀的指揮官，不是飛行員，所以預設是「導播」：
+## 鏡頭軸線對準「主角 → 對手」，並依戰況換鏡位，而不是黏在機尾看機頭方向。
+
+enum Mode { DIRECTOR, CHASE, COCKPIT }
+enum Shot { DUEL, REAR, SIDE, FLYBY, MISSILE, COCKPIT, WRECK }
+
+const MODE_NAMES := ["導播", "追尾", "座艙"]
+const HEAD_YAW := 2.55          ## 頭加上身體最多能往後轉的角度
+const HEAD_SPEED := {"vet": 4.5, "rookie": 8.0, "ace": 6.0, "care": 5.0}
+
+var sim: BattleSim
+var cam: Camera3D
+var view: BattleView
+var mode := Mode.DIRECTOR
+var shot := Shot.DUEL
+var subject: Fighter
+var follow: Fighter             ## 玩家指定的人；null = 自動挑
+var head := Quaternion.IDENTITY ## 飛行員頭部相對機身的朝向
+var gazing_at := "前方"
+
+var _axis := Vector3.FORWARD
+var _snap := true
+var _shot_t := 0.0
+var _orbit := 0.0
+var _side := 1.0
+var _spot := Vector3.ZERO       ## 固定機位或墜毀點
+var _missile: Missile
+var _drag := Vector2.ZERO
+var _drag_idle := 0.0
+var _shake := 0.0
+var _gaze_t := 0.0
+var _gaze := 0                  ## 0 前方 1 目標 2 後方威脅 3 飛彈
+
+
+func _init(battle: BattleSim, camera: Camera3D, v: BattleView) -> void:
+	sim = battle
+	cam = camera
+	view = v
+	subject = sim.fighters[0]
+	cam.fov = 60.0
+
+
+func in_cockpit() -> bool:
+	return shot == Shot.COCKPIT and subject != null and subject.flying()
+
+
+func set_mode(m: Mode) -> void:
+	mode = m
+	if shot != Shot.WRECK:
+		_begin(_choose_shot())
+
+
+func set_follow(f: Fighter) -> void:
+	follow = f
+	if f and f.flying():
+		_focus_on(f)
+
+
+## 手指拖曳：暫時轉動視角，放開 2 秒後自動回正
+func drag(delta: Vector2) -> void:
+	_drag += Vector2(-delta.x, -delta.y) * 0.0055
+	_drag.x = wrapf(_drag.x, -PI, PI)
+	_drag.y = clampf(_drag.y, -1.2, 1.2)
+	_drag_idle = 0.0
+
+
+func shake(amount: float) -> void:
+	_shake = maxf(_shake, clampf(amount, 0.0, 1.4))
+
+
+func handle(e: Dictionary) -> void:
+	match e.type:
+		"down":
+			if e.who == subject:
+				_spot = e.pos
+				_begin(Shot.WRECK)
+		"launch":
+			# 導播：偶爾跟著飛彈飛出去
+			if mode == Mode.DIRECTOR and e.who == subject and _shot_t > 2.0 and not e.who.in_danger() and randf() < 0.55:
+				_missile = sim.missiles[-1]
+				_begin(Shot.MISSILE)
+		"kill", "kill_multi":
+			if mode == Mode.DIRECTOR and follow == null and e.who.team == 0 and shot != Shot.WRECK \
+					and _shot_t > 2.0 and not subject.in_danger():
+				_focus_on(e.who)
+
+
+func _focus_on(f: Fighter) -> void:
+	if f != subject or shot == Shot.WRECK:
+		subject = f
+		_begin(_choose_shot())
+
+
+func _begin(s: Shot) -> void:
+	shot = s
+	_shot_t = 0.0
+	_drag = Vector2.ZERO
+	_side = 1.0 if randf() < 0.5 else -1.0
+	_orbit = 0.0
+	_snap = s != Shot.WRECK
+	_gaze_t = 0.0
+	head = Quaternion.IDENTITY
+	if s == Shot.FLYBY:
+		# 架在航線前方，等飛機呼嘯而過
+		_spot = subject.pos + subject.vel() * 1.5 + subject.basis.x * _side * 45.0 + Vector3.UP * 14.0
+		_spot.y = maxf(_spot.y, Terrain.height(_spot) + 25.0)
+
+
+func _choose_shot() -> Shot:
+	if mode == Mode.COCKPIT:
+		return Shot.COCKPIT
+	if mode == Mode.CHASE:
+		return Shot.DUEL
+	if subject.threat and subject.threat.pos.distance_to(subject.pos) < 1500.0:
+		return Shot.REAR if randf() < 0.7 else Shot.COCKPIT
+	if subject.target and subject.target.pos.distance_to(subject.pos) < 1600.0:
+		return Shot.DUEL
+	var x := randf()
+	if x < 0.45:
+		return Shot.DUEL
+	return Shot.SIDE if x < 0.75 else Shot.FLYBY
+
+
+## 分數越高越值得拍
+func _interest(f: Fighter) -> float:
+	var s := randf() * 0.5
+	if f.in_danger():
+		s += 2.0
+	if f.firing:
+		s += 2.4
+	if f.lock > 0.8:
+		s += 1.0
+	if f.target and f.target.pos.distance_to(f.pos) < 1500.0:
+		s += 1.0
+	if f.hp / f.max_hp < 0.35:
+		s += 0.8
+	return s
+
+
+func _next_cut() -> void:
+	if follow and follow.flying():
+		subject = follow
+	else:
+		follow = null
+		var best: Fighter
+		var best_s := -1.0
+		for f in sim.team_flying(0):
+			var s := _interest(f)
+			if s > best_s:
+				best_s = s
+				best = f
+		if best == null:
+			return
+		subject = best
+	_begin(_choose_shot())
+
+
+func _should_cut() -> bool:
+	match shot:
+		Shot.WRECK: return _shot_t > 2.6
+		Shot.MISSILE: return _shot_t > 7.0 or (_missile.dead and _shot_t > _orbit + 0.9)
+		Shot.FLYBY: return _shot_t > 3.2
+	if not subject.flying():
+		return true
+	if mode != Mode.DIRECTOR:
+		return false                # 追尾和座艙不會自己跳走
+	match shot:
+		Shot.SIDE: return _shot_t > 4.5
+		Shot.REAR: return _shot_t > 3.0 and (subject.threat == null or _shot_t > 6.5)
+		Shot.COCKPIT: return _shot_t > 5.0
+	if _shot_t > 3.0 and subject.threat and subject.threat.pos.distance_to(subject.pos) < 1300.0:
+		return true
+	return _shot_t > 9.0 or (_shot_t > 5.0 and _interest(subject) < 0.8)
+
+
+func update(dt: float, real: float, a: float) -> void:
+	_shot_t += dt
+	_drag_idle += real
+	if _drag_idle > 2.0:
+		_drag = _drag.lerp(Vector2.ZERO, 1.0 - exp(-3.0 * real))
+	if _should_cut():
+		_next_cut()
+	var p := view.pose(subject, a)
+	match shot:
+		Shot.WRECK:
+			_look(cam.global_position.direction_to(_spot), 4.0 * real)
+			_place(cam.global_position, _axis, 50.0, real)
+		Shot.COCKPIT:
+			_cockpit(p, dt, real, a)
+		Shot.FLYBY:
+			_look(_spot.direction_to(p), 1.0)
+			_place(_spot, _axis, clampf(5000.0 / maxf(_spot.distance_to(p), 90.0), 14.0, 58.0), real)
+		Shot.MISSILE:
+			_missile_shot(real, a)
+		Shot.SIDE:
+			_orbit += dt * 0.22 * _side
+			var dir := -subject.fwd().rotated(Vector3.UP, PI + (0.9 + _orbit) * _side)
+			_look(Vector3(dir.x, -0.12, dir.z).normalized(), 3.0 * dt)
+			_follow_cam(p, 88.0, 2.0, 56.0, real)
+		Shot.REAR:
+			# 從主角前方往回看：主角在前景，咬尾的敵機在後面
+			var to := -subject.fwd()
+			if subject.threat:
+				to = p.direction_to(view.pose(subject.threat, a))
+			_look(to, 4.0 * dt)
+			_follow_cam(p, 80.0, 15.0, 54.0, real)
+		_:
+			var want := subject.fwd()
+			var t := subject.target
+			if t and t.flying():
+				var d := t.pos.distance_to(subject.pos)
+				# 導播模式完全跟著對手走；追尾模式只偏一部分，保留駕駛感
+				var pull := (0.97 if d < 2600.0 else 0.7) if mode == Mode.DIRECTOR else 0.4
+				var to_t := p.direction_to(view.pose(t, a))
+				if want.dot(to_t) > -0.95:
+					want = want.slerp(to_t, pull).normalized()
+			_look(want, (2.4 if mode == Mode.DIRECTOR else 4.0) * dt)
+			_follow_cam(p, 74.0 + clampf(subject.speed - 300.0, 0.0, 250.0) * 0.09, 16.0,
+				56.0 + clampf((subject.speed - 250.0) / 300.0, 0.0, 1.0) * 18.0, real)
+
+
+func _look(dir: Vector3, k: float) -> void:
+	if _snap:
+		_axis = dir
+		_snap = false
+	elif _axis.dot(dir) > -0.98:
+		_axis = _axis.slerp(dir, 1.0 - exp(-k)).normalized()
+	else:
+		_axis = _axis.rotated(Vector3.UP, k)
+	# 避免正上正下造成畫面翻轉
+	_axis.y = clampf(_axis.y, -0.9, 0.9)
+	_axis = _axis.normalized()
+
+
+func _follow_cam(p: Vector3, dist: float, lift: float, fov: float, real: float) -> void:
+	var dir := _axis.rotated(Vector3.UP, _drag.x)
+	dir = dir.rotated(dir.cross(Vector3.UP).normalized(), clampf(_drag.y, -1.0, 1.0))
+	if absf(dir.y) > 0.95:
+		dir.y = 0.95 * signf(dir.y)
+		dir = dir.normalized()
+	var at := p - dir * dist + Vector3.UP * lift
+	at.y = maxf(at.y, Terrain.height(at) + 15.0)
+	_place(at, dir, fov, real)
+
+
+## 導播鏡頭保持水平線，只有追尾模式會輕微跟著傾斜
+func _place(at: Vector3, dir: Vector3, fov: float, real: float) -> void:
+	var up := Vector3.UP
+	if mode == Mode.CHASE and shot == Shot.DUEL:
+		up = Vector3.UP.lerp(subject.basis.y, 0.3).normalized()
+	cam.global_position = at
+	cam.global_basis = Basis.looking_at(dir, up)
+	cam.fov = lerpf(cam.fov, fov, 1.0 - exp(-4.0 * real))
+	_apply_shake(real)
+
+
+func _apply_shake(real: float) -> void:
+	if _shake > 0.0:
+		_shake = maxf(0.0, _shake - real * 2.2)
+		cam.rotate_object_local(Vector3.RIGHT, randf_range(-1, 1) * _shake * 0.018)
+		cam.rotate_object_local(Vector3.UP, randf_range(-1, 1) * _shake * 0.018)
+
+
+func _missile_shot(real: float, a: float) -> void:
+	if _missile.dead:
+		if _orbit == 0.0:
+			_orbit = _shot_t        # 記下爆炸時刻，停留看結果
+		_place(cam.global_position, _axis, 45.0, real)
+		return
+	var p := view.missile_pos(_missile, a)
+	var dir := _missile.dir
+	if _missile.target:
+		dir = p.direction_to(view.pose(_missile.target, a))
+	_look(dir, 6.0 * real)
+	_place(p - _axis * 42.0 + Vector3.UP * 7.0, _axis, 50.0, real)
+
+
+# ---------------------------------------------------------------- 第一人稱
+
+func _cockpit(p: Vector3, dt: float, real: float, a: float) -> void:
+	var body := view.plane_basis(subject, a)
+	_gaze_t -= dt
+	if _gaze_t <= 0.0 or not _gaze_valid():
+		_pick_gaze()
+	var dir := Vector3.FORWARD
+	var at := Vector3.ZERO
+	match _gaze:
+		1: at = view.pose(subject.target, a)
+		2: at = view.pose(subject.threat, a)
+		3:
+			var m := sim.incoming(subject)
+			at = view.missile_pos(m, a)
+	if _gaze > 0:
+		dir = body.inverse() * p.direction_to(at)
+	var yaw := clampf(atan2(-dir.x, -dir.z) + _drag.x, -HEAD_YAW, HEAD_YAW)
+	var pitch := clampf(asin(clampf(dir.y, -1.0, 1.0)) + _drag.y, -0.45, 1.35)
+	var want := Quaternion(Vector3.UP, yaw) * Quaternion(Vector3.RIGHT, pitch)
+	# 先回正再轉向另一側，頭才不會穿過座椅背後
+	var cur_yaw := (Basis(head) * Vector3.FORWARD)
+	if absf(yaw - atan2(-cur_yaw.x, -cur_yaw.z)) > PI:
+		want = Quaternion.IDENTITY
+	head = head.slerp(want, 1.0 - exp(-float(HEAD_SPEED.get(subject.persona, 5.0)) * real)).normalized()
+	# 往後看時身體會向側邊傾，避開座椅頭枕
+	var fw := Basis(head) * Vector3.FORWARD
+	var lean := Vector3(-signf(fw.z) * 0.0 + fw.x * 0.1, 0, 0)
+	if fw.z > 0.0:
+		lean.x = signf(fw.x if absf(fw.x) > 0.02 else 1.0) * 0.26
+	var g := clampf(-subject.accel / 60.0, 0.0, 1.0)
+	var eye := PlaneMeshBuilder.EYE + lean + Vector3.DOWN * 0.03 * g
+	cam.global_position = p + body * (eye * BattleView.PLANE_SCALE)
+	cam.global_basis = body * Basis(head)
+	cam.fov = lerpf(cam.fov, 66.0, 1.0 - exp(-6.0 * real))
+	if subject.firing:
+		_shake = maxf(_shake, 0.12)
+	_apply_shake(real)
+
+
+func _gaze_valid() -> bool:
+	match _gaze:
+		1: return subject.target != null and subject.target.flying()
+		2: return subject.threat != null
+		3: return sim.incoming(subject) != null
+	return true
+
+
+func _pick_gaze() -> void:
+	var options: Array[Vector2] = [Vector2(0, 0.7)]       # (看哪裡, 權重)
+	if sim.incoming(subject):
+		options.append(Vector2(3, 5.0))
+	if subject.threat:
+		options.append(Vector2(2, 2.2))
+	if subject.target and subject.target.flying():
+		options.append(Vector2(1, 6.0 if subject.firing or subject.lock > 0.5 else 2.6))
+	var total := 0.0
+	for o in options:
+		total += o.y
+	var x := randf() * total
+	for o in options:
+		x -= o.y
+		if x <= 0.0:
+			_gaze = int(o.x)
+			break
+	# 菜鳥東張西望，老鳥看得穩
+	var calm: float = 0.6 if subject.persona == "rookie" else 1.0
+	_gaze_t = randf_range(1.0, 2.6) * calm * (0.6 if _gaze == 0 else 1.0)
+	gazing_at = ["前方", "目標", "六點鐘", "飛彈"][_gaze]

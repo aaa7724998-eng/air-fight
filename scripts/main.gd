@@ -16,12 +16,14 @@ var view: BattleView
 var hud: Hud
 var sfx := Sfx.new()
 var battle_seed := -1          ## 測試時可指定
+var flights := 1               ## 每方小隊數；目前只用 1，介面已能容納 3
 var _ui := CanvasLayer.new()
 var _panel: Control
 var _acc := 0.0
 var _scale := 1.0
 var _end_t := 0.0
 var _paused := false
+var _cam_mode := 0             ## 換場後保留鏡頭模式
 
 
 func _ready() -> void:
@@ -38,7 +40,7 @@ func _new_battle() -> void:
 		view.queue_free()
 		hud.queue_free()
 		sim.dispose()
-	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi())
+	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), 0.5, flights)
 	radio = RadioDirector.new(sim)
 	view = BattleView.new()
 	add_child(view)
@@ -46,12 +48,16 @@ func _new_battle() -> void:
 	hud = Hud.new()
 	_ui.add_child(hud)
 	hud.setup(sim, view)
+	view.rig.set_mode(_cam_mode)
+	hud.mode_changed.connect(func(m: int) -> void:
+		_cam_mode = m
+		view.rig.set_mode(m))
 	hud.hide()
-	radio.line_started.connect(func(who: String, persona: String, text: String, dur: float) -> void:
-		hud.say(who, persona, text, dur)
+	radio.line_started.connect(func(who: String, nick: String, persona: String, text: String, dur: float) -> void:
+		hud.say(who, nick, persona, text, dur)
 		sfx.speak(persona, dur))
 	hud.order_given.connect(_on_order)
-	hud.follow_requested.connect(view.set_follow)
+	hud.follow_requested.connect(view.rig.set_follow)
 	hud.pause_requested.connect(_show_pause)
 	_acc = 0.0
 	_scale = 1.0
@@ -78,6 +84,7 @@ func _process(real: float) -> void:
 			for e in sim.drain():
 				radio.handle(e)
 				view.handle(e)
+				hud.handle(e)
 			if sim.result != BattleSim.Result.ONGOING:
 				_acc = STEP
 				hud.pending = -1
@@ -178,13 +185,13 @@ func _show_briefing() -> void:
 	var v := _open_panel(0.62)
 	_label(v, "空戰指揮官", 54)
 	_label(v, "你是「高塔」。他們自己會飛，你決定先打誰、先救誰、讓誰回家。", 25, Color(0.75, 0.85, 0.92))
-	for f in sim.team_flying(0):
+	for f in sim.fighters.slice(0, 4):
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
-		_label(h, f.callsign, 32, BattleView.ACCENTS[f.id], 90)
-		_label(h, f.tag, 24, Color(1, 1, 1, 0.7), 90)
+		_label(h, f.callsign, 32, BattleView.ACCENTS[f.slot], 110)
+		_label(h, "%s　%s" % [f.nick, f.tag], 24, Color(1, 1, 1, 0.7), 170)
 		_label(h, INTRO[f.persona], 26, Color.WHITE, 620)
-	_label(v, "點下方指令，再點目標。選擇期間時間會變慢。", 23, WARN_TEXT)
+	_label(v, "點指令會展開戰術地圖並放慢時間，再點地圖或上方編隊選目標。", 23, WARN_TEXT)
 	_button(_row(v), "出擊", _close_panel)
 
 
@@ -226,10 +233,10 @@ func _show_result() -> void:
 		var h := _row(v)
 		h.alignment = BoxContainer.ALIGNMENT_BEGIN
 		var dead := f.fate == Fighter.Fate.KIA
-		_label(h, f.callsign, 32, BattleView.ACCENTS[f.id].darkened(0.45 if dead else 0.0), 100)
+		_label(h, "%s %s" % [f.callsign, f.nick], 30, BattleView.ACCENTS[f.slot].darkened(0.45 if dead else 0.0), 190)
 		_label(h, fate, 28, Hud.FOE if dead else Color(0.7, 0.95, 0.8), 150)
 		_label(h, "擊落 %d" % f.kills, 26, Color.WHITE, 120)
 		_label(h, "救援 %d" % f.saves, 26, Color.WHITE, 120)
-		_label(h, ("被%s救過一命" % f.saved_by.callsign if f.saved_by.team == 0 else "") if f.saved_by else "", 22, Color(1, 1, 1, 0.65), 240)
+		_label(h, ("被%s救過一命" % f.saved_by.nick if f.saved_by.team == 0 else "") if f.saved_by else "", 22, Color(1, 1, 1, 0.65), 240)
 	_label(v, "四個人都回來了。" if lost == 0 else "有 %d 個座位空了。" % lost, 27, WARN_TEXT)
 	_button(_row(v), "再次出擊", _restart)

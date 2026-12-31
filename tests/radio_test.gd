@@ -35,8 +35,8 @@ func _init() -> void:
 		var sim := BattleSim.new(s + 50)
 		var radio := RadioDirector.new(sim)
 		var log: Array[String] = []
-		radio.line_started.connect(func(who: String, _p: String, text: String, _d: float) -> void:
-			log.append("%5.1f %s：%s" % [radio.clock, who, text]))
+		radio.line_started.connect(func(who: String, nick: String, _p: String, text: String, _d: float) -> void:
+			log.append("%5.1f %s %s：%s" % [radio.clock, who, nick, text]))
 		var n := 0
 		while (sim.result == BattleSim.Result.ONGOING or not radio.idle()) and radio.clock < 300.0:
 			sim.step(1.0 / 60.0)

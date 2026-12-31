@@ -60,27 +60,21 @@ func _ready() -> void:
 	ocean.mesh = plane
 	add_child(ocean)
 
-	for d: Array in [[Vector2(-1500, -900), 1900.0, 620.0, 3], [Vector2(2700, 1400), 1300.0, 420.0, 8],
-			[Vector2(900, -4300), 2300.0, 850.0, 14], [Vector2(-4600, 3000), 1700.0, 560.0, 21]]:
-		_island(d[0], d[1], d[2], d[3])
+	for i in Terrain.ISLANDS.size():
+		_island(i)
 	_clouds()
 
 
-func _island(at: Vector2, radius: float, height: float, noise_seed: int) -> void:
-	var n := FastNoiseLite.new()
-	n.seed = noise_seed
-	n.frequency = 1.6 / radius
-	n.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	n.fractal_octaves = 5
-	const RES := 72
+func _island(idx: int) -> void:
+	var at: Vector2 = Terrain.ISLANDS[idx][0]
+	var radius: float = Terrain.ISLANDS[idx][1]
+	var height: float = Terrain.ISLANDS[idx][2]
+	const RES := 80
 	var h := PackedFloat32Array()
 	h.resize((RES + 1) * (RES + 1))
 	for z in RES + 1:
 		for x in RES + 1:
-			var p := Vector2(x, z) / RES * 2.0 - Vector2.ONE
-			var fall := clampf(1.0 - p.length() * (1.0 + 0.25 * n.get_noise_2d(p.x * radius * 0.5, 999.0)), 0.0, 1.0)
-			var v := 0.5 + 0.5 * n.get_noise_2d(p.x * radius, p.y * radius)
-			h[z * (RES + 1) + x] = fall * fall * (3.0 - 2.0 * fall) * (0.25 + v) * height - 18.0
+			h[z * (RES + 1) + x] = Terrain.island_height(idx, (float(x) / RES * 2.0 - 1.0) * radius, (float(z) / RES * 2.0 - 1.0) * radius)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_smooth_group(-1)
@@ -151,13 +145,13 @@ func _clouds() -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = quad
-	const CLOUDS := 46
+	const CLOUDS := 60
 	const PUFFS := 6
 	mm.instance_count = CLOUDS * PUFFS
 	for c in CLOUDS:
-		var centre := Vector3(rng.randf_range(-8000, 8000), rng.randf_range(900, 1500), rng.randf_range(-8000, 8000))
+		var centre := Vector3(rng.randf_range(-10000, 10000), rng.randf_range(1100, 2000), rng.randf_range(-10000, 10000))
 		if c % 4 == 0:
-			centre.y = rng.randf_range(2300, 3100)
+			centre.y = rng.randf_range(2900, 4200)
 		var size := rng.randf_range(330, 800)
 		for p in PUFFS:
 			var at := centre + Vector3(rng.randf_range(-1, 1) * size, rng.randf_range(-0.1, 0.22) * size, rng.randf_range(-0.6, 0.6) * size)
@@ -168,5 +162,5 @@ func _clouds() -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-10000, 0, -10000), Vector3(20000, 5000, 20000))
+	mi.custom_aabb = AABB(Vector3(-12000, 0, -12000), Vector3(24000, 6000, 24000))
 	add_child(mi)
