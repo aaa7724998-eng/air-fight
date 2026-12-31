@@ -38,6 +38,7 @@ var move_cd := 0.0
 var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
+var npc := false         ## 正規空軍：不歸玩家指揮，不算進勝負，數量多、技術差
 var wind := false        ## ACE 隊：不會被擊落，飛行不受重力和能量限制
 var prime := false       ## ACE1：全世界最強，連 SHADOW 22 也贏不了他
 var rearm_t := 0.0

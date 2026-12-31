@@ -89,7 +89,7 @@ static func layout(m: Mission) -> Array:
 			add.call("HELI", -300.0, 400.0)
 			add.call("HELI", 300.0, 500.0)
 		Kind.PUSH:
-			for i in 8:
+			for i in m.tanks:
 				add.call("TANK", (i % 4 - 1.5) * 130.0, 2500.0 + (i / 4) * 130.0, false, 0, Vector2((i % 4 - 1.5) * 130.0, -200.0))
 			for i in 6:
 				add.call("TANK", (i - 2.5) * 190.0, 700.0 + (i % 2) * 220.0, true)
@@ -119,7 +119,7 @@ static func layout(m: Mission) -> Array:
 			add.call("BUNKER", 250.0, 380.0)
 			add.call("HELI", -200.0, 500.0)
 		Kind.LANDING:
-			for i in 8:
+			for i in 8 - mini(m.fleet, 3):       # 近海的我方艦隊先擋掉幾艘
 				add.call("LANDER", (i % 4 - 1.5) * 260.0, 4300.0 + (i / 4) * 420.0, true, 1, Vector2((i % 4 - 1.5) * 200.0, 600.0))
 			add.call("DESTROYER", 0.0, 4700.0)
 		Kind.ARMOR:

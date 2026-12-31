@@ -40,6 +40,8 @@ func _init(battle: BattleSim) -> void:
 
 func handle(e: Dictionary) -> void:
 	var type: String = e.type
+	if e.who and e.who.npc:           # 正規軍不上精英頻道
+		return
 	_enemy(type, e)
 	if type == "order":
 		var text: String = ["", "%s，纏住敵機！" % e.squad, "%s，去打%s！" % [e.squad, sim.mission.word()], "%s，掩護%s！" % [e.squad, e.group],
@@ -51,7 +53,7 @@ func handle(e: Dictionary) -> void:
 			_push(AWACS, "", "care", "這裡是預警機天眼，已就位。整片天空我都看得到，放心飛。", 5, 12.0, 1.0)
 		for sq in sim.squads:      # 每個小隊的隊長報到
 			var talkers := sq.members.filter(func(f: Fighter) -> bool: return not f.quiet)
-			if sq.team == 0 and not talkers.is_empty():
+			if sq.team == 0 and sq.index < BattleSim.REGULAR and not talkers.is_empty():
 				_say("start", talkers[0], e)
 		_warn_shadow(sim.squads.filter(func(q: Squad) -> bool: return q.team == 1 and q.launch_at < 0.0))
 		return

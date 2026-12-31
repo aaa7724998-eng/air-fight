@@ -19,9 +19,19 @@ func _init() -> void:
 			while c.alive() and c.provinces(nation).size() < Campaign.HEGEMONY and c.turn < 400:
 				var best := -1
 				var best_p := 0.55
-				var roles := _roles(c, false)
+				var roles := []
 				for i in c.owner.size():
 					if c.can_attack(i):
+						# 機器人先讓精英移防到旁邊，預備隊也往那裡放
+						var beside: int = Campaign.info(i).near.filter(c.mine)[0]
+						if best < 0:
+							for q in Campaign.SQUADS:
+								c.rebase(q, beside)
+							while c.reinforce(2, beside) or c.reinforce(0, beside):
+								pass
+						roles = _roles(c, i, false)
+						if roles.count(0) == 4:
+							continue
 						var m := c.attack_mission(i)
 						m.gears = c.gears()
 						var p := m.predict(roles)
@@ -38,6 +48,7 @@ func _init() -> void:
 				else:
 					var m := c.attack_mission(best)
 					m.gears = c.gears()
+					roles = _roles(c, best, false)
 					fights += 1
 					var won := c.rng.randf() < m.predict(roles)
 					c.finish_attack(best, won, 4, _losses(m.predict_loss(roles), roles))
@@ -46,7 +57,7 @@ func _init() -> void:
 					threats += 1
 					var m := c.defend_mission()
 					m.gears = c.gears()
-					var r := _roles(c, true)
+					var r := _roles(c, c.threat.to, true)
 					if r.count(0) == 4:
 						c.defend_by_ground()
 					else:
@@ -64,7 +75,7 @@ func _init() -> void:
 			if s == 0:
 				c.save()
 				var d := Campaign.load_save()
-				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat or d.wins != c.wins or d.siege != c.siege or d.siege_by != c.siege_by or d.hired != c.hired)
+				bad += int(d == null or d.owner != c.owner or d.funds != c.funds or d.rng.state != c.rng.state or d.threat != c.threat or d.wins != c.wins or d.forces != c.forces or d.bases != c.bases or d.reserve != c.reserve or d.siege != c.siege or d.siege_by != c.siege_by or d.hired != c.hired)
 				Campaign.erase()
 		print("%s 稱霸 %d%% 亡國 %d%% 平均 %d 週，第 40 週 %.1f 省，每場戰役 %.0f 戰、整備 %.0f 週、被攻 %.0f 次，最大敵國 %d 省" % [Campaign.NATIONS[nation].short,
 			100 * win / n, 100 * dead / n, turns / n, at10 / float(n), fights / float(n), skipped / float(n), threats / float(n), dominant])
@@ -72,15 +83,16 @@ func _init() -> void:
 	quit(1 if bad else 0)
 
 
-func _roles(c: Campaign, defend: bool) -> Array:
+func _roles(c: Campaign, at: int, defend: bool) -> Array:
 	var want: Array = [1, 1, 1] if defend else [1, 3, 2]
-	var ready := range(Campaign.SQUADS).filter(func(i: int) -> bool: return c.available(i))
+	var ready := range(Campaign.SQUADS).filter(func(i: int) -> bool: return c.ready(i, at))
 	var out := [0, 0, 0, 0]
 	if defend:
 		for i: int in ready:
 			out[i] = 1
 	else:
-		out[BattleSim.ACE_SQUAD] = 2
+		if BattleSim.ACE_SQUAD in ready:
+			out[BattleSim.ACE_SQUAD] = 2
 		for i: int in ready:
 			if i != BattleSim.ACE_SQUAD:
 				out[i] = want[i]

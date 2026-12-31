@@ -105,7 +105,7 @@ func tick(real: float, a: float) -> void:
 	confirm_t -= real
 	if sel.leader() == null:       # 選中的小隊沒人了，自動換下一隊
 		for q in sim.squads:
-			if q.team == 0 and q.leader():
+			if q.team == 0 and q.index < BattleSim.REGULAR and q.leader():
 				sel = q
 				confirm_t = 0.0
 				break
@@ -133,6 +133,8 @@ func _layout() -> void:
 	_rows.clear()
 	var rows: Array[int] = [0, 0]
 	for q in sim.squads:
+		if q.index >= BattleSim.REGULAR:
+			continue
 		var x := m.x if q.team == 0 else size.x - m.y - 4 * (CELL.x + 4) + 4
 		var y := (18.0 if q.team == 0 else 96.0) + rows[q.team] * 94.0
 		rows[q.team] += 1
@@ -221,7 +223,7 @@ func _tap_ui(p: Vector2) -> bool:
 			var best := 60.0
 			var hit: Fighter
 			for f in sim.fighters:
-				if f.flying() and f.team == 0:
+				if f.flying() and f.team == 0 and not f.npc:
 					var d := _map_point(f.pos).distance_to(p)
 					if d < best:
 						best = d
@@ -241,7 +243,7 @@ func _tap_world(p: Vector2) -> void:
 	var best := 80.0
 	var hit: Fighter
 	for f in sim.fighters:
-		if f.flying() and f.team == 0 and not view.cam.is_position_behind(f.pos):
+		if f.flying() and f.team == 0 and not f.npc and not view.cam.is_position_behind(f.pos):
 			var d := view.cam.unproject_position(view.pose(f, alpha)).distance_to(p)
 			if d < best:
 				best = d
@@ -325,6 +327,14 @@ func _draw_markers() -> void:
 	for f in sim.fighters:
 		if not f.flying():
 			continue
+		if f.npc:                      # 正規軍只畫一個小點，把畫面留給精英
+			var at := view.pose(f, alpha)
+			if not view.cam.is_position_behind(at):
+				var dot := view.cam.unproject_position(at)
+				if screen.has_point(dot) and f != subject.target:
+					draw_circle(dot, 3.5, Color(FOE if f.team == 1 else ALLY, 0.7))
+			if f != subject.target:
+				continue
 		var c := FOE if f.team == 1 else ALLY
 		var pos := view.pose(f, alpha)
 		if view.cam.is_position_behind(pos):
@@ -450,7 +460,7 @@ func _draw_radar() -> void:
 			d = d.normalized() * (RADAR_R - 7.0)
 		var c := Color.WHITE if f == view.rig.subject else (ALLY if f.team == 0 else FOE)
 		var dir := (rot * Vector2(f.fwd().x, f.fwd().z)).normalized()
-		_arrow(_radar + d, dir, 6.0 if edge else 9.0, Color(c, 0.6 if edge else 1.0))
+		_arrow(_radar + d, dir, 5.0 if f.npc else 6.0 if edge else 9.0, Color(c, 0.6 if edge else 1.0))
 
 
 func _map_point(p: Vector3) -> Vector2:
@@ -493,7 +503,9 @@ func _draw_map() -> void:
 			continue
 		var p := _map_point(f.pos)
 		var c := ALLY if f.team == 0 else FOE
-		_arrow(p, Vector2(f.fwd().x, f.fwd().z).normalized(), 13.0, c)
+		_arrow(p, Vector2(f.fwd().x, f.fwd().z).normalized(), 8.0 if f.npc else 13.0, Color(c, 0.6 if f.npc else 1.0))
+		if f.npc:
+			continue
 		# 隊長標隊名，其他人只標編號，飛機多也不會糊成一團
 		var chief := f == f.squad.leader()
 		_text(p + Vector2(17, -8), f.squad.name if chief else str(f.shadow if f.shadow else f.slot + 1), 22 if chief else 17,

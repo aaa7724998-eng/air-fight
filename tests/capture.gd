@@ -133,6 +133,26 @@ func _world() -> void:
 		c.finish_attack(goal, true, 4, [0, 0, 0, 0])
 	_check(c.owner[goal] == 1 and c.siege[goal] == 0 and first != Theater.kind(goal), "攻破所有階段後領土轉移，各階段戰場不同")
 	await _shot("w_after")
+	# 部署：增援、調動、移防
+	map.open(c)
+	var home: int = c.bases[BattleSim.ACE_SQUAD]
+	await _tap(map.spot(goal))
+	await _frames(3)
+	await _shot("w_deploy")
+	var land := c.force(0, goal)
+	await _tap(map.find_child("Add_0", true, false).get_global_rect().get_center())
+	await _frames(3)
+	_check(c.force(0, goal) == land + 1, "預備隊增援陸軍")
+	await _tap(map.find_child("Base_3", true, false).get_global_rect().get_center())
+	await _frames(3)
+	_check(c.bases[3] == goal and home != goal and not c.can_rebase(3, home), "ACE 移防，一週一次")
+	await _tap(map.find_child("Out_0", true, false).get_global_rect().get_center())
+	await _frames(3)
+	await _shot("w_shift")
+	var land_home := c.force(0, home)
+	await _tap(map.spot(home))
+	await _frames(3)
+	_check(c.force(0, home) == mini(5, land_home + 1) and c.shifts == Campaign.SHIFTS - 1, "把陸軍調到別省")
 	# 造一個來犯的敵人
 	for i in c.owner.size():
 		if not c.mine(i) and Campaign.info(i).near.any(c.mine):

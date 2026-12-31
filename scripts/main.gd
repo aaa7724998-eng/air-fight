@@ -51,6 +51,8 @@ func _scout() -> void:
 		mission.kind = Theater.kind(mission.place)
 		mission.base_name = Campaign.info(mission.place).name
 		mission.climate = Campaign.info(mission.place).climate
+		mission.allies = 8
+		mission.foes = 8
 
 
 func _new_battle() -> void:
@@ -251,8 +253,8 @@ func _show_briefing() -> void:
 		for p: Dictionary in BattleSim.ROSTER[i].slice(0, mission.aces if i == BattleSim.ACE_SQUAD else 4):
 			_label(names, p.nick, 23, BattleView.ACCENTS[["vet", "rookie", "ace", "care"].find(p.persona)])
 		_label(names, "戰力 %d" % mission.squad_power(i), 21, Color(1, 1, 1, 0.6))
-		var short := campaign != null and not campaign.available(i)
-		_label(col, "缺 %d 架飛機，補滿前不能出擊。" % campaign.lost[i] if short else INTRO[i], 20, Hud.FOE if short else Color(1, 1, 1, 0.75), 500)
+		var short := campaign != null and not campaign.ready(i, mission.place)
+		_label(col, ("缺 %d 架飛機，補滿前不能出擊。" % campaign.lost[i] if campaign.lost[i] > 0 else "駐紮在%s，不在航程內。" % Campaign.info(campaign.bases[i]).name) if short else INTRO[i], 20, Hud.FOE if short else Color(1, 1, 1, 0.75), 500)
 		for d: Array in ROLES:
 			var b := _button(h, d[0], func() -> void:
 				roles[i] = d[1]
@@ -260,10 +262,13 @@ func _show_briefing() -> void:
 			b.custom_minimum_size = Vector2(142, 66)
 			b.add_theme_font_size_override("font_size", 25)
 			b.name = "Role_%d_%d" % [i, d[1]]
-			var grounded := campaign != null and not campaign.available(i)
+			var grounded := campaign != null and not campaign.ready(i, mission.place)
 			b.disabled = d[1] != Squad.Order.NONE and (grounded or d[1] == Squad.Order.STRIKE and not mission.has_targets() or mission.defend and d[1] == Squad.Order.ESCORT)
 			if b.disabled:
 				b.modulate.a = 0.35
+	if mission.allies + mission.foes > 0:
+		_label(v, "正規軍　我方戰機 %d　敵方戰機 %d%s%s" % [mission.allies, mission.foes, "　我方戰車 %d" % mission.tanks if mission.kind == Theater.Kind.PUSH else "",
+			"　陸軍讓防線更堅固" if mission.fortify > 0 else ("　艦隊先行砲擊" if mission.fleet > 0 and not mission.defend else "")], 21, Color(0.8, 0.88, 0.94))
 	_label(v, "空中支援 %d 次（轟炸或飛彈齊射）%s" % [mission.support, "　預警機 天眼 %d 級：全隊技術、閃避、飛彈射程提升" % mission.awacs if mission.awacs > 0 else ""], 21, Color(0.8, 0.88, 0.94))
 	var going := roles.any(func(o: int) -> bool: return o != Squad.Order.NONE)
 	var p := mission.predict(roles)
@@ -345,13 +350,13 @@ func _plan(m: Mission) -> void:
 	mission = m
 	mission.gears = campaign.gears()
 	for i in roles.size():
-		if not campaign.available(i):
+		if not campaign.ready(i, m.place):
 			roles[i] = Squad.Order.NONE
 		elif m.defend and roles[i] != Squad.Order.NONE:
 			roles[i] = Squad.Order.STRIKE if i == 1 and m.has_targets() else Squad.Order.AIR
-	if roles.count(Squad.Order.NONE) == roles.size():
+	if roles.count(Squad.Order.NONE) == roles.size() and campaign.ready(BattleSim.ACE_SQUAD, m.place):
 		roles[BattleSim.ACE_SQUAD] = Squad.Order.AIR
-	if m.has_targets() and Squad.Order.STRIKE not in roles:
+	if m.has_targets() and Squad.Order.STRIKE not in roles and campaign.ready(BattleSim.ACE_SQUAD, m.place):
 		roles[BattleSim.ACE_SQUAD] = Squad.Order.STRIKE      # 總得有人去打機場
 	_show_briefing()
 
@@ -359,14 +364,19 @@ func _plan(m: Mission) -> void:
 ## 把戰果記進戰役：領土轉移、損失，然後其他國家行動
 func _settle(won: bool) -> void:
 	var losses := [0, 0, 0, 0]
+	var regular := [0, 0]           # 雙方正規空軍的損失
 	var downed := 0
 	for f in sim.fighters:
+		if f.npc:
+			regular[f.team] += int(f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED])
+			continue
 		if f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]:
 			if f.team == 0:
 				losses[f.flight] += 1
 			else:
 				downed += 1
 	campaign.news.clear()
+	campaign.wear(mission.place, regular, mission.tanks - sim.column_left() if mission.kind == Theater.Kind.PUSH else 0, won)
 	if mission.defend:
 		campaign.finish_defence(won, losses)
 	else:
@@ -388,7 +398,7 @@ func _last_stage() -> bool:
 func _show_result() -> void:
 	var v := _open_panel(0.78)
 	v.add_theme_constant_override("separation", 14)
-	var mine := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 0)
+	var mine := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 0 and not f.npc)
 	var count := func(fate: Fighter.Fate) -> int: return mine.filter(func(f: Fighter) -> bool: return f.fate == fate).size()
 	var dead: int = count.call(Fighter.Fate.KIA)
 	var lost: int = dead + count.call(Fighter.Fate.EJECTED)
@@ -407,7 +417,7 @@ func _show_result() -> void:
 	var cols := _row(v)
 	cols.add_theme_constant_override("separation", 40)
 	for sq in sim.squads:
-		if sq.team != 0:
+		if sq.team != 0 or sq.index >= BattleSim.REGULAR:
 			continue
 		var col := VBoxContainer.new()
 		cols.add_child(col)

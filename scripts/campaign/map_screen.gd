@@ -21,6 +21,7 @@ var _over := Control.new()      ## 名稱、航線、箭頭畫在地圖上層
 var _side := PanelContainer.new()
 var _map := Rect2()
 var _t := 0.0
+var moving := {}                ## 正在調動的兵力：{"kind", "from"}，等玩家點目的地
 var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
 var _known: Array[int] = []     ## 上次畫出來的歸屬，用來找出易主的省份
 
@@ -71,6 +72,7 @@ func _ready() -> void:
 func open(c: Campaign) -> void:
 	campaign = c
 	sel = -1
+	moving = {}
 	var now: Array[int] = []
 	for i in WorldData.PROVINCES.size():
 		now.append(c.owner[i] if c else WorldData.PROVINCES[i].nation)
@@ -144,7 +146,18 @@ func _paint() -> void:
 func _gui_input(ev: InputEvent) -> void:
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 		var i := province_at(ev.position)
-		if i >= 0:
+		if not moving.is_empty():
+			if i >= 0 and campaign.shift(moving.kind, moving.from, i):
+				campaign.save()
+				sel = i
+			moving = {}
+			_paint()
+			_rebuild()
+		elif i < 0 and campaign and campaign.threat.is_empty():      # 點海面取消選取
+			sel = -1
+			_paint()
+			_rebuild()
+		elif i >= 0:
 			sel = i if campaign else int(WorldData.PROVINCES[i].nation)
 			_paint()
 			_rebuild()
@@ -188,10 +201,20 @@ func _draw_over() -> void:
 		elif p.landmark != "":
 			_over.draw_colored_polygon([at + Vector2(0, -26), at + Vector2(8, -12), at + Vector2(-8, -12)], Color(1, 1, 1, 0.85))
 		_text(at + Vector2(0, 6), p.name, 19 if p.capital else 17, Color.WHITE if i == sel or hot or campaign == null else Color(1, 1, 1, 0.82))
+		if campaign and campaign.mine(i):            # 我方兵力與駐紮的精英
+			var dim := moving.is_empty() or campaign.can_shift(moving.kind, moving.from, i)
+			var kinds := [0, 1, 2] if Campaign.coastal(i) else [0, 2]
+			for x in kinds.size():
+				var k: int = kinds[x]
+				var n := campaign.force(k, i)
+				_text(at + Vector2((x - (kinds.size() - 1) * 0.5) * 32.0, 23), "%s%d" % [["陸", "海", "空"][k], n], 16, Color([Color("a8d08a"), Color("7fc4ff"), Color("ffffff")][k], (1.0 if n > 0 else 0.45) * (1.0 if dim else 0.3)))
+			var here := range(Campaign.SQUADS).filter(func(q: int) -> bool: return campaign.hired[q] == 1 and campaign.bases[q] == i)
+			if not here.is_empty():
+				_text(at + Vector2(0, -30 if p.capital or p.landmark != "" else -16), "・".join(here.map(func(q: int) -> String: return BattleSim.ALLY_FLIGHTS[q])), 14, GOLD)
 		if campaign and campaign.siege[i] > 0:       # 推進進度條
 			var total := campaign.depth(i)
 			for k in total:
-				var bar := Rect2(at + Vector2((k - total * 0.5) * 12.0 + 1.0, 23), Vector2(10, 5))
+				var bar := Rect2(at + Vector2((k - total * 0.5) * 12.0 + 1.0, 28), Vector2(10, 5))
 				_over.draw_rect(bar.grow(1.0), Color(0, 0, 0, 0.6))
 				_over.draw_rect(bar, Campaign.NATIONS[campaign.siege_by[i]].color.lightened(0.3) if k < campaign.siege[i] else Color(1, 1, 1, 0.25))
 		if campaign and not campaign.mine(i):        # 駐軍小隊數
@@ -321,10 +344,11 @@ func _state_panel(v: VBoxContainer) -> void:
 		return
 	_rule(v)
 	var full := c.aces() == 4
+	var roster := sel < 0 and c.threat.is_empty()      # 選了省份就把版面讓給省份資訊
 	_label(v, "ACE 隊　%d/4　不死王牌" % c.aces() if full else "ACE 隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
-	if not full:
+	if not full and roster:
 		_label(v, "ACE 隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
-	for i in (3 if full or c.hired.count(1) > 1 else 0):
+	for i in (3 if roster and (full or c.hired.count(1) > 1) else 0):
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
 		v.add_child(h)
@@ -349,7 +373,7 @@ func _state_panel(v: VBoxContainer) -> void:
 			b.size_flags_horizontal = Control.SIZE_SHRINK_END
 			b.custom_minimum_size.x = 124
 			b.disabled = not c.can_upgrade(i)
-	if full:
+	if full and roster:
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
 		v.add_child(h)
@@ -369,9 +393,10 @@ func _state_panel(v: VBoxContainer) -> void:
 	elif sel >= 0:
 		_province(v)
 	else:
+		_label(v, "預備隊 %d　本週還能調動 %d 次\n點我方省份部署陸海空軍、讓精英移防。" % [c.reserve, c.shifts], 20, Color(0.8, 0.9, 0.96))
 		_label(v, "點閃爍的敵國省份來擬定作戰。\n一階段一階段推進，全部攻破就能拿下。", 21, Color(1, 1, 1, 0.75))
 	_gap(v)
-	for s: String in c.news.slice(-5):
+	for s: String in c.news.slice(-5 if sel < 0 else -2):
 		_label(v, s, 18, Color(1, 1, 1, 0.62))
 	if c.threat.is_empty():
 		_button(v, "整備一週（+%d）" % (c.income(c.nation) * 3 / 2), GREY, func() -> void:
@@ -391,8 +416,12 @@ func _threat(v: VBoxContainer) -> void:
 	_label(v, "%s：%s。" % [c.defend_mission().title(), c.defend_mission().help()], 20, GOLD)
 	if seen != "":
 		_label(v, "確認 %s！" % seen, 21, GOLD)
-	_button(v, "出擊攔截", RED, func() -> void: defend_requested.emit())
-	_button(v, "交給守軍（守住機率 %d%%）" % roundi(Campaign.GROUND_ODDS * 100), GREY, ground_defence, 54.0)
+	var near := range(Campaign.SQUADS).filter(func(q: int) -> bool: return c.ready(q, c.threat.to))
+	_label(v, "守軍　陸 %d　海 %d　空 %d\n趕得到的精英：%s" % [c.force(0, c.threat.to), c.force(1, c.threat.to), c.force(2, c.threat.to),
+		"沒有" if near.is_empty() else "、".join(near.map(func(q: int) -> String: return BattleSim.ALLY_FLIGHTS[q]))], 20, Color.WHITE if not near.is_empty() else Hud.FOE)
+	var go := _button(v, "出擊攔截", RED, func() -> void: defend_requested.emit())
+	go.disabled = near.is_empty()
+	_button(v, "交給守軍（守住機率 %d%%）" % roundi(c.ground_odds() * 100), GREY, ground_defence, 54.0)
 
 
 func ground_defence() -> void:
@@ -408,7 +437,7 @@ func _province(v: VBoxContainer) -> void:
 	_label(v, p.name + ("　首都" if p.capital else ("　" + p.landmark if p.landmark != "" else "")), 28)
 	_label(v, "%s　%s　週收入 %d" % [who.short, ["溫帶", "沙漠", "寒帶"][p.climate], p.value * 6], 21, who.color.lightened(0.25))
 	if c.mine(sel):
-		_label(v, "我方領土。" + ("與敵國接壤。" if c.is_border(sel) else ""), 21, Color(1, 1, 1, 0.75))
+		_deploy(v)
 		return
 	var m := c.attack_mission(sel)
 	_label(v, "推進 %d/%d　下一階段：%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], c.garrison[sel], Mission.TIERS[m.tier][0], m.pilots(), m.sam, m.aaa], 21)
@@ -416,11 +445,53 @@ func _province(v: VBoxContainer) -> void:
 		_label(v, "確認 %s" % m.shadow_text(), 21, Hud.FOE)
 	if p.capital and p.nation == c.owner[sel]:
 		_label(v, "攻下首都，接壤的省份會軍心動搖，各讓出一個階段。", 19, GOLD)
+	_label(v, "敵方正規軍　陸 %d　海 %d　空 %d" % [c.force(0, sel), c.force(1, sel), c.force(2, sel)], 19, Color(1, 1, 1, 0.75))
 	if c.can_attack(sel):
 		var target := sel
-		_button(v, "擬定作戰", RED, func() -> void: attack_requested.emit(target))
+		var near := range(Campaign.SQUADS).filter(func(q: int) -> bool: return c.ready(q, target))
+		_label(v, "航程內的精英：%s" % ("沒有，先讓他們移防到附近" if near.is_empty() else "、".join(near.map(func(q: int) -> String: return BattleSim.ALLY_FLIGHTS[q]))), 19, Color(0.8, 0.9, 0.96) if not near.is_empty() else Hud.FOE)
+		_button(v, "擬定作戰", RED, func() -> void: attack_requested.emit(target)).disabled = near.is_empty()
 	else:
 		_label(v, "沒有和我方領土相鄰，還打不到。", 20, Color(1, 1, 1, 0.55))
+
+
+## 我方省份：部署正規軍、讓精英小隊移防
+func _deploy(v: VBoxContainer) -> void:
+	var c := campaign
+	var at := sel
+	if not moving.is_empty():
+		_label(v, "把一支%s調到哪裡？\n點一個我方省份，點別處取消。" % Campaign.FORCE_NAMES[moving.kind], 24, GOLD)
+		return
+	_label(v, "預備隊 %d　本週還能調動 %d 次%s" % [c.reserve, c.shifts, "　前線" if c.is_border(at) else ""], 19, Color(0.8, 0.9, 0.96))
+	for k in 3:
+		if k == Campaign.Force.SEA and not Campaign.coastal(at):
+			continue
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		v.add_child(h)
+		_label(h, "%s %d" % [Campaign.FORCE_NAMES[k], c.force(k, at)], 23).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var add := _button(h, "增援", BLUE, func() -> void:
+			if c.reinforce(k, at):
+				c.save()
+				_rebuild(), 46.0)
+		add.disabled = not c.can_reinforce(k, at)
+		add.name = "Add_%d" % k
+		var out := _button(h, "調出", GREY, func() -> void:
+			moving = {"kind": k, "from": at}
+			_rebuild(), 46.0)
+		out.disabled = c.shifts <= 0 or c.force(k, at) <= 0
+		out.name = "Out_%d" % k
+	for q: int in [3, 0, 1, 2]:
+		if c.hired[q] == 0:
+			continue
+		var here := c.bases[q] == at
+		var text := "%s隊駐紮於此" % BattleSim.ALLY_FLIGHTS[q] if here else ("%s隊本週已移防" if c.moved[q] == c.turn else "調%s隊來此駐紮") % BattleSim.ALLY_FLIGHTS[q]
+		var b := _button(v, text, Color("8a6a1e"), func() -> void:
+			if c.rebase(q, at):
+				c.save()
+				_rebuild(), 44.0)
+		b.disabled = not c.can_rebase(q, at)
+		b.name = "Base_%d" % q
 
 
 func _finale(v: VBoxContainer, own: int) -> void:

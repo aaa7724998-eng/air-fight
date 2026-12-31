@@ -34,10 +34,16 @@ const HOME_DEPTH := 2           ## 敵人攻破我方省份需要的次數
 const RECOVER := 6              ## 幾週沒人進攻，守方就收復一個階段
 const ACE_WINS := [0, 3, 7, 12] ## 累積打贏這麼多場，ACE 隊的第幾人歸隊
 const AWACS_COST := [600, 1500, 3200]      ## 預警機「天眼」：招募、升級
+## 正規軍：每省各有陸海空兵力（0~5），玩家用預備隊增援、每週調動幾次；精英小隊則要駐紮在航程內才能出擊
+enum Force { LAND, SEA, AIR }
+const FORCE_NAMES := ["陸軍", "海軍", "空軍"]
+const FORCE_MAX := 5
+const SHIFTS := 3               ## 每週可調動正規軍幾次
+const SQUAD_RANGE := 2          ## 精英小隊的出擊航程（隔幾個省份）
+const ACE_RANGE := 3
 const SHADOW_HOME := 1          ## SHADOW 屬於格拉姆；玩家自己選格拉姆時，他們叛逃到伏洛斯
 ## 每隊四個連號：22~25、34~37……
 const SHADOWS := [22, 34, 54, 101, 211, 305, 452]
-const GROUND_ODDS := 0.35       ## 不出擊、交給守軍時守住的機率
 
 var nation := 0
 var turn := 1
@@ -51,6 +57,11 @@ var siege_by: Array[int] = []   ## 正在推進的國家，-1 = 沒有
 var siege_at: Array[int] = []   ## 最後一次推進是第幾週
 var gear: Array[int] = [0, 0, 0, 0]
 var hired: Array[int] = [0, 0, 0, 1]
+var forces: Array = [[], [], []]     ## [陸, 海, 空][省份]
+var reserve := 2                ## 還沒部署的預備隊
+var shifts := SHIFTS
+var bases: Array[int] = [0, 0, 0, 0]     ## 各精英小隊駐紮的省份
+var moved: Array[int] = [0, 0, 0, 0]     ## 上次移防是第幾週，一週一次
 var awacs := 0                  ## 預警機等級
 var wins := 0                   ## 進攻和防守打贏的場數
 var lost: Array[int] = [0, 0, 0, 0]          ## 各小隊還沒補的飛機
@@ -77,6 +88,7 @@ static func start(player: int, game_seed: int = -1) -> Campaign:
 			c.garrison[i] = 2
 	for n in NATIONS:
 		c.pool.append(0.0)
+	c._muster()
 	c.shadows.assign(SHADOWS)
 	c.news = ["%s宣布動員，世界大戰開始。" % NATIONS[player].name]
 	if player == SHADOW_HOME:
@@ -183,6 +195,138 @@ func income(n: int) -> int:
 	return s * 6
 
 
+# ---------------------------------------------------------------- 部署
+
+static func coastal(i: int) -> bool:
+	return Theater.style(i) in ["isles", "sea", "bay"]
+
+
+## 開戰時的兵力；精英小隊都在首都
+func _muster() -> void:
+	forces = [[], [], []]
+	for i in owner.size():
+		var big := int(info(i).capital)
+		forces[Force.LAND].append(1 + big + int(is_border(i)))
+		forces[Force.SEA].append(1 + big if coastal(i) else 0)
+		forces[Force.AIR].append(1 + big)
+	for s in SQUADS:
+		bases[s] = _refuge()
+
+
+## 首都還在就回首都，否則找還握有的省份
+func _refuge() -> int:
+	var own := provinces(nation)
+	for i: int in own:
+		if info(i).capital and info(i).nation == nation:
+			return i
+	return 0 if own.is_empty() else own[0]
+
+
+func force(kind: Force, i: int) -> int:
+	return forces[kind][i]
+
+
+## 周圍我方省份的兵力總和，進攻時能派上用場
+func support_from(kind: Force, i: int) -> int:
+	var n := 0
+	for j: int in info(i).near:
+		if mine(j):
+			n += forces[kind][j]
+	return n
+
+
+## 只穿過我方領土，從 a 到 b 隔幾個省份；到不了回傳 99
+func hops(a: int, b: int) -> int:
+	var seen := {a: 0}
+	var line := [a]
+	while not line.is_empty():
+		var i: int = line.pop_front()
+		if i == b:
+			return seen[i]
+		if not mine(i):
+			continue
+		for j: int in info(i).near:
+			if not seen.has(j):
+				seen[j] = seen[i] + 1
+				line.append(j)
+	return 99
+
+
+## 這支精英小隊能不能到那個省份作戰
+func ready(squad: int, at: int) -> bool:
+	return available(squad) and hops(bases[squad], at) <= (ACE_RANGE if squad == BattleSim.ACE_SQUAD else SQUAD_RANGE)
+
+
+func can_rebase(squad: int, to: int) -> bool:
+	return threat.is_empty() and hired[squad] == 1 and mine(to) and bases[squad] != to and moved[squad] != turn
+
+
+func rebase(squad: int, to: int) -> bool:
+	if not can_rebase(squad, to):
+		return false
+	bases[squad] = to
+	moved[squad] = turn
+	return true
+
+
+func _can_hold(kind: Force, i: int) -> bool:
+	return mine(i) and forces[kind][i] < FORCE_MAX and (kind != Force.SEA or coastal(i))
+
+
+func can_reinforce(kind: Force, i: int) -> bool:
+	return threat.is_empty() and reserve > 0 and _can_hold(kind, i)
+
+
+func reinforce(kind: Force, i: int) -> bool:
+	if not can_reinforce(kind, i):
+		return false
+	reserve -= 1
+	forces[kind][i] += 1
+	return true
+
+
+func can_shift(kind: Force, from: int, to: int) -> bool:
+	return threat.is_empty() and shifts > 0 and from != to and mine(from) and forces[kind][from] > 0 and _can_hold(kind, to) and hops(from, to) < 99
+
+
+func shift(kind: Force, from: int, to: int) -> bool:
+	if not can_shift(kind, from, to):
+		return false
+	shifts -= 1
+	forces[kind][from] -= 1
+	forces[kind][to] += 1
+	return true
+
+
+## 沒有精英能趕到時，當地守軍守住的機率
+func ground_odds() -> float:
+	var i: int = threat.to
+	return clampf(0.2 + 0.08 * forces[Force.LAND][i] + 0.06 * forces[Force.AIR][i] + 0.05 * forces[Force.SEA][i] - 0.05 * (threat.squads - 1), 0.1, 0.85)
+
+
+## 戰後把正規軍的損失算進兵力。air = [我方, 敵方] 被擊落的正規戰機；tanks = 我方戰車損失
+func wear(at: int, air: Array, tanks := 0, won := false) -> void:
+	var defending := not threat.is_empty()
+	for n in air[0] / 3:
+		_drain(Force.AIR, [at] if defending else info(at).near.filter(mine))
+	if tanks >= 4:
+		_drain(Force.LAND, info(at).near.filter(mine))
+	_drain_n(Force.AIR, threat.from if defending else at, air[1] / 3)
+	if won:
+		_drain_n(Force.LAND, threat.from if defending else at, 1)
+
+
+func _drain(kind: Force, spots: Array) -> void:
+	spots = spots.filter(func(i: int) -> bool: return forces[kind][i] > 0)
+	if not spots.is_empty():
+		spots.sort_custom(func(a: int, b: int) -> bool: return forces[kind][a] > forces[kind][b])
+		forces[kind][spots[0]] -= 1
+
+
+func _drain_n(kind: Force, i: int, n: int) -> void:
+	forces[kind][i] = maxi(0, forces[kind][i] - n)
+
+
 func gear_value(squad: int) -> float:
 	return GEARS[gear[squad]]
 
@@ -241,6 +385,10 @@ func attack_mission(i: int) -> Mission:
 		m.sam += 1
 	m.shadows = _shadows_at(i, garrison[i])
 	m.stage = progress(i, nation)
+	m.allies = mini(8, 2 * support_from(Force.AIR, i))
+	m.foes = mini(8, 2 * forces[Force.AIR][i])
+	m.tanks = clampi(3 + support_from(Force.LAND, i), 4, 10)
+	m.fleet = support_from(Force.SEA, i) if coastal(i) else 0
 	var field := Theater.stage(i, m.stage, depth(i))
 	m.style = field[0]
 	m.kind = field[1]
@@ -264,6 +412,10 @@ func defend_mission() -> Mission:
 	m.sam = 0
 	m.aaa = 0
 	m.shadows = _shadows_at(threat.from, m.cap, true)
+	m.allies = mini(8, 2 * forces[Force.AIR][threat.to])
+	m.foes = mini(8, 2 * forces[Force.AIR][threat.from])
+	m.fortify = forces[Force.LAND][threat.to]
+	m.fleet = forces[Force.SEA][threat.to]
 	m.kind = Theater.defence(threat.to, turn)
 	if m.has_targets():               # 地面部隊來犯時，空中掩護少一隊
 		m.cap = maxi(1, m.cap - 1)
@@ -347,7 +499,7 @@ func finish_defence(held: bool, losses: Array, fought := true) -> void:
 
 ## 不出擊，交給地面守軍
 func defend_by_ground() -> bool:
-	var held := rng.randf() < GROUND_ODDS
+	var held := rng.randf() < ground_odds()
 	finish_defence(held, [0, 0, 0, 0], false)
 	return held
 
@@ -368,6 +520,8 @@ func end_turn() -> void:
 	news.clear()
 	_recover()
 	funds += income(nation)
+	reserve += 1 + provinces(nation).size() / 6
+	shifts = SHIFTS
 	for i in SQUADS:
 		while lost[i] > 0 and funds >= PLANE_COST:
 			lost[i] -= 1
@@ -387,6 +541,13 @@ func end_turn() -> void:
 # ---------------------------------------------------------------- 其他國家
 
 func _reinforce(n: int) -> void:
+	if rng.randf() < 0.5:             # 正規軍也慢慢補到前線
+		var front := provinces(n).filter(is_border)
+		if not front.is_empty():
+			var at: int = front[rng.randi() % front.size()]
+			var kind := rng.randi() % 3
+			if kind != Force.SEA or coastal(at):
+				forces[kind][at] = mini(FORCE_MAX - 1, forces[kind][at] + 1)
 	pool[n] += income(n) / 6.0 * REINFORCE
 	while pool[n] >= 1.0:
 		pool[n] -= 1.0
@@ -432,13 +593,19 @@ func _act(n: int) -> void:
 
 ## 玩家的省份看起來有多難打
 func _defence(i: int) -> int:
-	return 2 if mine(i) else garrison[i]
+	return clampi(1 + (forces[Force.LAND][i] + forces[Force.AIR][i]) / 2, 1, 4) if mine(i) else garrison[i]
 
 
 func _transfer(i: int, to: int, by_hand: bool) -> void:
 	var from := owner[i]
 	owner[i] = to
 	garrison[i] = 1
+	for kind in 3:                    # 佔領軍先進駐，海空軍要另外調
+		forces[kind][i] = int(kind == Force.LAND or to != nation and (kind == Force.AIR or coastal(i)))
+	if from == nation:
+		for s in SQUADS:
+			if bases[s] == i:
+				bases[s] = _refuge()
 	siege[i] = 0
 	siege_by[i] = -1
 	news.append("%s攻佔%s的%s。" % [NATIONS[to].short, NATIONS[from].short, info(i).name])
@@ -457,7 +624,7 @@ func _transfer(i: int, to: int, by_hand: bool) -> void:
 func save() -> void:
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "awacs": awacs, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
+		f.store_string(JSON.stringify({"version": 2, "hired": hired, "wins": wins, "forces": forces, "reserve": reserve, "shifts": shifts, "bases": bases, "moved": moved, "awacs": awacs, "shadows": shadows, "nation": nation, "turn": turn, "funds": funds, "owner": owner, "garrison": garrison,
 			"pool": pool, "siege": siege, "siege_by": siege_by, "siege_at": siege_at, "gear": gear, "lost": lost, "threat": threat, "news": news, "crowned": crowned, "rng": str(rng.state)}))
 
 
@@ -510,6 +677,16 @@ static func load_save() -> Campaign:
 	for x: float in d.get("shadows", SHADOWS):
 		c.shadows.append(int(x))
 	c.awacs = int(d.get("awacs", 0))
+	c._muster()
+	if d.has("forces"):
+		for kind in 3:
+			for i in c.owner.size():
+				c.forces[kind][i] = int(d.forces[kind][i])
+		c.reserve = int(d.reserve)
+		c.shifts = int(d.shifts)
+		for s in SQUADS:
+			c.bases[s] = int(d.bases[s])
+			c.moved[s] = int(d.moved[s])
 	c.crowned = d.crowned
 	c.rng.state = int(d.rng)
 	return c
