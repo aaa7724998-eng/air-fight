@@ -872,8 +872,29 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			if e.fire:      # 火球由亮橘冷卻成黑煙
 				c = c.lerp(Color(0.07, 0.06, 0.055), smoothstep(0.05, 0.34, k))
 			n = _draw_ball(n, e, Color(c, (1.0 - k) * 0.9), e.size * (0.3 + 0.7 * sqrt(k)))
+	n = _nav_lights(n, eye)
 	_sprites.visible_instance_count = n
 	_fx = keep
+
+
+## 夜間航行燈：左紅右綠，機尾白燈閃爍。由 Weather 設定 night
+var night := 0.0
+
+
+func _nav_lights(n: int, eye: Vector3) -> int:
+	if night < 0.25:
+		return n
+	for f: Fighter in _planes:
+		if not f.flying() or eye.distance_squared_to(f.pos) > 1.6e7:
+			continue
+		var node: Node3D = _planes[f]
+		var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f)) * PLANE_SCALE
+		var size := clampf(eye.distance_to(f.pos) * 0.006, 1.2, 9.0)
+		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * (tip * Vector3(-1, 1, 1))}, Color(1.6, 0.16, 0.1, night), size)
+		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * tip}, Color(0.12, 1.5, 0.35, night), size)
+		if fmod(_clock + f.id * 0.37, 1.3) < 0.12:
+			n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * Vector3(0, 6, 14)}, Color(1.8, 1.8, 1.8, night), size * 1.6)
+	return n
 
 
 func _draw_ball(i: int, e: Dictionary, c: Color, size: float) -> int:
