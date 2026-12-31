@@ -82,14 +82,14 @@ func _island(idx: int) -> void:
 	var at: Vector2 = Terrain.ISLANDS[idx][0]
 	var radius: float = Terrain.ISLANDS[idx][1]
 	var height: float = Terrain.ISLANDS[idx][2]
-	const RES := 128
+	var RES := clampi(int(radius / 52.0), 96, 176)      # 大陸塊要更密，否則台地邊緣會糊掉
 	var look: Array = CLIMATES[climate]
 	var h := PackedFloat32Array()
 	h.resize((RES + 1) * (RES + 1))
 	for z in RES + 1:
 		for x in RES + 1:
 			h[z * (RES + 1) + x] = Terrain.island_height(idx, (float(x) / RES * 2.0 - 1.0) * radius, (float(z) / RES * 2.0 - 1.0) * radius)
-	const N := RES + 1
+	var N := RES + 1
 	var step := radius * 2.0 / RES
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -127,6 +127,8 @@ func _island(idx: int) -> void:
 	mat.set_shader_parameter("peak", height)
 	mat.set_shader_parameter("woods", [1.0, 0.12, 0.6][climate])
 	mat.set_shader_parameter("noise", ground_noise())
+	mat.set_shader_parameter("farms", 1.0 if Terrain.shape == "plain" and climate != 2 else 0.0)
+	mat.set_shader_parameter("snow", 620.0 if Terrain.shape in ["mountain", "crater"] and climate == 0 else 99999.0)
 	mesh.surface_set_material(0, mat)
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh

@@ -1,0 +1,26 @@
+shader_type spatial;
+render_mode cull_disabled;
+// 車輛、艦船、建築共用：頂點色加上風化、雨痕和貼地的陰影
+
+uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+varying vec3 at;
+varying vec3 face;
+
+void vertex() {
+	at = VERTEX;
+	face = NORMAL;
+}
+
+void fragment() {
+	vec3 col = pow(COLOR.rgb, vec3(2.2));
+	float wall = 1.0 - abs(face.y);
+	float streak = texture(noise, vec2((at.x + at.z) * 0.06, at.y * 0.008)).r;      // 垂直面的雨痕
+	float blotch = texture(noise, (at.xz + at.yy * 0.5) * 0.021).r;
+	col *= mix(0.68 + 0.6 * blotch, 0.62 + 0.7 * streak, wall);
+	col *= 0.62 + 0.38 * smoothstep(-1.0, 5.0, at.y);
+	ALBEDO = col;
+	bool glass = COLOR.b < 0.15 && COLOR.b > COLOR.r * 1.6;
+	ROUGHNESS = glass ? 0.12 : 0.78 + 0.2 * (blotch - 0.5);
+	METALLIC = glass ? 0.6 : 0.08;
+	SPECULAR = 0.4;
+}

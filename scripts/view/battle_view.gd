@@ -76,7 +76,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	for f in sim.fighters:
 		var enemy := f.team == 1
 		var mi := MeshInstance3D.new()
-		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind, f.shadow, f.drift)
+		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind, f.shadow, f.drift, f.prime)
 		mi.scale = Vector3.ONE * PLANE_SCALE
 		var burner := Node3D.new()
 		burner.name = "Burner"
@@ -121,6 +121,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 				r.max_points = 70
 		_smoke[f] = null
 	_build_base()
+	add_child(Scenery.new(sim))
 	rig = CameraRig.new(sim, cam, self)
 
 
@@ -319,7 +320,16 @@ func handle(e: Dictionary) -> void:
 			_explode(e.pos, 1.2)
 		"icbm":
 			_explode(e.pos, 1.6)
-			_fx.append({"kind": "debris", "pos": e.pos, "vel": Vector3.UP * 220.0, "t": 0.0, "life": 9.0, "trail": _ribbon(14.0, Color(0.95, 0.95, 0.95, 0.8), 6.0, 10.0)})
+			for g: Ground in _sites:      # 井裡那枚升空
+				if g.pos == e.pos and _sites[g].has_node("Icbm"):
+					_sites[g].get_node("Icbm").hide()
+			var rocket := MeshInstance3D.new()
+			rocket.mesh = UnitMesh.mesh("ICBM")
+			rocket.position = e.pos
+			add_child(rocket)
+			var plume := _ribbon(16.0, Color(0.95, 0.95, 0.95, 0.85), 8.0, 45.0)
+			plume.max_points = 120
+			_fx.append({"kind": "icbm", "node": rocket, "pos": e.pos, "vel": Vector3.UP * 12.0, "t": 0.0, "life": 14.0, "trail": plume})
 		"boom":
 			_explode(e.pos, 0.6)
 		"flare":
@@ -458,9 +468,9 @@ func render(dt: float, real: float, a: float) -> void:
 			jet.position.z = PlaneMeshBuilder.NOZZLES[0].z + 2.2 * length      # 縮短時仍貼著噴口
 			jet.set_instance_shader_parameter("power", clampf(f.throttle * 1.6 - 0.35, 0.12, 1.25))
 		var stores: MeshInstance3D = body.get_node("Stores")
-		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm, f.wind)
+		stores.mesh = PlaneMeshBuilder.stores(f.team == 1, f.missiles, f.agm, f.wind, f.prime)
 		for i in 2:
-			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind) * PLANE_SCALE
+			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime) * PLANE_SCALE
 			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
 			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind or f.drift else 0.22), dt * 1.5)
@@ -632,7 +642,10 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			e.vel.y -= 55.0 * dt
 		if e.has("node"):
 			e.node.position = e.pos
-		if e.kind == "debris":
+		if e.kind == "icbm":
+			e.vel.y += 60.0 * dt
+			e.trail.advance(e.pos, dt, eye)
+		elif e.kind == "debris":
 			e.trail.advance(e.pos, dt, eye)
 		elif e.kind == "flare":
 			e.mat.albedo_color.a = 1.0 - k * k
