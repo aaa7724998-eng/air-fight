@@ -200,6 +200,19 @@ func _war(type: String, e: Dictionary) -> void:
 			var set_: Array = WarLines.TWIST[e.kind]
 			_push(TOWER, "", "tower", set_[0], 7, 8.0, 0.0)
 			_echo(_fresh(set_.slice(1)), 5, 1.0)
+		"boss_in":
+			_push("王牌" + e.name, "", "enemy", _fresh(EnemyLines.BOSS[e.id]["in"]), 7, 9.0, 0.0)
+			_push(TOWER, "", "tower", "確認敵方王牌「%s」！小心應付！" % e.name, 6, 9.0, 0.5)
+		"wave":
+			if e.team == 0:
+				_push("友軍", "", "care", _fresh(WarLines.WAVE).replace("{p}", e.from), 6, 8.0, 0.0)
+			else:
+				_push(TOWER, "", "tower", "注意，敵軍增援從%s方向接近！" % e.from, 6, 8.0, 0.0)
+		"front_call":
+			_push(TOWER, "", "tower", "%s戰線同時遭到攻擊！能不能分一隊過去？" % e.name, 7, 9.0, 0.0)
+		"diverted":
+			if e.who and not e.who.quiet:
+				_push(e.who.callsign, e.who.nick, e.who.persona, "收到，我們轉往%s！這裡交給你們了！" % e.name, 6, 7.0, 0.0)
 		"bad_intel":
 			_push(TOWER, "", "tower", _fresh(WarLines.BAD_INTEL), 7, 8.0, 0.0)
 			_echo(_fresh(WarLines.BAD_REPLY), 5, 1.0)
@@ -257,6 +270,9 @@ func _enemy(type: String, e: Dictionary) -> void:
 		var left := sim.team_flying(1)
 		f = null if left.is_empty() else left.pick_random()
 	if f == null or f.team != 1 or not EnemyLines.LINES.has(type):
+		return
+	if f.boss > 0 and EnemyLines.BOSS[f.boss].has(type):      # 王牌有自己的話
+		_push(f.callsign, "", "enemy", _fill(_fresh(EnemyLines.BOSS[f.boss][type]), "{t}", t.callsign if t else "你"), 7, 7.0, 0.0)
 		return
 	var voice := EnemyLines.voice(f)
 	var pool: Array = EnemyLines.LINES[type].get(voice, []).filter(func(l: String) -> bool: return l not in _recent)

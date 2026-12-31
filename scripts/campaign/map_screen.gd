@@ -1,30 +1,49 @@
 class_name MapScreen
 extends Control
-## 世界地圖畫面：選國家、選目標、整備、升級。右側面板顯示國情與選中的省份。
+## 世界地圖：時間一直走，所有戰線同時在打。左上是時鐘與變速，左側是緊急通報，下方是新聞跑馬燈，
+## 右側面板有四頁：戰局、編隊、外交、日報。
 
 signal attack_requested(province: int)
 signal defend_requested
+signal evac_requested
 signal quick_requested
 
-const PANEL_W := 410.0
+const PANEL_W := 430.0
 const INK := Color(0.02, 0.04, 0.07, 0.94)
 const GOLD := Color("ffc44d")
+const BLUE := Color("1f7fb0")
+const RED := Color("b0382c")
+const GREY := Color(1, 1, 1, 0.12)
+const SPEEDS := [0.0, 0.7, 2.5, 7.0]          ## 現實一秒 = 世界幾小時
+const SPEED_NAMES := ["暫停", "慢", "快", "極快"]
+const PAGES := ["戰局", "編隊", "外交", "日報"]
+const FORCE_COLORS := [Color("a8d08a"), Color("7fc4ff"), Color("ffffff")]
 
 var campaign: Campaign          ## null = 還在選國家
 var sel := -1                   ## 選中的省份；選國家時是國家編號
+var page := 0
+var speed := 1
+var moving := {}                ## 正在調動的兵力：{"kind", "from"}，等玩家點目的地
+var reply := ""                 ## 外交對象的回覆
 var _font: Font = load("res://assets/fonts/NotoSansTC-subset.ttf")
 var _tex: Texture2D = load("res://assets/world/provinces.png")
 var _ids: Image
 var _pic := TextureRect.new()
 var _mat := ShaderMaterial.new()
-var _over := Control.new()      ## 名稱、航線、箭頭畫在地圖上層
+var _over := Control.new()      ## 名稱、戰火、箭頭畫在地圖上層
 var _side := PanelContainer.new()
+var _bar := HBoxContainer.new()
+var _clock := Label.new()
+var _speed_btns: Array[Button] = []
+var _cards := VBoxContainer.new()
 var _map := Rect2()
 var _t := 0.0
-var muster := false             ## 正在看「編隊與招募」頁
-var moving := {}                ## 正在調動的兵力：{"kind", "from"}，等玩家點目的地
 var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
 var _known: Array[int] = []     ## 上次畫出來的歸屬，用來找出易主的省份
+var _seen_alerts := 0
+var _seen_offers := 0
+var _last_hour := -1
+var _ticker := 0.0
 
 
 func _init() -> void:
@@ -58,15 +77,35 @@ func _ready() -> void:
 	box.bg_color = INK
 	box.border_color = Color(1, 1, 1, 0.12)
 	box.border_width_left = 2
-	box.content_margin_left = 20
-	box.content_margin_right = 16
-	box.content_margin_top = 14
-	box.content_margin_bottom = 14
+	box.content_margin_left = 18
+	box.content_margin_right = 14
+	box.content_margin_top = 10
+	box.content_margin_bottom = 10
 	_side.add_theme_stylebox_override("panel", box)
 	add_child(_side)
+	_bar.add_theme_constant_override("separation", 6)
+	add_child(_bar)
+	_clock.add_theme_font_size_override("font_size", 24)
+	_clock.custom_minimum_size.x = 232
+	_bar.add_child(_clock)
+	for i in SPEEDS.size():
+		var b := _button(_bar, SPEED_NAMES[i], BLUE, func() -> void:
+			speed = i
+			_mark_speed(), 42.0)
+		b.custom_minimum_size.x = 66
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		_speed_btns.append(b)
+	_cards.add_theme_constant_override("separation", 6)
+	add_child(_cards)
 	resized.connect(_layout)
 	_layout()
+	_mark_speed()
 	open(campaign)
+
+
+func _mark_speed() -> void:
+	for i in _speed_btns.size():
+		_speed_btns[i].modulate = Color.WHITE if i == speed else Color(1, 1, 1, 0.45)
 
 
 ## 換到某場戰役（或 null = 選國家），易主的省份會閃一下
@@ -74,22 +113,36 @@ func open(c: Campaign) -> void:
 	campaign = c
 	sel = -1
 	moving = {}
-	muster = false
+	reply = ""
+	page = 0
+	_bar.visible = c != null
+	_cards.visible = c != null
+	if c == null:
+		sel = 0
+	else:
+		_seen_alerts = c.alerts.size()
+		_seen_offers = c.offers.size()
+		if not c.alerts.is_empty():
+			sel = c.alerts[0].to
+			speed = 0
+			_mark_speed()
+	_sync(c == null)
+	_rebuild()
+
+
+## 比對歸屬，剛易主的省份發亮
+func _sync(plain := false) -> void:
 	var now: Array[int] = []
 	for i in WorldData.PROVINCES.size():
-		now.append(c.owner[i] if c else WorldData.PROVINCES[i].nation)
-	_fresh.clear()
-	if _known.size() == now.size() and c:
+		now.append(campaign.owner[i] if campaign else WorldData.PROVINCES[i].nation)
+	if plain:
+		_fresh.clear()
+	elif _known.size() == now.size():
 		for i in now.size():
 			if now[i] != _known[i]:
 				_fresh[i] = 5.0
 	_known = now
-	if c == null:
-		sel = 0
-	elif not c.threat.is_empty():
-		sel = c.threat.to
 	_paint()
-	_rebuild()
 
 
 func _layout() -> void:
@@ -97,13 +150,17 @@ func _layout() -> void:
 	var w := PANEL_W + m.y - 28.0
 	_side.position = Vector2(size.x - w, 0)
 	_side.size = Vector2(w, size.y)
-	var room := Vector2(size.x - w - (m.x - 28.0), size.y)
+	var room := Vector2(size.x - w - (m.x - 28.0), size.y - 34.0 - 48.0)
 	var k := minf(room.x / WorldData.SIZE.x, room.y / WorldData.SIZE.y)
 	var s := Vector2(WorldData.SIZE) * k
-	_map = Rect2(Vector2(m.x - 28.0, 0) + (room - s) * 0.5, s)
+	_map = Rect2(Vector2(m.x - 28.0, 48.0) + (room - s) * 0.5, s)
 	_pic.position = _map.position
 	_pic.size = _map.size
+	_bar.position = Vector2(m.x, 8)
+	_cards.position = Vector2(m.x, 58)
 
+
+# ---------------------------------------------------------------- 時間
 
 func _process(dt: float) -> void:
 	if not visible:
@@ -115,7 +172,57 @@ func _process(dt: float) -> void:
 		if _fresh[i] <= 0.0:
 			_fresh.erase(i)
 			_paint()
+	if campaign:
+		_run(minf(dt, 0.1))
 	_over.queue_redraw()
+
+
+func _run(dt: float) -> void:
+	var c := campaign
+	var over := not c.alive() or c.provinces(c.nation).size() >= Campaign.HEGEMONY and not c.crowned
+	if speed > 0 and not over and moving.is_empty():
+		c.tick(dt * SPEEDS[speed])
+	_ticker += dt
+	_clock.text = "第 %d 天　%02d:%02d　%s" % [c.day(), c.hour(), int(c.clock * 60.0) % 60 / 10 * 10, "夜" if c.night() else "晝"]
+	if c.alerts.size() > _seen_alerts or c.offers.size() > _seen_offers:      # 有急報就自動停下來
+		speed = 0
+		_mark_speed()
+		if c.alerts.size() > _seen_alerts:
+			sel = c.alerts[-1].to
+			page = 0
+		else:
+			page = 2
+		_sync()
+		_rebuild()
+	if c.alerts.size() != _seen_alerts or c.offers.size() != _seen_offers:
+		_seen_alerts = c.alerts.size()
+		_seen_offers = c.offers.size()
+		_rebuild()
+	if int(c.clock) != _last_hour:
+		_last_hour = int(c.clock)
+		if range(c.owner.size()).any(func(i: int) -> bool: return c.owner[i] != _known[i]):
+			_sync()
+			_rebuild()
+		elif _last_hour % 6 == 0:
+			_paint()
+			_rebuild()
+			if _last_hour % 24 == 0:
+				c.save()
+		_update_cards()
+
+
+## 左側的緊急通報卡：點一下看詳情
+func _update_cards() -> void:
+	for x in _cards.get_children():
+		x.queue_free()
+	for a: Dictionary in campaign.alerts:
+		var b := _button(_cards, "⚠ %s　剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - campaign.clock))] if _font.has_char(0x26A0) else "！%s告急　剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - campaign.clock))], RED, func() -> void:
+			sel = a.to
+			page = 0
+			_paint()
+			_rebuild(), 46.0)
+		b.custom_minimum_size.x = 250
+		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 
 
 ## 更新各省顏色與發亮狀態
@@ -125,7 +232,10 @@ func _paint() -> void:
 	var glow := PackedFloat32Array()
 	for i in 32:
 		var n: int = _known[i] if i < _known.size() else 0
-		colors.append(Campaign.NATIONS[n].color)
+		var col: Color = Campaign.NATIONS[n].color
+		if campaign and page == 2 and i < _known.size():      # 外交頁：用顏色看交情
+			col = _mood(n)
+		colors.append(col)
 		owners.append(n)
 		var g := 0.0
 		if i < _known.size():
@@ -135,7 +245,7 @@ func _paint() -> void:
 				g = 2.0
 			elif _fresh.has(i):
 				g = 3.0
-			elif campaign.can_attack(i):
+			elif campaign.can_attack(i) and page != 2:
 				g = 1.0
 		glow.append(g)
 	_mat.set_shader_parameter("colors", colors)
@@ -143,27 +253,34 @@ func _paint() -> void:
 	_mat.set_shader_parameter("glow", glow)
 
 
+func _mood(n: int) -> Color:
+	if n == campaign.nation:
+		return Color("4a90e0")
+	match campaign.stance[campaign.nation][n]:
+		-1: return Color("c8362c")
+		1: return Color("2fa866")
+	return Color("8d6a2a").lerp(Color("5f7f8f"), clampf((campaign.relation[campaign.nation][n] + 60.0) / 100.0, 0.0, 1.0))
+
+
 # ---------------------------------------------------------------- 操作
 
 func _gui_input(ev: InputEvent) -> void:
 	if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
 		var i := province_at(ev.position)
-		if not moving.is_empty():
+		if campaign == null:
+			if i >= 0:
+				sel = WorldData.PROVINCES[i].nation
+		elif not moving.is_empty():
 			if i >= 0 and campaign.shift(moving.kind, moving.from, i):
 				campaign.save()
 				sel = i
 			moving = {}
-			_paint()
-			_rebuild()
-		elif i < 0 and campaign and campaign.threat.is_empty():      # 點海面取消選取
-			sel = -1
-			_paint()
-			_rebuild()
-		elif i >= 0:
-			muster = false
-			sel = i if campaign else int(WorldData.PROVINCES[i].nation)
-			_paint()
-			_rebuild()
+		else:
+			sel = i
+			if page != 2:
+				page = 0
+		_paint()
+		_rebuild()
 
 
 ## 點到海上時找附近的陸地，小島才點得到
@@ -195,45 +312,141 @@ func _text(p: Vector2, s: String, sz: int, c: Color) -> void:
 func _draw_over() -> void:
 	for l: Array in WorldData.SEA_LINKS:
 		_over.draw_dashed_line(spot(l[0]), spot(l[1]), Color(0.7, 0.9, 1.0, 0.22), 1.5, 7.0)
+	if campaign:
+		_draw_war()
 	for i in WorldData.PROVINCES.size():
-		var p: Dictionary = WorldData.PROVINCES[i]
-		var at := spot(i)
-		var hot := campaign != null and campaign.can_attack(i)
-		if p.capital:
-			_star(at + Vector2(0, -18), 11.0, GOLD if p.nation == _known[i] else Color(0.75, 0.75, 0.75))
-		elif p.landmark != "":
-			_over.draw_colored_polygon([at + Vector2(0, -26), at + Vector2(8, -12), at + Vector2(-8, -12)], Color(1, 1, 1, 0.85))
-		_text(at + Vector2(0, 6), p.name, 19 if p.capital else 17, Color.WHITE if i == sel or hot or campaign == null else Color(1, 1, 1, 0.82))
-		if campaign and campaign.mine(i):            # 我方兵力與駐紮的精英
-			var dim := moving.is_empty() or campaign.can_shift(moving.kind, moving.from, i)
-			var kinds := [0, 1, 2] if Campaign.coastal(i) else [0, 2]
-			for x in kinds.size():
-				var k: int = kinds[x]
-				var n := campaign.force(k, i)
-				_text(at + Vector2((x - (kinds.size() - 1) * 0.5) * 32.0, 23), "%s%d" % [["陸", "海", "空"][k], n], 16, Color([Color("a8d08a"), Color("7fc4ff"), Color("ffffff")][k], (1.0 if n > 0 else 0.45) * (1.0 if dim else 0.3)))
-			var here := range(Campaign.UNITS).filter(func(q: int) -> bool: return campaign.hired[q] == 1 and campaign.bases[q] == i)
-			if not here.is_empty():
-				_text(at + Vector2(0, -30 if p.capital or p.landmark != "" else -16), "、".join(here.map(func(q: int) -> String: return _unit(q))), 14, GOLD)
-		if campaign and campaign.siege[i] > 0:       # 推進進度條
-			var total := campaign.depth(i)
-			for k in total:
-				var bar := Rect2(at + Vector2((k - total * 0.5) * 12.0 + 1.0, 28), Vector2(10, 5))
-				_over.draw_rect(bar.grow(1.0), Color(0, 0, 0, 0.6))
-				_over.draw_rect(bar, Campaign.NATIONS[campaign.siege_by[i]].color.lightened(0.3) if k < campaign.siege[i] else Color(1, 1, 1, 0.25))
-		if campaign and not campaign.mine(i):        # 駐軍小隊數
-			var n := campaign.garrison[i]
-			for k in n:
-				_over.draw_rect(Rect2(at + Vector2((k - n * 0.5) * 9.0 + 1.0, 13), Vector2(7, 7)), Hud.FOE if hot else Color(1, 1, 1, 0.55))
-	if campaign and not campaign.threat.is_empty():
-		var a := spot(campaign.threat.from)
-		var b := spot(campaign.threat.to)
-		var dir := a.direction_to(b)
-		var tip := b - dir * 18.0
-		_over.draw_line(a, tip, Color(0, 0, 0, 0.6), 11.0)
-		_over.draw_line(a, tip, Hud.FOE, 6.0)
-		var head := a.lerp(tip, fmod(_t * 0.7, 1.0))
-		_over.draw_circle(head, 6.0, Color.WHITE)
-		_over.draw_colored_polygon([tip + dir * 16.0, tip + dir.orthogonal() * 12.0, tip - dir.orthogonal() * 12.0], Hud.FOE)
+		_draw_province(i)
+	if campaign:
+		_draw_squads()
+		_draw_ticker()
+
+
+## 戰火與箭頭：所有國家的戰線都畫，不只玩家的
+func _draw_war() -> void:
+	var c := campaign
+	for j in c.owner.size():
+		var heat := GeneralStaff.heat(c, j)
+		if heat <= 0.0:
+			continue
+		var at := spot(j)
+		for i: int in Campaign.info(j).near:
+			if c.orders[i] == j and c.at_war(c.owner[i], c.owner[j]):
+				_arrow(spot(i), at, Campaign.NATIONS[c.owner[i]].color, c.forces[0][i], c.siege[j] / c.depth(j))
+		for k in 5:                   # 交火的閃光與煙
+			var ang := k * 2.4 + j
+			var beat := fmod(_t * (0.7 + 0.13 * k) + k * 0.37 + j * 0.21, 1.0)
+			var p := at + Vector2.from_angle(ang) * (16.0 + 9.0 * (k % 3))
+			_over.draw_circle(p + Vector2(0, -10.0 * beat), 4.0 + 7.0 * beat, Color(0.12, 0.1, 0.1, 0.45 * (1.0 - beat)))
+			if beat < 0.25:
+				_over.draw_circle(p, (7.0 + 3.0 * minf(heat, 2.0)) * (1.0 - beat * 3.0), Color(1.0, 0.75, 0.3, 0.9))
+	for t: Dictionary in c.trails:    # 部隊調動
+		var k := clampf((c.clock - t.t) / 9.0, 0.0, 1.0)
+		var p := spot(t.a).lerp(spot(t.b), k)
+		var col: Color = Campaign.NATIONS[t.n].color.lightened(0.35)
+		_over.draw_line(spot(t.a).lerp(p, 0.6), p, Color(col, 0.35 * (1.0 - k)), 3.0)
+		_unit(p, t.k, Color(col, 1.0 - k * 0.6))
+
+
+## 陸軍方塊、海軍船形、空軍箭頭
+func _unit(p: Vector2, kind: int, col: Color) -> void:
+	match kind:
+		0: _over.draw_rect(Rect2(p - Vector2(5, 4), Vector2(10, 8)), col)
+		1: _over.draw_colored_polygon([p + Vector2(-7, -2), p + Vector2(7, -2), p + Vector2(4, 4), p + Vector2(-4, 4)], col)
+		2: _over.draw_colored_polygon([p + Vector2(0, -7), p + Vector2(6, 5), p, p + Vector2(-6, 5)], col)
+
+
+## 攻勢箭頭：越粗代表兵力越多，箭身填滿的比例是推進進度
+func _arrow(a: Vector2, b: Vector2, col: Color, power: float, done: float) -> void:
+	var dir := a.direction_to(b)
+	var side := dir.orthogonal()
+	var from := a + dir * 14.0
+	var tip := b - dir * 16.0
+	var w := clampf(2.5 + power * 1.1, 3.0, 11.0)
+	_over.draw_line(from, tip, Color(0, 0, 0, 0.55), w + 4.0)
+	_over.draw_line(from, tip, Color(col.darkened(0.35), 0.85), w)
+	_over.draw_line(from, from.lerp(tip, clampf(0.15 + done, 0.0, 1.0)), col.lightened(0.25), w)
+	_over.draw_colored_polygon([tip + dir * 13.0, tip + side * (w + 5.0), tip - side * (w + 5.0)], col.lightened(0.25))
+	_over.draw_circle(from.lerp(tip, fmod(_t * 0.6 + a.x * 0.01, 1.0)), w * 0.42, Color(1, 1, 1, 0.85))
+
+
+func _draw_province(i: int) -> void:
+	var p: Dictionary = WorldData.PROVINCES[i]
+	var c := campaign
+	var at := spot(i)
+	var hot := c != null and c.can_attack(i)
+	if p.capital:
+		_star(at + Vector2(0, -18), 11.0, GOLD if p.nation == _known[i] else Color(0.75, 0.75, 0.75))
+	elif p.landmark != "":
+		_over.draw_colored_polygon([at + Vector2(0, -26), at + Vector2(8, -12), at + Vector2(-8, -12)], Color(1, 1, 1, 0.85))
+	_text(at + Vector2(0, 6), p.name, 19 if p.capital else 17, Color.WHITE if i == sel or hot or c == null else Color(1, 1, 1, 0.82))
+	if c == null:
+		return
+	if c.mine(i):                     # 我方兵力
+		var dim := moving.is_empty() or c.can_shift(moving.kind, moving.from, i)
+		var kinds := [0, 1, 2] if Campaign.coastal(i) else [0, 2]
+		for x in kinds.size():
+			var k: int = kinds[x]
+			var n := c.force(k, i)
+			_text(at + Vector2((x - (kinds.size() - 1) * 0.5) * 32.0, 23), "%s%d" % [["陸", "海", "空"][k], n], 16, Color(FORCE_COLORS[k], (1.0 if n > 0 else 0.45) * (1.0 if dim else 0.3)))
+	else:                             # 敵方精銳小隊數
+		var n := c.garrison[i]
+		for k in n:
+			_over.draw_rect(Rect2(at + Vector2((k - n * 0.5) * 9.0 + 1.0, 13), Vector2(7, 7)), Hud.FOE if hot else Color(1, 1, 1, 0.55))
+	if c.siege[i] > 0.05 and c.siege_by[i] >= 0:       # 推進進度條，連續填滿
+		var total := c.depth(i)
+		var w := total * 13.0
+		var bar := Rect2(at + Vector2(-w * 0.5, 28), Vector2(w, 5))
+		_over.draw_rect(bar.grow(1.5), Color(0, 0, 0, 0.65))
+		_over.draw_rect(Rect2(bar.position, Vector2(w * clampf(c.siege[i] / total, 0.0, 1.0), 5)), Campaign.NATIONS[c.siege_by[i]].color.lightened(0.3))
+		for k in range(1, total):
+			_over.draw_rect(Rect2(bar.position + Vector2(k * 13.0 - 0.5, 0), Vector2(1, 5)), Color(0, 0, 0, 0.8))
+	if i == c.objective:              # 玩家指定的主攻方向
+		_over.draw_arc(at, 30.0, _t, _t + TAU * 0.8, 24, GOLD, 2.5)
+	if c.stretched[i] > c.clock:
+		_text(at + Vector2(0, -32), "補給拉長", 13, Color("ffb37a"))
+	var sky := c.weather(i)
+	if sky in ["storm", "fog", "snow", "rain"]:
+		_text(at + Vector2(34, -14), Campaign.WEATHER_NAMES[sky], 13, Color(0.75, 0.88, 1.0, 0.85))
+
+
+## 精英小隊的位置；移防中的沿路移動
+func _draw_squads() -> void:
+	var c := campaign
+	var stack := {}
+	for q in Campaign.UNITS:
+		if c.hired[q] == 0:
+			continue
+		var g: Dictionary = c.going[q]
+		if not g.is_empty():
+			var p := spot(g.from).lerp(spot(g.to), clampf((c.clock - g.start) / maxf(g.eta - g.start, 0.1), 0.0, 1.0))
+			_over.draw_dashed_line(p, spot(g.to), Color(GOLD, 0.6), 2.0, 6.0)
+			_over.draw_colored_polygon([p + Vector2(0, -10), p + Vector2(8, 7), p + Vector2(0, 2), p + Vector2(-8, 7)], GOLD)
+			_text(p + Vector2(0, -14), unit_name(q), 14, GOLD)
+			continue
+		var at: int = c.bases[q]
+		stack[at] = stack.get(at, []) + [unit_name(q)]
+	for at: int in stack:
+		var p: Dictionary = WorldData.PROVINCES[at]
+		_text(spot(at) + Vector2(0, -31 if p.capital or p.landmark != "" else -17), "、".join(stack[at]), 14, GOLD)
+
+
+## 下方新聞跑馬燈，輪播最近的頭條
+func _draw_ticker() -> void:
+	var c := campaign
+	if c.feed.is_empty():
+		return
+	var big := c.feed.slice(-8)
+	var f: Dictionary = big[big.size() - 1 - int(_ticker / 5.0) % big.size()]
+	var y := size.y - 34.0
+	var w := _side.position.x
+	_over.draw_rect(Rect2(0, y, w, 34), Color(0.02, 0.03, 0.05, 0.88))
+	_over.draw_rect(Rect2(0, y, 118, 34), RED if f.kind == "alert" else BLUE)
+	_over.draw_string(_font, Vector2(14, y + 24), "世界日報", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
+	_over.draw_string(_font, Vector2(132, y + 24), "第 %d 天　%s" % [int(f.t / 24.0) + 1, f.text], HORIZONTAL_ALIGNMENT_LEFT, w - 140, 20, NewsDesk.COLORS.get(f.kind, Color.WHITE))
+
+
+static func unit_name(q: int) -> String:
+	return "蒼穹號" if q == Campaign.AIRSHIP else BattleSim.ALLY_FLIGHTS[q]
 
 
 func _star(c: Vector2, r: float, col: Color) -> void:
@@ -276,22 +489,43 @@ func _button(parent: Node, text: String, color: Color, action: Callable, h := 72
 	return b
 
 
-const BLUE := Color("1f7fb0")
-const RED := Color("b0382c")
-const GREY := Color(1, 1, 1, 0.12)
-
-
 func _rebuild() -> void:
-	for c in _side.get_children():
-		c.name = "old"
-		c.queue_free()
+	for x in _side.get_children():
+		x.name = "old"
+		x.queue_free()
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 7)
+	v.add_theme_constant_override("separation", 6)
 	_side.add_child(v)
 	if campaign == null:
 		_nation_panel(v)
-	else:
-		_state_panel(v)
+		return
+	_update_cards()
+	var c := campaign
+	var own := c.provinces(c.nation).size()
+	if not c.alive() or own >= Campaign.HEGEMONY and not c.crowned:
+		_finale(v, own)
+		return
+	_label(v, "領土 %d　資金 %d（日 +%d）　預備隊 %d" % [own, c.funds, c.income(c.nation), c.reserve], 18, Color(0.8, 0.9, 0.96))
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 5)
+	v.add_child(tabs)
+	for i in PAGES.size():
+		var b := _button(tabs, PAGES[i] + ("！" if i == 2 and not c.offers.is_empty() else ""), BLUE if i == page else GREY, func() -> void:
+			page = i
+			reply = ""
+			_paint()
+			_rebuild(), 44.0)
+		b.name = "Tab_%d" % i
+	_rule(v)
+	match page:
+		0: _page_war(v)
+		1: _page_units(v)
+		2: _page_diplomacy(v)
+		3: _page_news(v)
+	_gap(v)
+	_button(v, "回到選國畫面", Color(1, 1, 1, 0.06), func() -> void:
+		c.save()
+		open(null), 38.0)
 
 
 func _gap(v: Node) -> void:
@@ -333,49 +567,184 @@ func _nation_panel(v: VBoxContainer) -> void:
 func _begin() -> void:
 	var c := Campaign.start(sel)
 	c.save()
+	speed = 1
+	_mark_speed()
 	open(c)
 
 
-func _state_panel(v: VBoxContainer) -> void:
+# ---------------------------------------------------------------- 戰局頁
+
+func _page_war(v: VBoxContainer) -> void:
 	var c := campaign
-	var n: Dictionary = Campaign.NATIONS[c.nation]
-	var own := c.provinces(c.nation).size()
-	_label(v, "%s　第 %d 週" % [n.short, c.turn], 28, n.color.lightened(0.25))
-	_label(v, "領土 %d/%d　資金 %d（+%d）" % [own, WorldData.PROVINCES.size(), c.funds, c.income(c.nation)], 21, Color(0.8, 0.9, 0.96))
-	if not c.alive() or (own >= Campaign.HEGEMONY and not c.crowned):
-		_finale(v, own)
-		return
-	_rule(v)
-	var full := c.aces() == 4
-	var roster := sel < 0 and c.threat.is_empty()      # 選了省份就把版面讓給省份資訊
-	_label(v, "ACE 隊　全員到齊　不死王牌" if full else "ACE 隊　%d/4　再贏 %d 場有人歸隊" % [c.aces(), Campaign.ACE_WINS[c.aces()] - c.wins], 21, GOLD)
-	if not full and roster:
-		_label(v, "ACE 隊到齊後，就能招募其他小隊。", 19, Color(1, 1, 1, 0.6))
-	if muster and roster:
-		_muster(v)
-		return
-	if roster and full:
-		_button(v, "編隊與招募", BLUE, func() -> void:
-			muster = true
-			_rebuild(), 54.0)
-	_rule(v)
-	if not c.threat.is_empty():
-		_threat(v)
-	elif sel >= 0:
-		_province(v)
+	for a: Dictionary in c.alerts:
+		if a.to == sel:
+			_alert(v, a)
+			return
+	if sel < 0:
+		_overview(v)
+	elif c.mine(sel):
+		_deploy(v)
 	else:
-		_label(v, "預備隊 %d　本週還能調動 %d 次\n點我方省份部署陸海空軍、讓精英移防。" % [c.reserve, c.shifts], 20, Color(0.8, 0.9, 0.96))
-		_label(v, "點閃爍的敵國省份來擬定作戰。\n一階段一階段推進，全部攻破就能拿下。", 21, Color(1, 1, 1, 0.75))
-	_gap(v)
-	for s: String in c.news.slice(-5) if sel < 0 else ([] if c.mine(sel) else c.news.slice(-2)):
-		_label(v, s, 18, Color(1, 1, 1, 0.62))
-	if c.threat.is_empty():
-		_button(v, "整備一週（+%d）" % (c.income(c.nation) * 3 / 2), GREY, func() -> void:
-			c.rest()
-			c.end_turn()
-			c.save()
-			open(c), 58.0)
-	_button(v, "回到選國畫面", Color(1, 1, 1, 0.06), func() -> void: open(null), 44.0)
+		_enemy(v)
+
+
+## 沒選省份時：世界局勢
+func _overview(v: VBoxContainer) -> void:
+	var c := campaign
+	_label(v, "世界局勢", 26)
+	for n in Campaign.NATIONS.size():
+		var own := c.provinces(n).size()
+		var info: Dictionary = Campaign.NATIONS[n]
+		if own == 0:
+			_label(v, "%s　已滅亡" % info.short, 18, Color(1, 1, 1, 0.35))
+			continue
+		var wars := range(Campaign.NATIONS.size()).filter(func(x: int) -> bool: return c.at_war(n, x)).map(func(x: int) -> String: return Campaign.NATIONS[x].short)
+		_label(v, "%s　%d 省　國力 %d%s" % [info.short, own, roundi(c.strength(n)), "　交戰：" + "、".join(wars) if not wars.is_empty() else "　未參戰"], 18, info.color.lightened(0.3))
+	_rule(v)
+	_label(v, "點省份看詳情。閃爍的是現在能進攻的敵省。\n陸海軍由參謀部自動作戰，你可以指定主攻方向、下令固守或撤退。", 18, Color(1, 1, 1, 0.65))
+
+
+## 我方省份遭到攻擊：攔截、掩護撤退、交給守軍、直接放棄
+func _alert(v: VBoxContainer, a: Dictionary) -> void:
+	var c := campaign
+	var foe: Dictionary = Campaign.NATIONS[c.owner[a.from]]
+	c.threat = a
+	var m := c.defend_mission()
+	_label(v, "%s告急！剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - c.clock))], 26, Hud.FOE)
+	_label(v, "%s從%s派出 %d 隊。%s　%s%s" % [foe.short, Campaign.info(a.from).name, a.squads, m.title(), Campaign.WEATHER_NAMES[m.weather], "　夜間" if m.night else ""], 19)
+	if m.shadow_text() != "":
+		_label(v, "確認 %s！" % m.shadow_text(), 20, GOLD)
+	if m.boss >= 0:
+		_label(v, "敵方王牌「%s」領軍" % Campaign.BOSSES[m.boss].nick, 20, GOLD)
+	_label(v, "守軍　陸 %d　海 %d　空 %d　外圍陣地 %d/%d" % [c.force(0, a.to), c.force(1, a.to), c.force(2, a.to), c.depth(a.to) - ceili(c.siege[a.to]), c.depth(a.to)], 18)
+	var near := _able(a.to)
+	_label(v, "趕得到的精英：%s" % ("沒有" if near.is_empty() else "、".join(near)), 18, Color.WHITE if not near.is_empty() else Hud.FOE)
+	var go := func(signal_out: Signal) -> void:
+		c.threat = a
+		signal_out.emit()
+	_button(v, "出擊攔截", RED, go.bind(defend_requested), 58.0).disabled = near.is_empty()
+	_button(v, "掩護撤退（讓出土地，保住部隊）", BLUE, go.bind(evac_requested), 50.0).disabled = near.is_empty() or c.provinces(c.nation).size() < 2
+	_button(v, "交給守軍（守住機率 %d%%）" % roundi(c.ground_odds(a) * 100), GREY, func() -> void:
+		c.threat = a
+		c.defend_by_ground()
+		_after(), 46.0)
+	_button(v, "立刻放棄（只撤出一半部隊）", GREY, func() -> void:
+		c.threat = a
+		c.retreat(a.to, false)
+		_after(), 46.0).disabled = c.provinces(c.nation).size() < 2
+	_label(v, "撤退會拉長敵人的補給線，五天內他們的攻勢減半，是反攻的好時機。", 16, Color(1, 1, 1, 0.6))
+
+
+func ground_defence() -> void:
+	campaign.defend_by_ground()
+	_after()
+
+
+func _after() -> void:
+	campaign.save()
+	sel = -1
+	_sync()
+	_rebuild()
+
+
+func _able(at: int) -> Array:
+	return range(Campaign.SQUADS).filter(func(q: int) -> bool: return campaign.ready(q, at)).map(unit_name)
+
+
+## 敵國或中立國省份
+func _enemy(v: VBoxContainer) -> void:
+	var c := campaign
+	var p := Campaign.info(sel)
+	var n: int = c.owner[sel]
+	var who: Dictionary = Campaign.NATIONS[n]
+	_label(v, p.name + ("　首都" if p.capital else ("　" + p.landmark if p.landmark != "" else "")), 27)
+	_label(v, "%s（%s）　%s　%s　日收入 %d" % [who.short, Diplomacy.word(c, c.nation, n), ["溫帶", "沙漠", "寒帶"][p.climate], Campaign.WEATHER_NAMES[c.weather(sel)], p.value * 6], 18, who.color.lightened(0.25))
+	_label(v, "正規軍　陸 %d　海 %d　空 %d" % [c.force(0, sel), c.force(1, sel), c.force(2, sel)], 18, Color(1, 1, 1, 0.75))
+	if not c.at_war(c.nation, n):
+		_label(v, "我國和%s沒有在交戰。要進攻得先到外交頁宣戰。" % who.short, 18, Color(1, 1, 1, 0.6))
+		return
+	if c.strain[n] > 5.0:
+		_label(v, "%s空軍耗損嚴重，補充變慢 %d%%" % [who.short, roundi(c.weakness(n) * 100.0)], 18, Hud.GOOD)
+	if not c.can_attack(sel):
+		_label(v, "沒有和我方領土相鄰，還打不到。", 18, Color(1, 1, 1, 0.55))
+		return
+	var m := c.attack_mission(sel)
+	_label(v, "推進 %d/%d　%s（%s）\n精銳 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], m.seen("cap") + m.seen("reserve"), Mission.TIERS[m.tier][0], m.pilots(), m.seen("sam"), m.seen("aaa")], 19)
+	if m.shadow_text() != "":
+		_label(v, "確認 %s" % m.shadow_text(), 19, Hud.FOE)
+	if m.boss >= 0:
+		_label(v, "敵方王牌「%s」坐鎮：%s" % [Campaign.BOSSES[m.boss].nick, Campaign.BOSSES[m.boss].desc], 19, GOLD)
+	var near := _able(sel)
+	_label(v, "能出擊的精英：%s" % ("沒有" if near.is_empty() else "、".join(near)), 18, Color(0.8, 0.9, 0.96) if not near.is_empty() else Hud.FOE)
+	var target := sel
+	_button(v, "擬定作戰", RED, func() -> void: attack_requested.emit(target), 60.0).disabled = near.is_empty()
+	var mark := c.objective == sel
+	_button(v, "取消主攻方向" if mark else "設為陸海軍主攻方向", BLUE, func() -> void:
+		c.objective = -1 if mark else target
+		GeneralStaff.think(c, c.nation)
+		c.save()
+		_rebuild(), 46.0)
+
+
+## 我方省份：部署正規軍、讓精英小隊移防
+func _deploy(v: VBoxContainer) -> void:
+	var c := campaign
+	var at := sel
+	_label(v, Campaign.info(at).name + ("　前線" if c.is_border(at) else ""), 27)
+	if not moving.is_empty():
+		_label(v, "把一支%s調到哪裡？\n點一個我方省份，點別處取消。\n（選擇期間時間暫停）" % Campaign.FORCE_NAMES[moving.kind], 22, GOLD)
+		return
+	_label(v, "%s　日收入 %d%s" % [Campaign.WEATHER_NAMES[c.weather(at)], Campaign.info(at).value * 6, "　正在向%s進攻" % Campaign.info(c.orders[at]).name if c.orders[at] >= 0 else ""], 18, Color(0.8, 0.9, 0.96))
+	for k in 3:
+		if k == Campaign.Force.SEA and not Campaign.coastal(at):
+			continue
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 8)
+		v.add_child(h)
+		_label(h, "%s %.1f" % [Campaign.FORCE_NAMES[k], c.forces[k][at]], 21).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var add := _button(h, "增援", BLUE, func() -> void:
+			if c.reinforce(k, at):
+				c.save()
+				_rebuild(), 44.0)
+		add.disabled = not c.can_reinforce(k, at)
+		add.name = "Add_%d" % k
+		var out := _button(h, "調出", GREY, func() -> void:
+			moving = {"kind": k, "from": at}
+			_rebuild(), 44.0)
+		out.disabled = c.forces[k][at] < 1.0
+		out.name = "Out_%d" % k
+	var hold := c.posture[at] == 0
+	_button(v, "指示：固守，不主動出擊" if hold else "指示：由參謀部決定攻守", GREY, func() -> void:
+		c.posture[at] = 1 if hold else 0
+		GeneralStaff.think(c, c.nation)
+		_rebuild(), 42.0)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	v.add_child(grid)
+	for q: int in [3, 0, 1, 2, 4, 5, 6]:
+		if c.hired[q] == 0:
+			continue
+		var text := "調%s來" % unit_name(q)
+		if not c.going[q].is_empty():
+			text = "%s移防中 %d 時" % [unit_name(q), ceili(c.going[q].eta - c.clock)]
+		elif c.bases[q] == at:
+			text = "%s%s" % [unit_name(q), "整備 %d 時" % ceili(c.rested[q] - c.clock) if c.rested[q] > c.clock else "在此待命"]
+		elif c.can_rebase(q, at):
+			text = "調%s來（%d 時）" % [unit_name(q), ceili(Campaign.HOP_HOURS * c.hops(c.bases[q], at))]
+		var b := _button(grid, text, Color("8a6a1e"), func() -> void:
+			if c.rebase(q, at):
+				c.save()
+				_rebuild(), 42.0)
+		b.add_theme_font_size_override("font_size", 18)
+		b.disabled = not c.can_rebase(q, at)
+		b.name = "Base_%d" % q
+
+
+# ---------------------------------------------------------------- 編隊頁
+
+const KIND_NAMES := ["戰鬥機", "戰鬥機", "戰鬥機", "", "打擊機", "艦載機"]
 
 
 ## 一列：名稱、狀態、右側的招募或升級鈕
@@ -395,11 +764,8 @@ func _hire_row(v: Node, text: String, color: Color, label: String, primary: bool
 	b.disabled = not enabled
 
 
-const KIND_NAMES := ["戰鬥機", "戰鬥機", "戰鬥機", "", "打擊機", "艦載機"]
-
-
 ## 編隊與招募：小隊、預警機、空中戰艦
-func _muster(v: VBoxContainer) -> void:
+func _page_units(v: VBoxContainer) -> void:
 	var c := campaign
 	var dim := Color(1, 1, 1, 0.6)
 	for i: int in [0, 1, 2, 4, 5]:
@@ -414,126 +780,82 @@ func _muster(v: VBoxContainer) -> void:
 	_hire_row(v, "天眼　預警機" + ("　%d 級" % c.awacs if c.awacs > 0 else ""), Color.WHITE if c.awacs > 0 else dim,
 		"" if top_eye else "%s %d" % ["升級" if c.awacs > 0 else "招募", Campaign.AWACS_COST[c.awacs]], c.awacs == 0, c.can_awacs(), c.hire_awacs)
 	var top_ship := c.airship >= Campaign.AIRSHIP_COST.size()
-	var fixing := c.airship > 0 and c.turn < c.airship_back
+	var fixing := c.airship > 0 and c.clock < c.airship_back
 	_hire_row(v, "蒼穹號　空中戰艦" + ("　修理中" if fixing else ("　%d 級" % c.airship if c.airship > 0 else "")), Hud.FOE if fixing else (Color.WHITE if c.airship > 0 else dim),
 		"" if top_ship else "%s %d" % ["升級" if c.airship > 0 else "建造", Campaign.AIRSHIP_COST[c.airship]], c.airship == 0, c.can_airship(), c.build_airship)
 	_label(v, "打擊機：對地火力加倍、耐打。艦載機：要駐紮在有海軍的沿海省份，專剋軍艦。空中戰艦：緩緩飛入戰場，火力強大。", 18, Color(1, 1, 1, 0.7))
-	_gap(v)
-	_button(v, "返回", GREY, func() -> void:
-		muster = false
-		_rebuild(), 56.0)
 
 
-func _threat(v: VBoxContainer) -> void:
+# ---------------------------------------------------------------- 外交頁
+
+func _page_diplomacy(v: VBoxContainer) -> void:
 	var c := campaign
-	var foe: Dictionary = Campaign.NATIONS[c.owner[c.threat.from]]
-	_label(v, "%s遭到攻擊！" % Campaign.info(c.threat.to).name, 28, Hud.FOE)
-	_label(v, "%s派出 %d 個小隊，從%s來犯。" % [foe.short, c.threat.squads, Campaign.info(c.threat.from).name], 21)
-	var seen := c.defend_mission().shadow_text()
-	_label(v, "%s：%s。" % [c.defend_mission().title(), c.defend_mission().help()], 20, GOLD)
-	if seen != "":
-		_label(v, "確認 %s！" % seen, 21, GOLD)
-	var near := range(Campaign.SQUADS).filter(func(q: int) -> bool: return c.ready(q, c.threat.to))
-	_label(v, "守軍　陸 %d　海 %d　空 %d\n趕得到的精英：%s" % [c.force(0, c.threat.to), c.force(1, c.threat.to), c.force(2, c.threat.to),
-		"沒有" if near.is_empty() else "、".join(near.map(func(q: int) -> String: return BattleSim.ALLY_FLIGHTS[q]))], 20, Color.WHITE if not near.is_empty() else Hud.FOE)
-	var go := _button(v, "出擊攔截", RED, func() -> void: defend_requested.emit())
-	go.disabled = near.is_empty()
-	_button(v, "交給守軍（守住機率 %d%%）" % roundi(c.ground_odds() * 100), GREY, ground_defence, 54.0)
-
-
-func ground_defence() -> void:
-	campaign.defend_by_ground()
-	campaign.save()
-	open(campaign)
-
-
-func _province(v: VBoxContainer) -> void:
-	var c := campaign
-	var p := Campaign.info(sel)
-	var who: Dictionary = Campaign.NATIONS[c.owner[sel]]
-	_label(v, p.name + ("　首都" if p.capital else ("　" + p.landmark if p.landmark != "" else "")), 28)
-	_label(v, "%s　%s　週收入 %d" % [who.short, ["溫帶", "沙漠", "寒帶"][p.climate], p.value * 6], 21, who.color.lightened(0.25))
-	if c.mine(sel):
-		_deploy(v)
-		return
-	var m := c.attack_mission(sel)
-	_label(v, "推進 %d/%d　下一階段：%s　%s\n駐軍 %d 隊　%s、%s飛行員\n防空飛彈 %d　防空砲 %d" % [m.stage, c.depth(sel), m.title(), Theater.STYLE_NAMES[m.style], m.seen("cap") + m.seen("reserve"), Mission.TIERS[m.tier][0], m.pilots(), m.seen("sam"), m.seen("aaa")], 21)
-	if c.strain[c.owner[sel]] > 5.0:
-		_label(v, "%s空軍耗損嚴重，補充變慢 %d%%" % [who.short, roundi(c.weakness(c.owner[sel]) * 100.0)], 19, Hud.GOOD)
-	if m.shadow_text() != "":
-		_label(v, "確認 %s" % m.shadow_text(), 21, Hud.FOE)
-	if p.capital and p.nation == c.owner[sel]:
-		_label(v, "攻下首都，接壤的省份會軍心動搖，各讓出一個階段。", 19, GOLD)
-	_label(v, "敵方正規軍　陸 %d　海 %d　空 %d" % [c.force(0, sel), c.force(1, sel), c.force(2, sel)], 19, Color(1, 1, 1, 0.75))
-	if c.can_attack(sel):
-		var target := sel
-		var near := range(Campaign.SQUADS).filter(func(q: int) -> bool: return c.ready(q, target))
-		_label(v, "航程內的精英：%s" % ("沒有，先讓他們移防到附近" if near.is_empty() else "、".join(near.map(func(q: int) -> String: return BattleSim.ALLY_FLIGHTS[q]))), 19, Color(0.8, 0.9, 0.96) if not near.is_empty() else Hud.FOE)
-		_button(v, "擬定作戰", RED, func() -> void: attack_requested.emit(target)).disabled = near.is_empty()
-	else:
-		_label(v, "沒有和我方領土相鄰，還打不到。", 20, Color(1, 1, 1, 0.55))
-
-
-## 我方省份：部署正規軍、讓精英小隊移防
-func _deploy(v: VBoxContainer) -> void:
-	var c := campaign
-	var at := sel
-	if not moving.is_empty():
-		_label(v, "把一支%s調到哪裡？\n點一個我方省份，點別處取消。" % Campaign.FORCE_NAMES[moving.kind], 24, GOLD)
-		return
-	_label(v, "預備隊 %d　本週還能調動 %d 次%s" % [c.reserve, c.shifts, "　前線" if c.is_border(at) else ""], 19, Color(0.8, 0.9, 0.96))
-	for k in 3:
-		if k == Campaign.Force.SEA and not Campaign.coastal(at):
-			continue
+	for o: Dictionary in c.offers:    # 別國的提議優先
+		_label(v, Diplomacy.offer_text(o), 19, GOLD)
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 8)
 		v.add_child(h)
-		_label(h, "%s %d" % [Campaign.FORCE_NAMES[k], c.force(k, at)], 23).vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		var add := _button(h, "增援", BLUE, func() -> void:
-			if c.reinforce(k, at):
+		for yes: bool in [true, false]:
+			_button(h, "接受" if yes else "拒絕", Color("2a7d4f") if yes else GREY, func() -> void:
+				Diplomacy.answer(c, o, yes)
 				c.save()
-				_rebuild(), 46.0)
-		add.disabled = not c.can_reinforce(k, at)
-		add.name = "Add_%d" % k
-		var out := _button(h, "調出", GREY, func() -> void:
-			moving = {"kind": k, "from": at}
-			_rebuild(), 46.0)
-		out.disabled = c.shifts <= 0 or c.force(k, at) <= 0
-		out.name = "Out_%d" % k
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 6)
-	v.add_child(grid)
-	for q: int in [3, 0, 1, 2, 4, 5, 6]:
-		if c.hired[q] == 0:
+				_after(), 44.0).name = "Offer_%s" % ("yes" if yes else "no")
+	var n := c.owner[sel] if sel >= 0 else -1
+	if n < 0 or n == c.nation:
+		_label(v, "點地圖上的國家來交涉。\n紅＝交戰　綠＝同盟　灰＝中立", 18, Color(1, 1, 1, 0.7))
+		for x in Campaign.NATIONS.size():
+			if x != c.nation and not c.provinces(x).is_empty():
+				_label(v, "%s　%s　交情 %d" % [Campaign.NATIONS[x].short, Diplomacy.word(c, c.nation, x), roundi(c.relation[c.nation][x])], 20, _mood(x).lightened(0.35))
+		return
+	var who: Dictionary = Campaign.NATIONS[n]
+	_label(v, who.name, 27, who.color.lightened(0.25))
+	_label(v, "與我國：%s　交情 %d\n國力 %d　厭戰 %d%%" % [Diplomacy.word(c, c.nation, n), roundi(c.relation[c.nation][n]), roundi(c.strength(n)), roundi(c.weary[n])], 19)
+	for x in Campaign.NATIONS.size():
+		if x not in [n, c.nation] and not c.provinces(x).is_empty() and c.stance[n][x] != 0:
+			_label(v, "對%s：%s" % [Campaign.NATIONS[x].short, Diplomacy.word(c, n, x)], 17, Color(1, 1, 1, 0.7))
+	if reply != "":
+		_label(v, reply, 20, GOLD)
+	if c.clock < c.envoy_at:
+		_label(v, "使節在路上，%d 小時後才能再出發。" % ceili(c.envoy_at - c.clock), 17, Color(1, 1, 1, 0.55))
+	for what: String in ["gift", "truce", "pact", "joint", "war"]:
+		if what == "joint" and c.stance[c.nation][n] != 1 or what == "truce" and not c.at_war(c.nation, n) or what in ["gift", "pact", "war"] and c.at_war(c.nation, n):
 			continue
-		var text := "%s在此" % _unit(q) if c.bases[q] == at else ("%s已移防" if c.moved[q] == c.turn else "調%s來") % _unit(q)
-		var b := _button(grid, text, Color("8a6a1e"), func() -> void:
-			if c.rebase(q, at):
-				c.save()
-				_rebuild(), 44.0)
-		b.disabled = not c.can_rebase(q, at)
-		b.name = "Base_%d" % q
+		var b := _button(v, Diplomacy.ACTS[what] + ("（%d）" % Diplomacy.GIFT if what == "gift" else ""), RED if what == "war" else BLUE, func() -> void:
+			reply = Diplomacy.act(c, n, what)
+			c.save()
+			_paint()
+			_rebuild(), 46.0)
+		b.disabled = not Diplomacy.can_act(c, n, what)
+		b.name = "Act_" + what
 
 
-static func _unit(q: int) -> String:
-	return "蒼穹號" if q == Campaign.AIRSHIP else BattleSim.ALLY_FLIGHTS[q]
+# ---------------------------------------------------------------- 日報頁
+
+func _page_news(v: VBoxContainer) -> void:
+	var c := campaign
+	_label(v, "世界日報　第 %d 天" % c.day(), 25)
+	var list := c.feed.duplicate()
+	list.reverse()
+	var shown := 0
+	for f: Dictionary in list:
+		if shown >= 11:
+			break
+		shown += 1
+		_label(v, "%s%s" % ["■ " if f.big else "", f.text], 19 if f.big else 17, NewsDesk.COLORS.get(f.kind, Color.WHITE))
 
 
 func _finale(v: VBoxContainer, own: int) -> void:
 	var c := campaign
-	_rule(v)
 	if own == 0:
 		_label(v, "國家滅亡", 40, Hud.FOE)
-		_label(v, "撐了 %d 週。最後一座機場失守，聯隊各自飛向流亡。" % c.turn, 22)
+		_label(v, "撐了 %d 天。最後一座機場失守，聯隊各自飛向流亡。" % c.day(), 22)
 		_gap(v)
 		_button(v, "重新開始", BLUE, func() -> void:
 			Campaign.erase()
 			open(null))
 		return
 	_label(v, "稱霸世界", 40, GOLD)
-	_label(v, "第 %d 週，%s控制了 %d 個省份，再也沒有國家能單獨對抗你。" % [c.turn, Campaign.NATIONS[c.nation].name, own], 22)
+	_label(v, "第 %d 天，%s控制了 %d 個省份，再也沒有國家能單獨對抗你。" % [c.day(), Campaign.NATIONS[c.nation].name, own], 22)
 	_gap(v)
 	_button(v, "繼續征服", BLUE, func() -> void:
 		c.crowned = true

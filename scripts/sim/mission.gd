@@ -28,6 +28,11 @@ var fortify := 0          ## 防守時當地陸軍，讓防線更耐打
 var fleet := 0            ## 附近的我方海軍，開戰前先砲擊沿海目標
 ## 簡報上寫的數字，可能和實際不同；空白表示完全正確
 var intel := {}
+var boss := -1            ## 敵方王牌屬於哪一國，-1 = 沒有
+var weather := "clear"
+var night := false
+var other_front := {}     ## 同時告急的另一省 {"to", "name"}
+var waves := []           ## 從地圖鄰省趕來的正規軍 {"team", "t", "from", "nation"}
 var twist := ""           ## 突發狀況：ambush 伏兵、shadow、flak 隱藏防空、airship 敵方戰艦、allies 友軍來援、jam 通訊干擾
 var crowd := 12           ## 正規空軍的上限，也決定地面部隊的規模
 var support := 2          ## 可以呼叫幾次空中支援
