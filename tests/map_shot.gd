@@ -49,6 +49,33 @@ func _initialize() -> void:
 	map.page = 1
 	map._rebuild()
 	await _shot(out + "/m_units.png")
+	# 陣前簡報與天氣
+	for i in c.owner.size():
+		if c.can_attack(i):
+			main.campaign = c
+			main.target = i
+	main.show_brief = true
+	main._plan(c.attack_mission(main.target))
+	main.mission.weather = "storm"
+	main.mission.boss = 4
+	await _shot(out + "/b_plan.png")
+	main._brief()
+	var b: BriefScreen = main._panel
+	for i in 6:
+		b._chars = 999.0
+		b._next()
+		await _shot(out + "/b_tmp.png")
+	b._t += 3.0
+	await _shot(out + "/b_brief.png")
+	b.finished.emit()
+	main.view.rig.set_mode(CameraRig.Mode.CHASE)
+	for i in 700:
+		main.sim.step(1.0 / 60.0)
+		for e in main.sim.drain():
+			main.view.handle(e)
+			main.hud.handle(e)
+			main.radio.handle(e)
+	await _shot(out + "/b_storm.png")
 	quit()
 
 
