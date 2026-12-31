@@ -145,10 +145,10 @@ func _apply(dt: float) -> void:
 	var env := _world.env
 	env.fog_light_color = haze + Color(0.22, 0.25, 0.32) * lit
 	_world.fog = 0.00007 * float(_now[2])
-	env.ambient_light_energy = lerpf(0.9, 1.5, _night) + lit * 1.6
+	env.ambient_light_energy = lerpf(0.9, 2.3, _night) + lit * 1.6
 	var sun := _world.sun
 	sun.light_color = (look[7] as Color).lerp(Color(0.55, 0.68, 1.0), _night)      # 夜裡當作月光
-	sun.light_energy = lerpf(1.5, 0.62, _night) * float(_now[3])
+	sun.light_energy = maxf(lerpf(1.5, 0.62, _night) * float(_now[3]), 0.36 * _night)      # 夜裡再暗也看得見機體輪廓
 	var air := lerpf(1.0, 0.13, _night) * lerpf(1.0, 0.72, grey * (1.0 - float(_now[6]) * 0.5))
 	var vapour := Vector3(air, air * lerpf(1.0, 1.12, _night), air * lerpf(1.0, 1.42, _night)) + Vector3(0.5, 0.56, 0.7) * lit
 	RenderingServer.global_shader_parameter_set("night", _night)
@@ -185,11 +185,11 @@ func _precipitate(dt: float) -> void:
 	var rel := fall - _speed
 	_drops.set_shader_parameter("drift", _drift)
 	_drops.set_shader_parameter("half_box", box * 0.5)
-	_drops.set_shader_parameter("streak", rel.normalized() * clampf(rel.length() * 0.034, 1.3, 9.0))
+	_drops.set_shader_parameter("streak", rel.normalized() * clampf(rel.length() * 0.026, 1.3, 6.0))
 	_drops.set_shader_parameter("flake", 1.0 if white and rel.length() < 90.0 else 0.0)      # 飛得快時雪也拉成線
 	_drops.set_shader_parameter("width", 0.055 if white else 0.018)
 	_drops.set_shader_parameter("amount", maxf(rain, snow))
-	_drops.set_shader_parameter("tint", Color(0.95, 0.97, 1.0, 0.8) if white else Color(0.72, 0.79, 0.87, 0.42))
+	_drops.set_shader_parameter("tint", Color(0.95, 0.97, 1.0, 0.8) if white else Color(0.72, 0.79, 0.87, lerpf(0.42, 0.17, smoothstep(60.0, 280.0, rel.length()))))      # 高速時雨絲變長，淡一點才不會蓋住戰況
 	_glass_mat.set_shader_parameter("amount", rain if not white else snow * 0.35)
 	_glass_mat.set_shader_parameter("speed", clampf(_speed.length() / 260.0, 0.4, 2.0))
 	_glass_mat.set_shader_parameter("light", Vector3.ONE * lerpf(1.0, 0.35, _night))

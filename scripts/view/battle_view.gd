@@ -347,6 +347,11 @@ func handle(e: Dictionary) -> void:
 				sfx.play("alarm", -12.0)
 		"clash":
 			_clash(e.who, e.target)
+		"boss_in":
+			var layer := CanvasLayer.new()
+			layer.layer = 2
+			add_child(layer)
+			BossCard.present(layer, e.id).tree_exited.connect(layer.queue_free)
 		"stunt":
 			_gust(e.who)
 		"shell":
