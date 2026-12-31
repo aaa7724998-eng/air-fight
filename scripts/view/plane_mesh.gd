@@ -37,9 +37,9 @@ static func build(enemy: bool, accent: Color, wind := false) -> ArrayMesh:
 			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
 		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
 		if wind:       # ACE 隊：前掠翼加前翼，全場唯一的剪影
-			_wing(st, Vector3(s * 1.0, 0.02, 0.4), Vector3(s * 5.6, 0.05, -2.0), Vector3(s * 5.6, 0.05, -0.9), Vector3(s * 1.0, 0.02, 4.9), 0.34, 0.08, PAINT, mark, 0.9)
+			_wing(st, Vector3(s * 1.0, 0.02, 0.4), Vector3(s * 5.6, 0.05, -2.0), Vector3(s * 5.6, 0.05, -0.9), Vector3(s * 1.0, 0.02, 4.9), 0.34, 0.08, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 0.62, 0.2, -5.0), Vector3(s * 2.9, 0.32, -3.7), Vector3(s * 2.9, 0.32, -3.1), Vector3(s * 0.7, 0.2, -3.1), 0.1, 0.04, PAINT, PAINT, 1.0)
-			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.6)
+			_wing(st, Vector3(s * 1.1, 0.25, 3.0), Vector3(s * 2.3, 2.9, 6.2), Vector3(s * 2.3, 2.9, 7.3), Vector3(s * 1.1, 0.25, 6.6), 0.17, 0.05, PAINT, mark, 0.9)
 			_wing(st, Vector3(s * 1.2, -0.5, 5.0), Vector3(s * 1.8, -1.5, 6.5), Vector3(s * 1.8, -1.5, 7.1), Vector3(s * 1.2, -0.5, 6.8), 0.1, 0.04, PAINT, PAINT, 1.0)
 		elif enemy:      # 前翼加大三角翼，剪影和我方分得開
 			_wing(st, Vector3(s * 1.0, 0, -2.4), Vector3(s * 5.8, -0.05, 4.4), Vector3(s * 5.8, -0.05, 5.5), Vector3(s * 1.0, 0, 5.6), 0.3, 0.07, PAINT, mark, 0.88)
@@ -70,9 +70,9 @@ static func _paint(enemy: bool, wind: bool) -> ShaderMaterial:
 	mat.shader = load("res://shaders/aircraft.gdshader")
 	mat.set_shader_parameter("noise", _noise)
 	if wind:
-		mat.set_shader_parameter("paint_a", Color(0.86, 0.87, 0.86))
-		mat.set_shader_parameter("paint_b", Color(0.82, 0.84, 0.84))
-		mat.set_shader_parameter("belly", Color(0.74, 0.79, 0.8))
+		mat.set_shader_parameter("paint_a", Color(0.27, 0.31, 0.365))
+		mat.set_shader_parameter("paint_b", Color(0.23, 0.265, 0.315))
+		mat.set_shader_parameter("belly", Color(0.34, 0.375, 0.42))
 		mat.set_shader_parameter("gale", 1.0)
 	elif enemy:
 		mat.set_shader_parameter("paint_a", Color(0.36, 0.33, 0.28))
@@ -99,7 +99,7 @@ static func stores(enemy: bool, aam: int, agm: int, wind := false) -> ArrayMesh:
 		var z := lerpf(1.6, 3.6, (x - 1.3) / 4.5) + (0.8 if enemy else -0.6)
 		if wind:
 			z = lerpf(2.4, -0.6, (x - 1.3) / 4.3)      # 跟著前掠翼往前
-		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6)
+		_store(st, Vector3(s * x, -0.42, z), 0.13 if ground else 0.075, 2.3 if ground else 2.6, Color(0.36, 0.39, 0.43) if wind else Color(0.78, 0.79, 0.78))
 		_box(st, Vector3(s * x, -0.2, z), Vector3(0.07, 0.3, 1.1), Color(0.36, 0.38, 0.4))
 	st.generate_normals()
 	var mesh := st.commit() if aam + agm > 0 else ArrayMesh.new()
@@ -120,9 +120,8 @@ static func build_missile() -> ArrayMesh:
 	return mesh
 
 
-static func _store(st: SurfaceTool, c: Vector3, r: float, length: float) -> void:
+static func _store(st: SurfaceTool, c: Vector3, r: float, length: float, grey := Color(0.78, 0.79, 0.78)) -> void:
 	var h := length * 0.5
-	var grey := Color(0.78, 0.79, 0.78)
 	_loft(st, c.x, c.y, [[c.z - h, 0.01, 0.01, 0.01, 2.0], [c.z - h * 0.86, r * 0.75, r * 0.75, r * 0.75, 2.0], [c.z - h * 0.7, r, r, r, 2.0]], Color(0.2, 0.2, 0.21), 8)
 	_loft(st, c.x, c.y, [[c.z - h * 0.7, r, r, r, 2.0], [c.z + h, r, r, r, 2.0], [c.z + h + 0.01, 0.01, 0.01, 0.01, 2.0]], grey, 8)
 	st.set_smooth_group(-1)
