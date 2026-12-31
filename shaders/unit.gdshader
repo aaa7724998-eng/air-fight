@@ -16,7 +16,7 @@ void fragment() {
 	float wall = 1.0 - abs(face.y);
 	float streak = texture(noise, vec2((at.x + at.z) * 0.06, at.y * 0.008)).r;      // 垂直面的雨痕
 	float blotch = texture(noise, (at.xz + at.yy * 0.5) * 0.021).r;
-	col *= mix(0.68 + 0.6 * blotch, 0.62 + 0.7 * streak, wall);
+	col *= mix(0.8 + 0.38 * blotch, 0.74 + 0.48 * streak, wall);
 	col *= 0.62 + 0.38 * smoothstep(-1.0, 5.0, at.y);
 	ALBEDO = col;
 	bool glass = COLOR.b < 0.15 && COLOR.b > COLOR.r * 1.6;
