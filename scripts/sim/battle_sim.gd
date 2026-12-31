@@ -704,10 +704,12 @@ func _steer(f: Fighter, dt: float) -> void:
 				var left := m.pos.distance_to(f.pos) / maxf(m.speed - f.vel().dot(m.dir), 100.0)
 				if f.dodge_at_id != m.id:         # 每枚飛彈判斷一次時機：技術不夠就反應太慢
 					f.dodge_at_id = m.id
-					f.dodge_at = 1.35 if rng.randf() < f.evasion * 0.55 else rng.randf_range(0.4, 0.75)
+					f.dodge_at = (1.9 if f.inert else 1.35) if rng.randf() < f.evasion * 0.55 else rng.randf_range(0.4, 0.75)
 				if left < f.dodge_at and f.dodged != m.id:
 					f.dodged = m.id
-					var kinds: Array[Fighter.Move] = [Fighter.Move.BREAK, Fighter.Move.BREAK, Fighter.Move.BARREL]
+					var kinds: Array[Fighter.Move] = [Fighter.Move.BREAK, Fighter.Move.BREAK]
+					if not f.inert:           # 有慣性時桶滾偏得不夠遠，躲不掉飛彈
+						kinds.append(Fighter.Move.BARREL)
 					if _can_split(f):
 						kinds.append(Fighter.Move.SPLIT_S)
 					if _can_loop(f):
@@ -957,6 +959,13 @@ func _fly(f: Fighter, want: Vector3, turn: float, throttle: float, room: float, 
 		up -= nose * up.dot(nose)
 		if up.length() > 0.15:
 			roll = f.basis.y.signed_angle_to(up, nose)
+			# 左右換邊時從正面滾過去，不要翻到機腹朝天那側
+			var level := Vector3.UP - nose * nose.y
+			if level.length() > 0.3:
+				var now := level.signed_angle_to(f.basis.y, nose)
+				var goal := level.signed_angle_to(up, nose)
+				if absf(now) < 2.3 and absf(goal) < 2.3:
+					roll = goal - now
 		var off := nose.angle_to(aim)
 		if off > 0.0005:
 			var axis := nose.cross(aim)
@@ -1043,14 +1052,14 @@ func _begin_move(f: Fighter, kind: Fighter.Move, power := 1.15) -> void:
 	f.move_power = power
 	f.move_ref = f.path()
 	f.flip = 0.0
-	f.move_len = [0.0, rng.randf_range(1.4, 2.2), 2.4, (7.0 if f.inert else rng.randf_range(3.0, 4.6)), 1.9, 2.3, 4.0, 4.0, 2.6, 2.6, 5.0][kind]
+	f.move_len = [0.0, rng.randf_range(1.4, 2.2), 4.5 if f.inert else 2.4, (7.0 if f.inert else rng.randf_range(3.0, 4.6)), 1.9, 2.3, 4.0, 4.0, 2.6, 2.6, 5.0][kind]
 	f.move_side = 1.0 if rng.randf() < 0.5 else -1.0
 	if f.threat and kind in [Fighter.Move.BREAK, Fighter.Move.SCISSORS]:
 		# 迎著咬尾的敵機轉，逼對方衝過頭
 		f.move_side = signf(f.basis.x.dot(f.threat.pos - f.pos))
 		if f.move_side == 0.0:
 			f.move_side = 1.0
-	f.jink_t = 0.0
+	f.jink_t = 0.6 if f.inert and kind == Fighter.Move.SCISSORS else 0.0
 	if kind >= Fighter.Move.COBRA:
 		_emit("stunt", f)
 
@@ -1070,8 +1079,12 @@ func _defensive_move(f: Fighter, power := 1.15) -> void:
 	if _can_loop(f):
 		w[Fighter.Move.LOOP] = 1.1
 	if f.inert and f.threat:
-		w[Fighter.Move.SCISSORS] = float(w.get(Fighter.Move.SCISSORS, 0.4)) * (1.6 if f.threat.pos.distance_to(f.pos) < 800.0 else 0.5)
-		if _can_stall(f) and f.threat.pos.distance_to(f.pos) < 650.0:
+		# 剪式要對方貼近才逼得出衝過頭；太遠就減速等於當靶子，該硬轉
+		var gap := f.threat.pos.distance_to(f.pos)
+		w[Fighter.Move.SCISSORS] = float(w.get(Fighter.Move.SCISSORS, 0.4)) * (2.0 if gap < 380.0 else 0.1)
+		w[Fighter.Move.BREAK] = float(w[Fighter.Move.BREAK]) * (2.5 if gap > 380.0 else 0.8)
+		w[Fighter.Move.JINK] = float(w[Fighter.Move.JINK]) * (1.5 if f.threat.firing else 0.3)
+		if _can_stall(f) and gap < 650.0:
 			w[Fighter.Move.COBRA] = 1.4
 			w[Fighter.Move.KULBIT] = 0.7
 	var total := 0.0
@@ -1110,26 +1123,39 @@ func _move_dir(f: Fighter, dt: float) -> Vector3:
 	match f.move:
 		Fighter.Move.BREAK:
 			return fw * 0.2 + right * f.move_side + Vector3.UP * 0.12
-		Fighter.Move.JINK:
+		Fighter.Move.JINK when not f.inert:
 			f.jink_t -= dt
 			if f.jink_t <= 0.0:
 				f.jink_t = rng.randf_range(0.5, 0.9)
 				f.jink = right * (1.0 if rng.randf() < 0.5 else -1.0) + Vector3.UP * rng.randf_range(-0.9, 0.9)
 			return fw * 0.4 + f.jink
+		Fighter.Move.JINK when f.inert:
+			# 蛇行：一定左右交替，每段長短不一、高低也變，讓對方抓不到節奏
+			f.jink_t -= dt
+			if f.jink_t <= 0.0:
+				var first := f.move_t < 0.05
+				if not first:
+					f.move_side = -f.move_side
+				f.jink_t = rng.randf_range(0.5, 0.65) if first else rng.randf_range(0.8, 1.25)
+				f.jink = Vector3.UP * rng.randf_range(-0.45, 0.45)
+			return fw * 0.2 + right * f.move_side + f.jink
 		Fighter.Move.SCISSORS when f.inert:
-			# 一直往對方那側切，他衝過頭換邊就跟著反轉；對方被甩到前面就收手
+			# 剪式：沿原航向這條軸線左右交叉，前進得比對方慢，等他衝到前面
+			var axis := Vector3(f.move_ref.x, 0, f.move_ref.z).normalized()
+			var flat := Vector3(fw.x, 0, fw.z).normalized()
+			var off := flat.signed_angle_to(axis, Vector3.UP) * f.move_side       # 已經偏離軸線多少
 			var foe := f.threat if f.threat else f.target
-			if foe and foe.flying():
+			f.jink_t -= dt
+			if f.jink_t <= 0.0 and (off > 0.8 or f.move_t > 0.3 and foe and off > 0.35 and signf(axis.cross(Vector3.UP).dot(foe.pos - f.pos)) == -f.move_side):
+				f.move_side = -f.move_side        # 切夠深，或他已經滑到另一側，就反轉
+				f.jink_t = 0.8
+			if foe and foe.flying() and f.move_t > 1.0:
 				var to := foe.pos - f.pos
-				f.jink_t -= dt
-				if signf(right.dot(to)) != f.move_side and f.jink_t <= 0.0:
-					f.move_side = signf(right.dot(to))
-					f.jink_t = 0.7
-				if fw.dot(to.normalized()) > 0.35 and f.move_t > 0.8:
+				if fw.dot(to.normalized()) > 0.35:       # 他衝到前面了，換我咬他
 					f.move = Fighter.Move.NONE
 					f.target = foe
 					f.defend_t = 0.0
-			return fw * 0.15 + right * f.move_side + Vector3.UP * 0.3
+			return fw * 0.15 + right * f.move_side + Vector3.UP * 0.25
 		Fighter.Move.SCISSORS:
 			var s := f.move_side * (1.0 if fmod(f.move_t, 2.4) < 1.2 else -1.0)
 			return fw * 0.25 + right * s + Vector3.UP * 0.2
