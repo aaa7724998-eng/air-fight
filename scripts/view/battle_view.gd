@@ -18,6 +18,7 @@ var rig: CameraRig
 
 var _planes := {}              ## Fighter -> Node3D
 var _trails := {}              ## Fighter -> Array[Ribbon]
+var _hulls := {}               ## 機體網格快取
 var _smoke := {}               ## Fighter -> Ribbon
 var _missiles := {}            ## Missile -> {node, trail}
 var _fx: Array[Dictionary] = []
@@ -126,86 +127,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	add_child(_streaks)
 	for i in 70:
 		_specks.append(Vector3(randf(), randf(), randf()))
-	for f in sim.fighters:
-		var enemy := f.team == 1
-		var mi := MeshInstance3D.new()
-		mi.mesh = PlaneMeshBuilder.build(enemy, Color("c0392b") if enemy else accent(f), f.wind, f.shadow, f.drift, f.prime, _role(f))
-		mi.scale = Vector3.ONE * PLANE_SCALE
-		if f.wind:       # 可變後掠翼是獨立零件，每幀依 sweep 轉動
-			for side: float in [-1.0, 1.0]:
-				var wing := MeshInstance3D.new()
-				wing.mesh = PlaneMeshBuilder.build_wing(side, f.prime)
-				wing.name = "WingL" if side < 0.0 else "WingR"
-				mi.add_child(wing)
-		var burner := Node3D.new()
-		burner.name = "Burner"
-		for at: Vector3 in PlaneMeshBuilder.NOZZLES:
-			var jet := MeshInstance3D.new()
-			jet.mesh = _jet
-			jet.rotation_degrees.x = -90
-			jet.position = at + Vector3(0, 0, 2.2)
-			jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			burner.add_child(jet)
-		mi.add_child(burner)
-		for ground: bool in [false, true]:      # 掛彈：剩幾枚就顯示幾枚，模型共用
-			var rack := MultiMeshInstance3D.new()
-			rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind or _role(f) > 10)
-			rack.name = "Agm" if ground else "Aam"
-			mi.add_child(rack)
-		var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
-		muzzle.mesh = _quad
-		muzzle.material_override = _muzzle_mat
-		muzzle.position = Vector3(0.9, 0.35, -6.2)
-		muzzle.name = "Muzzle"
-		muzzle.hide()
-		mi.add_child(muzzle)
-		var canopy := MeshInstance3D.new()
-		canopy.mesh = BackSeat.canopy() if f.prime and not enemy else _canopy
-		canopy.name = "Canopy"
-		mi.add_child(canopy)
-		if not enemy or sim.is_duel:
-			var inside := MeshInstance3D.new()
-			inside.mesh = _inside
-			inside.name = "Cockpit"
-			inside.hide()
-			mi.add_child(inside)
-		if f.prime and not enemy:
-			var back := BackSeat.new()
-			back.hide()
-			mi.add_child(back)
-			for id: String in ["TurretBase", "Turret"]:
-				var gun := MeshInstance3D.new()
-				gun.mesh = BackSeat.turret_base() if id == "TurretBase" else BackSeat.turret_gun()
-				gun.name = id
-				if id == "Turret":
-					gun.position = BackSeat.TURRET
-					gun.scale = Vector3.ONE * 1.4
-					gun.basis = Basis.looking_at(Vector3.BACK)
-				mi.add_child(gun)
-		var pivot := Node3D.new()
-		pivot.add_child(mi)
-		add_child(pivot)
-		_planes[f] = pivot
-		var mark: Color = SIDE[f.team].lerp(Color.WHITE, 0.25)
-		_trails[f] = [_ribbon(1.3, Color(mark, 0.55), 2.3), _ribbon(1.3, Color(mark, 0.55), 2.3)]
-		for jet: MeshInstance3D in burner.get_children():
-			jet.set_instance_shader_parameter("foe", float(f.team))
-		mi.set_meta("full", Vector2i(maxi(f.missiles, 1), maxi(f.agm, 1)))
-		if _role(f) > 10:
-			for r: Ribbon in _trails[f]:
-				r.color = Color(PlaneMeshBuilder.BOSSES[_role(f)][6], 0.7).lerp(Color(SIDE[f.team], 0.7), 0.55)
-		if f.wind or f.drift:      # 翼尖是有色長尾，另有四條只在側滑時出現的氣流
-			_trails[f] = [_ribbon(1.8, _air(f), 3.2, 3.0), _ribbon(1.8, _air(f), 3.2, 3.0)]
-			for i in 4:
-				_trails[f].append(_ribbon(4.0, Color(0.93, 1.0, 0.98, 0.0), 0.9, 16.0))
-			for r: Ribbon in _trails[f]:
-				r.max_points = 70
-		if BattleSim.is_ace(f):      # 王牌的尾跡更粗、更亮、留得更久
-			for k in 2:
-				_trails[f][k].width = 2.3
-				_trails[f][k].fade_time = 6.0
-				_trails[f][k].max_points = 110
-		_smoke[f] = null
+	_muster()
 	_setup_sprites()
 	_build_base()
 	add_child(Scenery.new(sim))
@@ -233,6 +155,112 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 	layer.add_child(_rush)
 	add_child(layer)
 	_warm_up()
+
+
+## 反撲和增援會在戰鬥中途才加入，隨時補上還沒有模型的飛機，否則會變成看不見的敵機
+func _muster() -> void:
+	if _planes.size() == sim.fighters.size():
+		return
+	for f in sim.fighters:
+		if not _planes.has(f):
+			_enlist(f)
+
+
+## 同一種機體共用網格，中途加入時不用現場重算
+func _hull(f: Fighter) -> ArrayMesh:
+	var enemy := f.team == 1
+	var tint := Color("c0392b") if enemy else accent(f)
+	var key := [enemy, tint, f.wind, f.shadow, f.drift, f.prime, _role(f)]
+	if not _hulls.has(key):
+		_hulls[key] = PlaneMeshBuilder.build(enemy, tint, f.wind, f.shadow, f.drift, f.prime, _role(f))
+	return _hulls[key]
+
+
+func _enlist(f: Fighter) -> void:
+	var enemy := f.team == 1
+	var mi := MeshInstance3D.new()
+	mi.mesh = _hull(f)
+	mi.scale = Vector3.ONE * PLANE_SCALE
+	if f.wind:       # 可變後掠翼是獨立零件，每幀依 sweep 轉動
+		for side: float in [-1.0, 1.0]:
+			var wing := MeshInstance3D.new()
+			wing.mesh = PlaneMeshBuilder.build_wing(side, f.prime)
+			wing.name = "WingL" if side < 0.0 else "WingR"
+			mi.add_child(wing)
+	var burner := Node3D.new()
+	burner.name = "Burner"
+	for at: Vector3 in PlaneMeshBuilder.NOZZLES:
+		var jet := MeshInstance3D.new()
+		jet.mesh = _jet
+		jet.rotation_degrees.x = -90
+		jet.position = at + Vector3(0, 0, 2.2)
+		jet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		burner.add_child(jet)
+	mi.add_child(burner)
+	for ground: bool in [false, true]:      # 掛彈：剩幾枚就顯示幾枚，模型共用
+		var rack := MultiMeshInstance3D.new()
+		rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind or _role(f) > 10)
+		rack.name = "Agm" if ground else "Aam"
+		mi.add_child(rack)
+	var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
+	muzzle.mesh = _quad
+	muzzle.material_override = _muzzle_mat
+	muzzle.position = Vector3(0.9, 0.35, -6.2)
+	muzzle.name = "Muzzle"
+	muzzle.hide()
+	mi.add_child(muzzle)
+	var canopy := MeshInstance3D.new()
+	canopy.mesh = BackSeat.canopy() if f.prime and not enemy else _canopy
+	canopy.name = "Canopy"
+	mi.add_child(canopy)
+	if not enemy or sim.is_duel:
+		var inside := MeshInstance3D.new()
+		inside.mesh = _inside
+		inside.name = "Cockpit"
+		inside.hide()
+		mi.add_child(inside)
+	if f.prime and not enemy:
+		var back := BackSeat.new()
+		back.hide()
+		mi.add_child(back)
+		for id: String in ["TurretBase", "Turret"]:
+			var gun := MeshInstance3D.new()
+			gun.mesh = BackSeat.turret_base() if id == "TurretBase" else BackSeat.turret_gun()
+			gun.name = id
+			if id == "Turret":
+				gun.position = BackSeat.TURRET
+				gun.scale = Vector3.ONE * 1.4
+				gun.basis = Basis.looking_at(Vector3.BACK)
+			mi.add_child(gun)
+	var pivot := Node3D.new()
+	pivot.add_child(mi)
+	add_child(pivot)
+	_planes[f] = pivot
+	for jet: MeshInstance3D in burner.get_children():
+		jet.set_instance_shader_parameter("foe", float(f.team))
+	mi.set_meta("full", Vector2i(maxi(f.missiles, 1), maxi(f.agm, 1)))
+	_new_trails(f)
+
+
+## 尾跡。截擊機會重複使用，墜毀後再上場時要重新配一組
+func _new_trails(f: Fighter) -> void:
+	var mark: Color = SIDE[f.team].lerp(Color.WHITE, 0.25)
+	_trails[f] = [_ribbon(1.3, Color(mark, 0.55), 2.3), _ribbon(1.3, Color(mark, 0.55), 2.3)]
+	if _role(f) > 10:
+		for r: Ribbon in _trails[f]:
+			r.color = Color(PlaneMeshBuilder.BOSSES[_role(f)][6], 0.7).lerp(Color(SIDE[f.team], 0.7), 0.55)
+	if f.wind or f.drift:      # 翼尖是有色長尾，另有四條只在側滑時出現的氣流
+		_trails[f] = [_ribbon(1.8, _air(f), 3.2, 3.0), _ribbon(1.8, _air(f), 3.2, 3.0)]
+		for i in 4:
+			_trails[f].append(_ribbon(4.0, Color(0.93, 1.0, 0.98, 0.0), 0.9, 16.0))
+		for r: Ribbon in _trails[f]:
+			r.max_points = 70
+	if BattleSim.is_ace(f):      # 王牌的尾跡更粗、更亮、留得更久
+		for k in 2:
+			_trails[f][k].width = 2.3
+			_trails[f][k].fade_time = 6.0
+			_trails[f][k].max_points = 110
+	_smoke[f] = null
 
 
 ## 尾焰錐體，著色器負責畫火焰
@@ -465,6 +493,7 @@ func _sprite(c: Color, energy: float) -> StandardMaterial3D:
 
 
 func handle(e: Dictionary) -> void:
+	_muster()
 	match e.type:
 		"launch":
 			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
@@ -836,6 +865,7 @@ func render(dt: float, real: float, a: float) -> void:
 		if _warm_left <= 0:
 			_warm_node.queue_free()
 			_warm_node = null
+	_muster()
 	rig.update(dt, real, a)
 	var eye := cam.global_position
 	for f: Fighter in _planes:
@@ -843,6 +873,8 @@ func render(dt: float, real: float, a: float) -> void:
 		node.visible = f.flying()
 		if not f.flying():
 			continue
+		if _trails[f].is_empty():
+			_new_trails(f)
 		node.position = pose(f, a)
 		node.basis = plane_basis(f, a)
 		if f.npc and eye.distance_squared_to(f.pos) > 3.0e7 and _trails[f][0].emitting:      # 5.5 公里外的正規軍只剩一個小點，細節不更新
