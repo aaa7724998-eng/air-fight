@@ -238,6 +238,16 @@ func _war(type: String, e: Dictionary) -> void:
 		"shielded":
 			if e.told:
 				_push(TOWER, "", "tower", "飛彈被攔截！先拆掉反飛彈的，不然打不進去！", 7, 8.0, 0.0)
+		"op_stage":                   # 總部下命令，副隊長代替燕子回話
+			if clock > 2.0:
+				_push(TOWER, "", "tower", "第%s項，%s。%s！" % [["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][mini(e.index, 9)], e.title, e.why], 8, 9.0, 0.0)
+				var chief: Fighter = sim._any_ally(null)
+				if chief and not chief.quiet:
+					_push(chief.callsign, chief.nick, chief.persona, _fresh(WarLines.OP_GO), 5, 8.0, 0.5)
+		"op_done":
+			_push(TOWER, "", "tower", _fresh(WarLines.OP_DONE).replace("{t}", e.title), 7, 7.0, 0.0)
+		"last_stand":
+			_push("ACE2", "雨傘", "care", "燕子！……後座的，你們還在嗎？回答我！", 8, 6.0, 0.0)
 		"marked":                     # 後座標了目標，燕子偶爾會應一聲
 			if clock - _last_said.get("marked", -99.0) > 11.0 and randf() < 0.6:
 				_last_said["marked"] = clock

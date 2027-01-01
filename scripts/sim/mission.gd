@@ -31,6 +31,7 @@ var intel := {}
 var boss := -1            ## 敵方王牌屬於哪一國，-1 = 沒有
 var weather := "clear"
 var night := false
+var entry := Vector2.ZERO ## 我方進場的方向（戰場中心指向外側，地圖座標）；零 = 舊的從南邊進場
 var other_front := {}     ## 同時告急的另一省 {"to", "name"}
 var waves := []           ## 從地圖鄰省趕來的正規軍 {"team", "t", "from", "nation"}
 var twist := ""           ## 突發狀況：ambush 伏兵、shadow、flak 隱藏防空、airship 敵方戰艦、allies 友軍來援、jam 通訊干擾

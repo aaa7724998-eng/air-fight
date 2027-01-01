@@ -21,6 +21,8 @@ var _map := Rect2()
 var _units: Array = []
 var _shown := {}
 var sfx: Sfx
+var op: Operation               ## 副駕戰役的一連串命令；有的話簡報就照它講
+var _stop := -1                 ## 正在講第幾項
 
 
 func _init(m: Mission, r: Array) -> void:
@@ -32,7 +34,10 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_STOP
 	_units = Theater.layout(mission)
-	_write()
+	if op:
+		_write_op()
+	else:
+		_write()
 	_begin()
 
 
@@ -91,12 +96,29 @@ func _write() -> void:
 	say.call("高塔", "出發。", "")
 
 
+## 逐項說明命令，地圖上同時畫出編號路線
+func _write_op() -> void:
+	var m := mission
+	var say := func(who: String, text: String, show := "") -> void:
+		_steps.append({"who": who, "text": text, "show": show})
+	say.call("高塔", "目標%s，%s%s。這趟共有 %d 項命令，照順序來。" % [m.base_name, Campaign.WEATHER_NAMES[m.weather], "，夜間" if m.night else "", op.total()], "land")
+	for i in op.total():
+		say.call("高塔", "%s，%s。%s。" % [["第一項", "第二項", "第三項", "第四項", "第五項", "第六項", "第七項", "第八項", "第九項", "第十項"][mini(i, 9)], op.list[i].title, op.list[i].why], "op%d" % i)
+	if m.boss >= 0:
+		say.call("高塔", "敵方王牌「%s」也在。%s，小心應付。" % [Campaign.BOSSES[m.boss].nick, Campaign.BOSSES[m.boss].desc], "")
+	if m.shadow_text() != "":
+		say.call("高塔", "另外，確認 %s。" % m.shadow_text(), "")
+	say.call("雨傘", "後座的，燕子負責飛，其他的靠你了。他比手勢的時候記得看。", "")
+	say.call("高塔", "出發。", "")
+
+
 func _begin() -> void:
 	_chars = 0.0
 	_hold = 0.0
 	var show_: String = _steps[_at].show
 	if show_ != "":
 		_shown[show_] = _t
+	_stop = int(show_.trim_prefix("op")) if show_.begins_with("op") else _stop
 	if sfx:
 		sfx.radio(_steps[_at].text.length() / PACE)
 
@@ -194,6 +216,10 @@ func _draw_map() -> void:
 			var p := _spot(c[0].x, c[0].z)
 			if _map.grow(-20).has_point(p):
 				draw_circle(p, c[1] * _map.size.y / 17500.0, Color(0.8, 0.9, 1.0, 0.13 * sky))
+	if op:
+		_draw_route()
+		draw_rect(_map, Color(LINE, 0.6), false, 2.0)
+		return
 	var base := Vector2(Terrain.BASE.x, Terrain.BASE.z)
 	var goal := _age("goal")
 	var air := _age("air")
@@ -252,3 +278,30 @@ func _draw_map() -> void:
 	draw_rect(_map, Color(LINE, 0.6), false, 2.0)
 	var scan := _map.position.y + fmod(_t * 90.0, _map.size.y)
 	draw_line(Vector2(_map.position.x, scan), Vector2(_map.end.x, scan), Color(LINE, 0.14), 3.0)
+
+
+## 編號路線：從進場方向一路連到每一個目標
+func _draw_route() -> void:
+	var e := op.sim.entry
+	var last := _spot(Terrain.BASE.x + e.x * 11000.0, Terrain.BASE.z + e.z * 11000.0)
+	last = last.clamp(_map.position + Vector2.ONE * 16.0, _map.end - Vector2.ONE * 16.0)
+	draw_colored_polygon([last + Vector2(0, -12), last + Vector2(10, 9), last + Vector2(-10, 9)], Hud.ALLY)
+	for i in op.total():
+		var k := _age("op%d" % i)
+		if k <= 0.0:
+			break
+		var s: Dictionary = op.list[i]
+		var p := _spot(s.pos.x, s.pos.z).clamp(_map.position + Vector2.ONE * 22.0, _map.end - Vector2.ONE * 22.0)
+		if p.distance_to(last) < 26.0:    # 同一個地方的下一項，錯開一點才看得到編號
+			p += Vector2(30.0, 20.0)
+		draw_line(last, last.lerp(p, k), Color(Hud.ALLY, 0.85), 4.0)
+		for g: Ground in s.units:
+			draw_circle(_spot(g.pos.x, g.pos.z), 2.5, Color(Hud.FOE, k))
+		var now := i == _stop
+		draw_circle(p, 17.0 + (4.0 * sin(_t * 6.0) if now else 0.0), Color(Hud.FOE, k) if now else Color(0.3, 0.07, 0.06, k))
+		draw_arc(p, 19.0, 0, TAU, 32, Color(1, 1, 1, k), 2.0)
+		draw_string(_font, p + Vector2(-20, 8), str(i + 1), HORIZONTAL_ALIGNMENT_CENTER, 40, 22, Color(1, 1, 1, k))
+		if now:
+			draw_string_outline(_font, p + Vector2(-120, -28), s.title, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, 6, Color(0, 0, 0, 0.7))
+			draw_string(_font, p + Vector2(-120, -28), s.title, HORIZONTAL_ALIGNMENT_CENTER, 240, 20, Color.WHITE)
+		last = p

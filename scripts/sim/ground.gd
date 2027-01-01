@@ -59,6 +59,7 @@ var burst := 0
 var power := 9.0          ## 對地火力
 var line := 0             ## 地面推進時屬於第幾道防線
 var gone := false         ## 已抵達目的地或逃離，不再出現
+var full := 0.0           ## 滿血量，給介面畫剩餘血量
 var asset := false        ## 重點目標
 var charge := 0.0         ## 軌道砲充能的剩餘秒數
 

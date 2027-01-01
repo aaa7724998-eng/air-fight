@@ -81,6 +81,8 @@ static func assets(m: Mission) -> Array:
 	if m.kind == Kind.FLEET:
 		return ["CRUISER", "EYE"] + (["CRUISER"] if m.stage > 0 or m.tier > 1 else [])
 	var n := clampi(2 + int(m.stage > 0) + int(m.stage > 2) + int(m.tier > 1), 2, 4)
+	if m.entry != Vector2.ZERO:        # 一連串據點，照順序打
+		n = clampi(n + 1, 3, 5)
 	var out := []
 	if m.kind == Kind.CONVOY:
 		n = 2
@@ -123,8 +125,8 @@ static func _dry(at: Vector2) -> bool:
 
 
 ## 從理想位置開始找，找不到平地就往戰場中心靠
-static func _site(kind: String, flip: float, taken: Array) -> Vector2:
-	var want: Vector2 = SITES[kind] * Vector2(flip, 1.0)
+static func _site(kind: String, flip: float, taken: Array, spread := 1.0) -> Vector2:
+	var want: Vector2 = SITES[kind] * Vector2(flip, 1.0) * spread
 	if kind in ["EYE", "CRUISER"]:
 		return want if taken.all(func(o: Vector2) -> bool: return o.distance_to(want) > 600.0) else want * Vector2(-1.0, 1.0)
 	for pull: float in [1.0, 0.88, 0.76, 0.64, 0.52, 0.4, 0.3, 0.22]:
@@ -141,7 +143,7 @@ static func _add_assets(m: Mission, add: Callable) -> void:
 	var flip := 1.0 if r.randf() < 0.5 else -1.0
 	var taken := []
 	for k: String in assets(m):
-		var at := _site(k, flip, taken)
+		var at := _site(k, flip, taken, 1.35 if m.entry != Vector2.ZERO else 1.0)
 		if k == "FORTRESS" and m.kind == Kind.PUSH:
 			at = Vector2(120.0 * flip, 1250.0)
 		taken.append(at)
@@ -151,6 +153,12 @@ static func _add_assets(m: Mission, add: Callable) -> void:
 			add.call(k, at.x, at.y)
 		if k in ["EYE", "CRUISER"]:
 			continue
+		if m.entry != Vector2.ZERO:    # 副駕戰役：每個據點都是一場小戰鬥，有防空圈、戰車和補給
+			for d: Array in [["AAA", -210.0, 60.0], ["AAA", 190.0, -150.0], ["SAM", 40.0, -260.0], ["TANK", 150.0, 200.0], ["TANK", -120.0, 230.0], ["SPAA", -260.0, -140.0]]:
+				var w := at + Vector2(d[1], d[2])
+				if _dry(w):
+					add.call(d[0], w.x, w.y)
+			continue
 		for i in 2:                   # 每個據點都有自己的守衛
 			var g := at + Vector2(110.0 if i == 0 else -120.0, 90.0)
 			if _dry(g):
@@ -159,7 +167,7 @@ static func _add_assets(m: Mission, add: Callable) -> void:
 
 ## 前線：我方先頭部隊和敵軍對峙，天上打的時候地面也在打
 static func _add_front(m: Mission, add: Callable) -> void:
-	if m.kind in [Kind.FLEET, Kind.CONVOY, Kind.PUSH]:
+	if m.kind in [Kind.FLEET, Kind.CONVOY, Kind.PUSH] or m.entry != Vector2.ZERO:
 		return
 	for i in 4:
 		var x := (i - 1.5) * 420.0
