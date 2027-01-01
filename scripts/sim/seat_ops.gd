@@ -1,18 +1,18 @@
 class_name SeatOps
 extends RefCounted
 ## 後座武器官（玩家）的全套系統。和燕子自己的武器分開，彈藥會自己補充：
-##   尾砲：按住連射，只能打後半球，打得下追兵和來襲的飛彈；會過熱
 ##   蜂群：準星掃過的敵機會被鎖住，一次全部射出去，前後左右都能打
 ##   導引彈：對地。拿到空優之後才能用，雷射照哪裡就炸哪裡
 ##   長槍：長程飛彈，盯住一架敵機、鎖定後發射，十公里外就能打
-## focus 是玩家盯住的目標：鏡頭跟著它，所有武器的提前量都以它計算，燕子看到你盯著誰也會去打他。
+##   尾砲塔是自動的，會打咬在後面的敵機和飛彈，不用管
+## focus 是玩家盯住的目標：鏡頭跟著它，所有武器的提前量都以它計算。燕子自己挑獵物，不受影響，還會避開你正在打的。
 
-enum Arm { GUN, SWARM, LASER, LANCE }
-const ARM_NAMES := ["尾砲", "蜂群", "導引彈", "長槍"]
+enum Arm { SWARM, LANCE, LASER }
+const ARM_NAMES := ["蜂群", "長槍", "導引彈"]
 const LANCE_RANGE := 9500.0
 const LANCE_LOCK := 1.1           ## 鎖定要幾秒
 const CLIMB_MAX := 6              ## 拉升時一次最多鎖幾個地面目標
-const GUN_RANGE := 2100.0
+const GUN_RANGE := 1500.0
 const GUN_ARC := 1.9              ## 砲塔能偏離正後方的角度
 const SWARM_RANGE := 4600.0
 const SWARM_CONE := 0.17
@@ -24,9 +24,8 @@ var me: Fighter
 var arm := Arm.SWARM
 var aim := Vector3.FORWARD        ## 準星的世界方向，由鏡頭每格更新
 var eye := Vector3.ZERO           ## 準星射線的起點
-var trigger := false
-var heat := 0.0
-var jammed := false               ## 過熱，要等冷卻
+var heat := 0.0                   ## 自動尾砲打一陣要歇一陣
+var _rest := false
 var swarm := 6.0
 var bombs := 3.0
 var flares := 3.0
@@ -37,13 +36,10 @@ var lances := 2.0
 var lance_t := 0.0                ## 長槍已鎖定幾秒
 var climb: Array = []             ## 拉升時鎖住的地面目標
 var climbing := false
-var _stare_t := 0.0
-var _stare_who: Object
 var gesture := {}                 ## 燕子的請求 {"kind", "who", "t", "full"}
 var hint := -1                    ## 建議改用哪一種武器，-1 = 沒有
 var last_hit := 0.0
 var masked := false               ## 準星對著的目標被山擋住
-var belly := false                ## 正在用機腹的砲位（往下打）
 var _cd := 0.0
 var _lock_t := 0.0
 var _gest_t := 14.0
@@ -76,10 +72,8 @@ func update(dt: float) -> void:
 	_cd -= dt
 	last_hit -= dt
 	sim.turret_hot = maxf(0.0, sim.turret_hot - dt)
-	heat = maxf(0.0, heat - dt / (4.5 if not trigger or arm != Arm.GUN else 60.0))
-	jammed = jammed and heat > 0.3
-	sim.gun_heat = heat
-	swarm = minf(swarm_max(), swarm + dt * 0.42)
+	_turret(dt)
+	swarm = minf(swarm_max(), swarm + dt * 0.34)
 	bombs = minf(bomb_max(), bombs + dt * 0.17)
 	flares = minf(flare_max(), flares + dt * 0.09)
 	lances = minf(lance_max(), lances + dt * 0.085)
@@ -92,7 +86,6 @@ func update(dt: float) -> void:
 		_gestures(dt)
 		return
 	match arm:
-		Arm.GUN: _gun(dt)
 		Arm.SWARM: _sweep(dt)
 		Arm.LASER: _laser(dt)
 		Arm.LANCE: _lance(dt)
@@ -131,6 +124,7 @@ func _worth(o: Object) -> float:
 		s -= 1.5 if sim.op and o.squad in sim.op.stage().get("squads", []) or o.hunter else 0.0
 		s -= 1.0 if BattleSim.is_ace(o) else 0.0
 		s -= 2.0 if o == me.threat else 0.0
+		s += 2.5 if o == me.target else 0.0      # 燕子正在打的不用你管
 		s += 1.5 if o.npc and not o.hunter else 0.0
 	return s
 
@@ -164,33 +158,18 @@ func watch(o: Object) -> void:
 var _seen_marks: Array = []
 
 
-## 燕子看得到你頭盔盯著誰：盯夠久，他就會去打那一架
-func _watch(dt: float) -> void:
+## 盯的目標被打掉，自動看向下一個
+func _watch(_dt: float) -> void:
 	if focus and not _up(focus):
-		var air := focus is Fighter
-		if focus == _stare_who and _stare_t > 1.6 and air:
-			sim.bond(7.0)
-			sim._emit("team_kill", me, {"name": focus.callsign})
 		focus = null
 		_seen_marks.clear()
-		next_focus()                  # 打掉一個，自動看向下一個
-	if focus != _stare_who:
-		_stare_who = focus
-		_stare_t = 0.0
-	if not focus is Fighter or not me.flying():
-		return
-	_stare_t += dt
-	if _stare_t > 1.6 and me.wish != focus and focus.pos.distance_to(me.pos) < 6500.0:
-		me.wish = focus
-		me.think = 0.0
-		sim._emit("linked", me, {"target": focus})
+		next_focus()
 
 
 ## 武器飛到目標要多久；提前量就是目標在這段時間裡會移動多遠
 func flight_time(o: Object) -> float:
 	var d: float = o.pos.distance_to(me.pos)
 	match arm:
-		Arm.GUN: return d / 1250.0
 		Arm.LANCE: return d / 1150.0
 		Arm.SWARM: return d / 780.0
 	return d / 620.0
@@ -198,8 +177,6 @@ func flight_time(o: Object) -> float:
 
 ## 提前量：該瞄的世界方向
 func lead_for(o: Object) -> Vector3:
-	if arm == Arm.GUN:
-		return lead(o).normalized()
 	return (o.pos + o.vel() * flight_time(o) - me.pos).normalized()
 
 
@@ -249,7 +226,6 @@ func begin_climb() -> void:
 	climbing = true
 	climb.clear()
 	focus = null
-	trigger = false
 	_lock_t = 0.25
 
 
@@ -309,11 +285,7 @@ func _launch_climb() -> String:
 	return "ok"
 
 
-# ---------------------------------------------------------------- 尾砲
-
-func in_arc() -> bool:
-	return aim.angle_to(-me.fwd()) < GUN_ARC
-
+# ---------------------------------------------------------------- 自動尾砲塔
 
 ## 子彈要打在哪裡才會中（相對運動）
 func lead(t: Object) -> Vector3:
@@ -322,61 +294,54 @@ func lead(t: Object) -> Vector3:
 	return rel + v * (rel.length() / 1250.0)
 
 
-## 準星附近最值得打的東西：盯住的優先，再來是飛彈和敵機
-func gun_mark() -> Object:
-	if focus is Fighter and focus.flying() and focus.pos.distance_to(me.pos) < GUN_RANGE and aim.angle_to(lead(focus)) < 0.1:
-		return focus
+## 後方最該打的：先飛彈，再咬上來的敵機
+func _rear_mark() -> Object:
 	var best: Object
-	var best_s := 0.085
+	var near := GUN_RANGE
 	for m in sim.missiles:
-		if m.team == 1 and m.target == me and m.pos.distance_to(me.pos) < GUN_RANGE:
-			var a := aim.angle_to(lead(m))
-			if a < best_s * 1.5:
-				best_s = a * 0.5
-				best = m
+		if m.team == 1 and m.target == me and m.pos.distance_to(me.pos) < near and me.fwd().dot(me.pos.direction_to(m.pos)) < -0.2:
+			near = m.pos.distance_to(me.pos)
+			best = m
+	if best:
+		return best
 	for f in sim.fighters:
-		if f.team == 1 and f.flying() and f.pos.distance_to(me.pos) < GUN_RANGE:
-			var a := aim.angle_to(lead(f))
-			if a < best_s:
-				best_s = a
-				best = f
+		if f.team == 1 and f.flying() and f.pos.distance_to(me.pos) < near and me.fwd().dot(me.pos.direction_to(f.pos)) < -0.35:
+			near = f.pos.distance_to(me.pos)
+			best = f
 	return best
 
 
-func _gun(_dt: float) -> void:
-	sim.turret_dir = aim
-	if not trigger or jammed or not in_arc() or _cd > 0.0:
+func _turret(dt: float) -> void:
+	heat = maxf(0.0, heat - dt / 3.5)
+	_rest = _rest and heat > 0.15
+	sim.gun_heat = heat
+	var t := _rear_mark()
+	if t == null:
+		sim.turret_dir = -me.fwd()
 		return
-	_cd = 0.05
-	heat += 0.05 / (4.2 + 1.3 * sim.kit[2])
-	if heat >= 1.0:
-		jammed = true
-		sim._emit("gun_hot", me)
+	var dir := lead(t).normalized()
+	sim.turret_dir = dir
+	if _rest or _cd > 0.0 or sim.rush != BattleSim.Rush.NONE:      # 全攻擊時由玩家親手處理
+		return
+	_cd = 0.07
+	heat += 0.07 / (1.5 + 0.35 * sim.kit[2]) + 0.02
+	_rest = heat >= 1.0
 	sim.turret_hot = 0.12
-	var dir := aim
-	var mark := gun_mark()
-	if mark:                          # 輔助瞄準：準星夠近就幫忙補上提前量
-		dir = aim.slerp(lead(mark).normalized(), 0.8).normalized()
-	if mark is Missile:
-		mark.hull -= 1
-		if mark.hull <= 0:
-			mark.dead = true
-			sim.score.dodges += 1
-			sim.bond(7.0)
-			last_hit = 0.3
-			sim._emit("missile_shot", me, {"pos": mark.pos})
+	if t is Missile and sim.rng.randf() < 0.28:
+		t.hull -= 1
+		if t.hull <= 0:
+			t.dead = true
+			sim._emit("missile_shot", me, {"pos": t.pos})
 	var b := Bullet.new()
 	b.team = 0
 	b.owner = me
-	b.mine = true
-	b.pos = me.pos + me.basis * (Vector3(0.0, -3.0, TURRET.z) if belly else TURRET)
+	b.pos = me.pos + me.basis * TURRET
 	b.prev_pos = b.pos
-	var s := 0.0045
+	var s := 0.011
 	b.vel = (dir + Vector3(sim.rng.randfn(0, s), sim.rng.randfn(0, s), sim.rng.randfn(0, s))).normalized() * 1250.0 + me.vel()
-	b.life = 1.7
-	b.damage = 9.0
+	b.life = 1.3
+	b.damage = 6.0
 	sim._add_bullet(b)
-	sim.score.shots += 1 if sim._tick % 12 == 0 else 0
 
 
 # ---------------------------------------------------------------- 蜂群
@@ -515,20 +480,17 @@ func choose(a: Arm) -> void:
 		focus = null
 		_seen_marks.clear()
 	arm = a
-	trigger = false
 	lance_t = 0.0
 	locks.clear()
 
 
-## 按下發射。尾砲是按住連射，其他是按一下
+## 按下發射
 func fire() -> String:
 	if not me.flying():
 		return ""
-	trigger = true
 	if climbing:
 		return _launch_climb()
 	match arm:
-		Arm.GUN: return "hot" if jammed else ("arc" if not in_arc() else "ok")
 		Arm.SWARM: return _launch_swarm()
 		Arm.LANCE: return _launch_lance()
 	return _launch_bomb()
@@ -612,12 +574,6 @@ func _start(kind: String, who: Object, secs: float) -> void:
 ## 依戰況提醒該換哪種武器
 func _suggest() -> void:
 	hint = -1
-	var behind := func(p: Vector3) -> bool: return me.fwd().dot(me.pos.direction_to(p)) < -0.2
-	for m in sim.missiles:
-		if m.target == me and behind.call(m.pos) and m.pos.distance_to(me.pos) < 4000.0:
-			hint = Arm.GUN
-	if hint < 0 and me.threat and me.threat.pos.distance_to(me.pos) < 1900.0:
-		hint = Arm.GUN
 	if hint < 0 and can_ground() and not sim.op.targets().is_empty():
 		if arm != Arm.LASER and sim.op.targets()[0].pos.distance_to(me.pos) < LASER_RANGE and sim.sees(me, sim.op.targets()[0]):
 			hint = Arm.LASER if sim.op.targets()[0].place != "air" else Arm.SWARM

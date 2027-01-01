@@ -54,7 +54,7 @@ func _init() -> void:
 					log.append("（空優 %d）" % (sim.time - began))
 				elif e.type == "rush_end":
 					rushes.append(("中斷" if e.broken else "") + str(int(sim.rush_all)))
-				elif e.type in ["special", "team_kill", "qte_ok", "qte_miss"]:
+				elif e.type in ["special", "qte_ok", "qte_miss"]:
 					tally[e.type] = tally.get(e.type, 0) + 1
 				elif e.type == "down" and e.who == sim.seat:
 					log.append("【被擊落 %d 秒】" % sim.time)
@@ -67,6 +67,7 @@ func _init() -> void:
 		for k: String in sum:
 			sum[k] += sim.score[k]
 		print("　%s %s %d 秒　%d/%d 項：%s" % [Campaign.info(place).name, ["?", "勝", "敗", "逾時"][sim.result], sim.time, sim.op.at, sim.op.total(), "、".join(log)], "" if sim.op.over else "　卡在「%s」剩 %d" % [sim.op.stage().title, sim.op.targets().size()], " " + sim.failure, "　全攻擊 ", rushes, " ", tally)
+		print("　　燕子 %d 架，每分鐘 %.1f 架；後座 %d 架" % [sim.seat.kills - sim.score.kills, (sim.seat.kills - sim.score.kills) * 60.0 / sim.time, sim.score.kills])
 		sim.dispose()
 	n = 1 if only >= 0 else n
 	print("%s　勝 %d/%d　自己被擊落 %d　平均 %d 秒　每場命中 %.1f 擊落 %.1f 摧毀 %.1f 閃過/打掉飛彈 %.1f 完成燕子的請求 %.1f" % [{"none": "不操作", "new": "新手", "ok": "普通副駕", "pro": "熟練副駕"}[who], win, n, down, secs / n, sum.hits / float(n), sum.kills / float(n), sum.ground / float(n), sum.dodges / float(n), sum.asks / float(n)])
@@ -103,16 +104,6 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 	# 瞄準：朝該打的東西轉過去，帶一點人手的誤差
 	var want := c.aim
 	match c.arm:
-		SeatOps.Arm.GUN:
-			var best := 9.0
-			for m in sim.missiles:
-				if m.target == me and m.pos.distance_to(me.pos) < 2200.0:
-					want = c.lead(m).normalized()
-					best = 0.0
-			for f in sim.fighters:
-				if f.team == 1 and f.flying() and f.pos.distance_to(me.pos) < 2200.0 and (-me.fwd()).angle_to(f.pos - me.pos) < best:
-					best = (-me.fwd()).angle_to(f.pos - me.pos)
-					want = c.lead(f).normalized()
 		SeatOps.Arm.SWARM:
 			var d := 5000.0
 			if c.focus and c.focus.pos.distance_to(me.pos) < d and c._count(c.focus) < 2:
@@ -134,7 +125,6 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 	want = (want + Vector3(sin(n * 0.07), cos(n * 0.05), sin(n * 0.043)) * off).normalized()
 	c.aim = c.aim.slerp(want, 0.12 if pro else 0.06).normalized() if c.aim.dot(want) > -0.99 else want
 	match c.arm:
-		SeatOps.Arm.GUN: c.trigger = not c.jammed and c.gun_mark() != null
 		SeatOps.Arm.SWARM:
 			if c.locks.size() >= (4 if pro else 3) or not c.locks.is_empty() and n % 150 == 0:
 				c.fire()

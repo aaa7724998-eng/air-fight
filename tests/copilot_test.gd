@@ -156,16 +156,23 @@ func _initialize() -> void:
 	await _shot("c_lock")
 	await _tap(0, hud._lock)
 	_check(sim.crew.marks().size() < 2 or sim.crew.focus != who, "再按一次換下一個")
-	_check(await _until(func() -> bool: return sim.seat.wish != null, 8.0), "盯久了，燕子也會去打同一架")
+	# 燕子自己挑獵物，不會被我的視線拉走
+	var mine: Object = sim.crew.focus
+	var apart := 0
+	for i in 60:
+		if sim.crew.focus and sim.seat.target and sim.seat.target != sim.crew.focus:
+			apart += 1
+		await process_frame
+	_check(mine == null or sim.team_flying(1).size() < 2 or apart > 30, "我盯一架，燕子去打別架（%d/60）" % apart)
 	# 提前量：三種武器不一樣
 	var t: Object = sim.crew.focus if sim.crew.focus else sim.team_flying(1)[0]
 	var leads := []
-	for k: int in [SeatOps.Arm.GUN, SeatOps.Arm.SWARM, SeatOps.Arm.LANCE]:
+	for k: int in [SeatOps.Arm.SWARM, SeatOps.Arm.LANCE]:
 		sim.crew.arm = k as SeatOps.Arm
 		leads.append(sim.crew.flight_time(t))
-	_check(leads[0] < leads[1] and leads[2] < leads[1], "提前量依武器計算 %s" % [leads])
+	_check(leads[1] < leads[0], "提前量依武器計算 %s" % [leads])
 	# 武器選單
-	await _tap(0, hud._tabs[1].get_center())
+	await _tap(0, hud._tabs[0].get_center())
 	_check(sim.crew.arm == SeatOps.Arm.SWARM, "點選單換成蜂群")
 	var got := await _until(func() -> bool:
 		if sim.crew.focus == null:
@@ -174,7 +181,7 @@ func _initialize() -> void:
 	await _shot("c_swarm")
 	await _tap(1, hud._fire)
 	_check(got and sim.missiles.any(func(x: Missile) -> bool: return x.swarm), "蜂群鎖定後全部射出")
-	await _tap(0, hud._tabs[2].get_center())
+	await _tap(0, hud._tabs[1].get_center())
 	_check(sim.crew.arm == SeatOps.Arm.LANCE, "點選單換成長槍")
 	var aimed := await _until(func() -> bool:
 		if sim.crew.focus == null:
@@ -183,7 +190,7 @@ func _initialize() -> void:
 	await _shot("c_lance")
 	await _tap(1, hud._fire)
 	_check(aimed and sim.missiles.any(func(x: Missile) -> bool: return x.mine and x.kind == Missile.Kind.LANCE), "長槍鎖定後發射")
-	# 尾砲
+	# 自動尾砲
 	sim._quiet_t = 20.0
 	sim.time = maxf(sim.time, 20.0)
 	for f in sim.fighters:
@@ -194,19 +201,9 @@ func _initialize() -> void:
 		sim._quiet_t = maxf(sim._quiet_t, 10.0)
 		return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying() and f.pos.distance_to(sim.seat.pos) < 2200.0), 25.0)
 	_check(_all_seen(sim), "每一架在飛的敵機都看得到模型")
-	sim.crew.watch(null)
-	await _tap(0, hud._tabs[0].get_center())
-	sim.crew.watch(null)
-	await _wait(1.0)
-	_check(rig.seat_rear(), "選尾砲會看向後方")
-	_touch(1, hud._fire, true)
-	await _wait(0.5)
-	_check(sim.crew.trigger and sim.crew.heat > 0.02, "按住發射會連射並發熱")
+	var fired := await _until(func() -> bool: return sim.turret_hot > 0.0, 25.0)
+	_check(fired, "有人咬上來，尾砲塔自己開火")
 	await _shot("c_gun")
-	_touch(1, hud._fire, false)
-	await process_frame
-	await process_frame
-	_check(not sim.crew.trigger, "放開就停火")
 	# 對地要先有空優
 	for k in 3:
 		if sim.op.stage().kind != "site":
@@ -216,7 +213,7 @@ func _initialize() -> void:
 	await _until(func() -> bool: return hud._card_t > 0.5 and hud._card_t < 4.8, 3.0)
 	await _shot("c_card")
 	_check(sim.op.stage().kind == "site" and not sim.op.superior, "到了據點，空優還沒到手")
-	await _tap(0, hud._tabs[3].get_center())
+	await _tap(0, hud._tabs[2].get_center())
 	_check(sim.crew.arm != SeatOps.Arm.LASER, "沒有空優不能對地鎖定")
 	_check(await _until(func() -> bool: return sim.op.holding, 60.0), "守備機升空，爭奪空優")
 	await _shot("c_contest")
@@ -227,7 +224,7 @@ func _initialize() -> void:
 			f.fate = Fighter.Fate.WITHDRAWN
 		return sim.op.superior, 20.0), "清空之後取得空優")
 	var near := await _until(func() -> bool: return sim.seat.pos.distance_to(sim.op.stage().pos) < 4200.0, 60.0)
-	await _tap(0, hud._tabs[3].get_center())
+	await _tap(0, hud._tabs[2].get_center())
 	_check(near and sim.crew.arm == SeatOps.Arm.LASER, "有空優就能用導引彈")
 	await _until(func() -> bool: return sim.crew.spot != null and rig.shot == CameraRig.Shot.POD, 8.0)
 	_check(sim.crew.spot != null, "導引彈自動看向目標")

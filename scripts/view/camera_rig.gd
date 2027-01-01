@@ -147,7 +147,7 @@ func _set_aim(dir: Vector3) -> void:
 
 
 ## 後座：眼睛固定在飛機上，飛機怎麼滾、畫面就怎麼滾。
-## 沒事看正前方；盯住目標時頭跟著它轉；尾砲預設看正後方；手指可以撥開視線。
+## 沒事看正前方；盯住目標時頭跟著它轉；手指可以撥開視線。
 func _seat_shot(p: Vector3, _dt_: float, real: float, a: float) -> void:
 	var c := sim.crew
 	var body := view.plane_basis(subject, a)
@@ -165,7 +165,6 @@ func _seat_shot(p: Vector3, _dt_: float, real: float, a: float) -> void:
 	if gap > 3.0:                     # 幾乎正對面：從側邊轉，不要翻過頭頂
 		want = Vector3.RIGHT if _sight_dir.x >= 0.0 else Vector3.LEFT
 	_sight_dir = _sight_dir.slerp(want, 1.0 - exp(-(10.0 if gap < 0.5 else 7.0) * real)).normalized()
-	c.belly = _sight_dir.y < (0.06 if c.belly else -0.04)
 	_lean_to(_sight_dir, real)
 	if pod:
 		c.eye = p - body.y * 7.0
@@ -193,8 +192,6 @@ func _seat_shot(p: Vector3, _dt_: float, real: float, a: float) -> void:
 	else:
 		cam.global_position = c.eye if not pod else p + body * (_eye * BattleView.PLANE_SCALE)
 		cam.global_basis = body * Basis(head)
-		if c.arm == SeatOps.Arm.GUN and c.trigger:
-			want_fov = 58.0
 		if _dive > 0.0:               # 低頭湊近螢幕
 			var d := smoothstep(0.0, 1.0, _dive)
 			var face := Basis(Vector3.RIGHT, -0.42)
@@ -230,13 +227,9 @@ func _want_look(c: SeatOps, p: Vector3, body: Basis, a: float) -> Vector3:
 		base = inv * _glance
 	elif c.focus:
 		at = c.focus
-	elif c.arm == SeatOps.Arm.GUN:
-		base = Vector3(0, 0.04, 1)
 	if at:
 		var q: Vector3 = view.pose(at, a) if at is Fighter else (view.missile_pos(at, a) if at is Missile else at.pos)
 		base = inv * p.direction_to(q)
-		if c.arm == SeatOps.Arm.GUN and at is Fighter and sim.qte.is_empty():      # 尾砲：視線停在提前量上，扣扳機就打得到
-			base = inv * c.lead_for(at)
 	base = base.normalized()
 	if _off == Vector2.ZERO:
 		return base
@@ -290,7 +283,7 @@ func _lean_to(d: Vector3, real: float) -> void:
 ## 機外短鏡頭：擊落王牌、硬把飛機拉回來的瞬間。玩家手上有事或有飛彈來就不演
 func hero(secs: float) -> void:
 	var m := sim.incoming(subject)
-	if not back_seat or third or sim.rush != BattleSim.Rush.NONE or _hero_cd > 0.0 or _idle_t < 1.5 or sim.crew.trigger or sim.crew.arm == SeatOps.Arm.LASER or m and sim._time_to_hit(m) < secs + 1.5:
+	if not back_seat or third or sim.rush != BattleSim.Rush.NONE or _hero_cd > 0.0 or _idle_t < 1.5 or sim.crew.arm == SeatOps.Arm.LASER or m and sim._time_to_hit(m) < secs + 1.5:
 		return
 	_hero_t = secs
 	_hero_cd = 28.0

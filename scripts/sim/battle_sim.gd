@@ -569,7 +569,6 @@ func dispose() -> void:
 		f.seen_who = null
 		f.why_foe = null
 		f.why_missile = null
-		f.wish = null
 	seat = null
 	crew = null
 	op = null
@@ -1798,28 +1797,6 @@ func _laser(m: Missile) -> float:
 	return clampf(m.lased / maxf(m.flown * 0.6, 0.6), 0.0, 1.0) if m.mine else 0.0
 
 
-## 標定目標：告訴燕子去打誰。null = 交給他自己判斷
-func mark(o: Object) -> void:
-	if seat == null:
-		return
-	seat.wish = o
-	seat.lock = 0.0
-	seat.think = 0.0
-	if o:
-		_emit("marked", seat, {"ground": o is Ground})
-
-
-## 目前要打的東西：玩家標的優先，不然就是燕子自己選的
-func prey_now() -> Object:
-	if seat == null or not seat.flying():
-		return null
-	if seat.wish:
-		return seat.wish
-	if seat.state == Fighter.State.STRIKE and seat.goal and seat.goal.alive():
-		return seat.goal
-	return seat.target if seat.target and seat.target.flying() else null
-
-
 ## 正在飛、需要雷射照射的導引彈
 func guiding() -> Missile:
 	for m in missiles:
@@ -2105,7 +2082,6 @@ func _update_seat(dt: float) -> void:
 				_emit("lose", _any_ally(null))
 		rush = Rush.NONE
 		qte = {}
-		crew.trigger = false
 		laser_on = false
 		return
 	crew.update(dt)
@@ -2140,7 +2116,7 @@ func _update_seat(dt: float) -> void:
 			seat.agm = 4
 
 
-## 追兵：沒人咬我們太久時，敵方截擊機會從後方撲上來，讓尾砲有事做
+## 追兵：沒人咬我們太久時，敵方截擊機會從後方撲上來
 func _harass(dt: float) -> void:
 	if done or op == null or op.over or time < 18.0 or op.holding or rush >= Rush.DIVE:
 		return
@@ -2490,15 +2466,10 @@ func _decide(f: Fighter) -> void:
 	if f.state == Fighter.State.RETREAT:
 		return
 	if f.manned:
-		if f.wish is Ground and not f.wish.alive() or f.wish is Fighter and not f.wish.flying():
-			f.wish = null
 		f.aim_err = Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.002
 		f.state = Fighter.State.ATTACK
-		if f.wish is Fighter:             # 玩家叫他去打的
-			if f.target != f.wish:
-				f.lock = 0.0
-			f.target = f.wish
-		elif op and op.ground_time():      # 拿到空優後：繞著目標飛，讓後座好瞄準
+		_hunt(f)
+		if op and op.ground_time():      # 拿到空優後：繞著目標飛，讓後座好瞄準
 			f.target = null if f.target and f.target.pos.distance_to(f.pos) > 2600.0 else f.target
 		return
 	elif f.wind and f.dodge_cd > 0.0 and incoming(f) and incoming(f).pos.distance_to(f.pos) < 2000.0:      # 剛閃過一枚，這枚只能老實躲
@@ -2557,6 +2528,70 @@ func _decide(f: Fighter) -> void:
 		f.state = Fighter.State.ATTACK
 	if f.move == Fighter.Move.NONE and f.move_cd <= 0.0 and f.state in [Fighter.State.ATTACK, Fighter.State.COVER] and f.target and f.target.pos.distance_to(f.pos) < 2200.0:
 		_attack_move(f)
+
+
+## 已經飛向這架敵機的飛彈夠不夠解決他。夠了就別再為他浪費時間
+func _doomed(t: Fighter) -> bool:
+	var sum := 0.0
+	for m in missiles:
+		if m.target == t and not m.dead:
+			sum += 38.0 if m.swarm else 95.0 if m.mine else MISSILE_DAMAGE * (1.8 if m.owner and m.owner.manned else 1.0)
+	return sum * 0.7 >= t.hp
+
+
+## 燕子自己挑獵物：算出「多快能解決」，挑最快的那一架。後座正在打的留給後座
+func _hunt(f: Fighter) -> void:
+	var best: Fighter
+	var best_s := INF
+	var wanted: Array = op.stage().get("squads", []) if op else []
+	for t in fighters:
+		if t.team == f.team or not t.flying() or t.state == Fighter.State.RETREAT:
+			continue
+		var to := t.pos - f.pos
+		var d := to.length()
+		if d > 11000.0:
+			continue
+		var s := f.fwd().angle_to(to) * 2.2 + maxf(0.0, d - 2200.0) / 450.0 + t.hp / 70.0
+		if t.hunter or t.squad in wanted:      # 擋著任務的先解決
+			s -= 3.0
+		if t == f.threat:
+			s -= 1.5
+		if t == f.target:                  # 快解決了就別換
+			s -= 1.2
+		if t == crew.focus:
+			s += 3.0
+		if _doomed(t):
+			s += 9.0
+		if s < best_s:
+			best_s = s
+			best = t
+	if best != f.target:
+		f.target = best
+		f.lock *= 0.6
+
+
+## 燕子的飛彈：前方扇面裡任何一架沒有飛彈照顧的都打，不必先把機頭轉到主目標
+func _ace_fire(f: Fighter) -> void:
+	if f.missile_cd > 0.0 or f.missiles <= 0:
+		return
+	var best: Fighter
+	var best_s := 1.1
+	for t in fighters:
+		if t.team == f.team or not t.flying() or t.hidden_t > 0.0 or t == crew.focus and crew.lance_t > 0.3:
+			continue
+		var to := t.pos - f.pos
+		var d := to.length()
+		if d < 500.0 or d > 5200.0 * _sight:
+			continue
+		var s := f.fwd().angle_to(to) + d / 9000.0 - (0.3 if t == f.target else 0.0)
+		if s < best_s and not _doomed(t) and sees(f, t):
+			best_s = s
+			best = t
+	if best:
+		var keep := f.lock
+		_launch(f, best)
+		f.lock = keep
+		f.missile_cd = 1.3
 
 
 ## 進攻時的機動：敵機在身後就翻過去，衝太快就桶滾消掉速度差
@@ -2710,9 +2745,9 @@ func _steer(f: Fighter, dt: float) -> void:
 					want = Vector3(to.x, 0, to.z).normalized() * 0.8 + Vector3.UP * 0.75
 				else:
 					want = to
-		_ when f.manned and f.wish == null and crew and _circling(f):
+		_ when f.manned and crew and _circling(f):
 			if true:
-				var c: Vector3 = f.wish.pos if f.wish is Ground else op.stage().pos
+				var c: Vector3 = op.stage().pos
 				var out := Vector3(f.pos.x - c.x, 0, f.pos.z - c.z)
 				var d := out.length()
 				var high := clampf((maxf(ground, c.y) + 1500.0 - f.pos.y) / 1800.0, -0.35, 0.35)
@@ -2886,8 +2921,6 @@ func _steer(f: Fighter, dt: float) -> void:
 
 ## 對地階段沒有敵機貼近時，繞著目標盤旋
 func _circling(f: Fighter) -> bool:
-	if f.wish is Ground:
-		return true
 	if op == null or op.over or op.stage().is_empty():
 		return false
 	if not op.ground_time():
@@ -3436,6 +3469,8 @@ func _weapons(f: Fighter, dt: float) -> void:
 			if f.gun_cd <= 0.0:
 				f.gun_cd = GUN_INTERVAL
 				_fire(f, ordered)
+	if f.manned and not (op and op.ground_time()):
+		_ace_fire(f)
 	var m := incoming(f)
 	if m and not f.manned and f.flares > 0 and f.tired_t <= 0.0 and f.flare_cd <= 0.0 and m.pos.distance_to(f.pos) < 950.0:
 		f.flares -= 1
@@ -3708,7 +3743,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 		m.seen_vel = m.seen_vel.lerp(m.target.vel(), 1.0 - exp(-dt / SEEKER_LAG)) if m.seen_vel else m.target.vel()
 		var lead := to + m.seen_vel * (to.length() / m.speed)
 		var ang := m.dir.angle_to(lead)
-		var nimble: float = MISSILE_TURN * [1.0, 0.95, 0.9, 2.1, 0.8][m.kind]
+		var nimble: float = MISSILE_TURN * [1.0, 0.95, 0.9, 2.1, 0.8][m.kind] * (1.6 if m.owner and m.owner.manned and not m.mine else 1.0)      # 燕子只在會中的時候出手
 		if m.swarm:
 			m.dir = m.dir.rotated(m.dir.cross(lead).normalized(), minf(ang, 3.0 * dt)).normalized() if ang > 0.0005 else m.dir
 		elif ang > 1.0:          # 目標甩出導引頭視野
@@ -3732,7 +3767,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 		if struck.manned:
 			bond(-8.0)
 		_credit = m.mine
-		_damage(struck, 38.0 if m.swarm else 95.0 if m.mine else MISSILE_DAMAGE * [1.0, 1.25, 0.8, 1.0, 0.7][m.kind], m.owner, true)
+		_damage(struck, 38.0 if m.swarm else 95.0 if m.mine else MISSILE_DAMAGE * [1.0, 1.25, 0.8, 1.0, 0.7][m.kind] * (1.8 if m.owner and m.owner.manned else 1.0), m.owner, true)
 		_credit = false
 		salvo_hits += int(m.salvo and not struck.flying())
 

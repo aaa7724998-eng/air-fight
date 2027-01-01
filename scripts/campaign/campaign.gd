@@ -678,8 +678,8 @@ func airship_wrecked() -> void:
 	news.append("空中戰艦蒼穹號受損返航，要修 %d 天。" % roundi(AIRSHIP_REPAIR / 24.0))
 
 
-const KIT_NAMES := ["蜂群飛彈", "熱焰彈", "尾砲", "導引彈"]
-const KIT_DESC := ["每級多 2 發，鎖定更快", "每級多 1 組", "每級能連射更久才過熱", "每級多 1 發，照射時威力更大"]
+const KIT_NAMES := ["蜂群飛彈", "熱焰彈", "自動尾砲", "導引彈"]
+const KIT_DESC := ["每級多 2 發，鎖定更快", "每級多 1 組", "每級能連續射擊更久", "每級多 1 發，照射時威力更大"]
 const KIT_COST := [60, 150, 320]
 
 
