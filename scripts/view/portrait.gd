@@ -36,10 +36,27 @@ static func look(who: String) -> Array:
 	return [Head.PILOT, c.darkened(0.2), c.lightened(0.45), "stripe"]
 
 
-static func draw(canvas: CanvasItem, rect: Rect2, who: String, talking: bool) -> void:
+## 敵方的名字；也可以直接在 draw 的 side 指定 0 我方、1 敵方
+static func hostile(who: String) -> bool:
+	for k: String in ["敵", "王牌", "SHADOW", "日晷", "鐵冬", "白后", "信風", "獨眼鯊"] + BattleSim.ENEMY_FLIGHTS:
+		if k in who:
+			return true
+	return false
+
+
+## 只留兩種色調：我方藍、敵方紅。原本的配色只取明暗，人物靠剪影和記號分辨
+static func _tone(c: Color, foe: bool, bright: bool) -> Color:
+	var v := c.get_luminance()
+	if bright:
+		return Color(1.0, 0.45, 0.36) if foe else Color(0.45, 0.76, 1.0)
+	return (Color(0.62, 0.15, 0.13) if foe else Color(0.16, 0.36, 0.58)).darkened(0.35).lerp(Color(0.95, 0.55, 0.48) if foe else Color(0.6, 0.8, 0.98), clampf(v * 0.85 - 0.12, 0.0, 0.7))
+
+
+static func draw(canvas: CanvasItem, rect: Rect2, who: String, talking: bool, side := -1) -> void:
 	var d := look(who)
-	var main: Color = d[1]
-	var lit: Color = d[2]
+	var foe := hostile(who) if side < 0 else side == 1
+	var main := _tone(d[1], foe, false)
+	var lit := _tone(d[2], foe, true)
 	var t := Time.get_ticks_msec() / 1000.0
 	var k := minf(rect.size.x, rect.size.y) / 100.0
 	var o := rect.get_center() - Vector2.ONE * 50.0 * k      # 以 100×100 為設計格
@@ -50,7 +67,6 @@ static func draw(canvas: CanvasItem, rect: Rect2, who: String, talking: bool) ->
 			out.append(o + p * k)
 		canvas.draw_colored_polygon(out, c)
 	# 底：色調漸層與掃描線
-	var foe: bool = "敵" in who or "王牌" in who or "SHADOW" in who
 	var back := Color(0.12, 0.035, 0.04) if foe else Color(0.025, 0.065, 0.1)
 	canvas.draw_rect(rect, back)
 	canvas.draw_polygon([rect.position + Vector2(0, rect.size.y), rect.end, rect.position + Vector2(rect.size.x, rect.size.y * 0.3), rect.position + Vector2(0, rect.size.y * 0.3)],
