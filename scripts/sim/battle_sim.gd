@@ -933,7 +933,7 @@ func _bomber(g: Ground, dt: float) -> void:
 	g.pos += g.heading * g.speed * dt
 	for f in fighters:                # 敵機靠近就會開火，附近有我方護航時傷害減半
 		if f.team == 1 and f.flying() and f.pos.distance_squared_to(g.pos) < 1690000.0:
-			g.hp -= dt * (1.2 if f.npc else 3.4) * (0.35 if f.threat else 1.0)
+			g.hp -= dt * (1.0 if f.npc else 2.3) * (0.35 if f.threat else 1.0) * (1.0 if g.burst > 0 else 0.15)      # 投完彈就不值得追了
 	for o in grounds:
 		if o.team == 1 and o.weapon == "AAA" and o.alive() and Vector2(o.pos.x - g.pos.x, o.pos.z - g.pos.z).length() < AAA_RANGE:
 			g.hp -= dt * 7.0
@@ -1714,7 +1714,7 @@ func _command_enemy(dt: float) -> void:
 				f.state = Fighter.State.RETREAT
 	var big: Ground
 	for g in grounds:
-		if g.team == 0 and g.alive() and (g.kind == "BOMBER" or g.kind == "AIRSHIP" and big == null):
+		if g.team == 0 and g.alive() and (g.kind == "BOMBER" and g.burst > 0 or g.kind == "AIRSHIP" and big == null):
 			big = g
 	if big and not fresh.is_empty() and (fresh.size() > 1 or big.kind == "BOMBER"):
 		_set_plan(fresh.pop_back(), Squad.Plan.BIG_GAME, null, big, aces)
