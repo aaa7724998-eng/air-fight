@@ -105,10 +105,7 @@ func _steer(f: Fighter, body: Node3D, eye: Vector3) -> void:
 
 ## ACE 隊員的專長，決定機體外形
 static func _job(f: Fighter) -> int:
-	if not f.wind or f.prime:
-		return 0
-	var j: Variant = f.get("job")
-	return clampi(j, 0, 3) if j is int else maxi(["雨傘", "節拍", "紙鶴"].find(f.nick) + 1, 0)
+	return f.job if f.wind and not f.prime else 0
 
 
 ## 有專屬機體的我方小隊
@@ -598,7 +595,7 @@ func handle(e: Dictionary) -> void:
 				_add_ball(f.pos - f.basis.y * 4.0 - f.fwd() * i * 6.0, f.vel() * 0.8 - f.fwd() * 40.0, Color(0.9, 0.93, 0.95), 20.0, 1.3, 1.0, false)
 		"charge":                     # 節拍衝進敵群：噴焰暴長，身後留下一串音爆環
 			var f: Fighter = e.who
-			_boost[f] = 8.0
+			_boost[f] = f.charge_t
 			sfx.play_at("boom", f.pos, cam.global_position, 2.0)
 			for i in 4:
 				_add_ring(f.pos - f.fwd() * (10.0 + i * 34.0), Basis.looking_at(f.fwd()), f.vel() * 0.35, SIDE[0], 60.0 + i * 26.0, 0.7 + i * 0.16, 1.0)
@@ -943,7 +940,7 @@ func render(dt: float, real: float, a: float) -> void:
 			_warm_node = null
 	_muster()
 	for f: Fighter in _boost.keys():
-		_boost[f] -= dt
+		_boost[f] = f.charge_t if f.flying() else 0.0
 		if _trails.has(f) and _trails[f].size() > 1:
 			for k in 2:
 				_trails[f][k].width = 4.2 if _boost[f] > 0.0 else 2.3
