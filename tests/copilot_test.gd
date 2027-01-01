@@ -34,6 +34,16 @@ func _drag(id: int, p: Vector2, rel: Vector2) -> void:
 	Input.parse_input_event(e)
 
 
+func _all_seen(sim: BattleSim) -> bool:
+	for f in sim.fighters:
+		if f.flying() and f != sim.seat:
+			var n: Node3D = main.view._planes.get(f)
+			if n == null or not n.is_visible_in_tree() or n.global_position.distance_to(f.pos) > 120.0:
+				print("看不見 ", f.callsign, " ", n, " ", n.visible if n else false, " ", n.global_position.distance_to(f.pos) if n else -1.0)
+				return false
+	return true
+
+
 func _shot(name: String) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -121,6 +131,7 @@ func _initialize() -> void:
 	sim.time = maxf(sim.time, 20.0)
 	await _until(func() -> bool: return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying()), 12.0)
 	await _until(func() -> bool: return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying() and f.pos.distance_to(sim.seat.pos) < 1700.0), 14.0)
+	_check(_all_seen(sim), "每一架在飛的敵機都看得到模型，包括中途加入的截擊機")
 	await _tap(0, hud._tabs[0])
 	await _until(func() -> bool: return false, 0.8)
 	_check(rig.seat_rear(), "選尾砲會自動轉身看後面")
@@ -135,6 +146,16 @@ func _initialize() -> void:
 	await _tap(0, hud._flip)
 	await _until(func() -> bool: return false, 0.8)
 	_check(not rig.seat_rear(), "回頭鈕會轉回前面")
+	for f in sim.fighters:            # 打光截擊機，讓同一批飛機重新上場
+		if f.hunter and f.flying():
+			sim._damage(f, 9999.0, sim.seat, true)
+	await _until(func() -> bool: return false, 1.0)
+	sim._quiet_t = 30.0
+	await _until(func() -> bool:
+		sim._quiet_t = maxf(sim._quiet_t, 10.0)
+		return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying()), 20.0)
+	await _until(func() -> bool: return false, 0.5)
+	_check(sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying()) and _all_seen(sim), "截擊機重新上場後也看得到")
 	# 對燕子喊話
 	await _tap(0, hud._pad + Vector2(0, 60))
 	_check(sim.crew.steady_t > 0.0, "喊「穩住」，燕子平飛")
