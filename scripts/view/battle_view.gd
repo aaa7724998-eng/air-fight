@@ -230,7 +230,7 @@ func _enlist(f: Fighter) -> void:
 			gun.name = id
 			if id == "Turret":
 				gun.position = BackSeat.TURRET
-				gun.scale = Vector3.ONE * 1.4
+				gun.scale = Vector3.ONE * 1.15
 				gun.basis = Basis.looking_at(Vector3.BACK)
 			mi.add_child(gun)
 	var pivot := Node3D.new()
@@ -1032,7 +1032,7 @@ func _tail_gun(f: Fighter, body: Node3D, dt: float) -> void:
 		aim = (f.basis.inverse() * (to as Vector3)).normalized()
 		aim.y = maxf(aim.y, -0.28)      # 不會打到自己的機背
 	var turn := gun.basis.get_rotation_quaternion().slerp(Basis.looking_at(aim.normalized(), Vector3.UP if absf(aim.y) < 0.97 else Vector3.FORWARD).get_rotation_quaternion(), 1.0 - exp(-22.0 * dt))
-	gun.basis = Basis(turn).scaled(Vector3.ONE * 1.4)
+	gun.basis = Basis(turn).scaled(Vector3.ONE * 1.15)
 	var heat: Variant = sim.get("gun_heat")
 	gun.set_instance_shader_parameter("glow", pow(heat, 2.2) * 3.4 if heat is float else 0.0)
 	var hot: Variant = sim.get("turret_hot")

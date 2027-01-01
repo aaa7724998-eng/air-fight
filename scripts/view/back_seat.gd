@@ -12,7 +12,7 @@ const AMBER := Color(0.95, 0.65, 0.15, 0.5)
 const SUIT := Color(0.2, 0.235, 0.2)
 const SHELL := Color(0.16, 0.19, 0.245)      ## 燕子頭盔的深夜藍灰
 const JADE := Color(0.25, 0.75, 0.6)
-const TURRET := Vector3(0, 0.78, 4.9)      ## 尾部機砲塔的軸心，在兩片垂尾之間
+const TURRET := Vector3(0, 0.66, 4.9)      ## 尾部機砲塔的軸心，在兩片垂尾之間
 const GESTURE := 1.5                       ## 手勢長度（秒）
 const SHOULDER := Vector3(0.25, -0.15, 0.0)
 const AT_REST := Vector3(0.41, -0.27, -0.46)      ## 右手平常握著側桿
@@ -462,15 +462,67 @@ static func turret_base() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c := Color(0.17, 0.2, 0.26)
-	UnitMesh._lathe(st, TURRET, [[-0.5, 0.62], [-0.08, 0.56], [-0.02, 0.5]], c.darkened(0.25), 18)
+	UnitMesh._lathe(st, TURRET, [[-0.4, 0.44], [-0.1, 0.4], [-0.04, 0.34]], c.darkened(0.25), 18)
 	for s: float in [-1.0, 1.0]:      # 蜂群飛彈發射口，兩列小蓋
 		UnitMesh._box(st, Vector3(0.44, 0.1, 1.7), Vector3(s * 0.42, 0.86, 1.9), c)
 		for k in 6:
 			UnitMesh._box(st, Vector3(0.15, 0.03, 0.2), Vector3(s * 0.42 + (k % 2 - 0.5) * 0.2, 0.92, 1.35 + (k / 2) * 0.5), DARK)
+	_skin(st, c)
 	st.generate_normals()
 	var mesh := st.commit()
 	mesh.surface_set_material(0, UnitMesh.material())
 	return mesh
+
+
+## 翼套上表面的高度，和 PlaneMeshBuilder 夜燕的翼套同一組數字；貼片才會服貼
+static func _top(x: float, z: float) -> float:
+	var k := clampf((absf(x) - 0.3) / 2.3, 0.0, 1.0)
+	var c := clampf(inverse_lerp(lerpf(-5.5, 0.835, k), lerpf(3.6, 2.5, k), z), 0.0, 1.0)
+	var th := lerpf(0.0, 0.62, c / 0.1) if c < 0.1 else (lerpf(0.62, 1.0, (c - 0.1) / 0.32) if c < 0.42 else lerpf(1.0, 0.0, (c - 0.42) / 0.58))
+	return lerpf(0.14, 0.12, k) + 0.5 * lerpf(0.34, 0.26, k) * th
+
+
+## 貼著翼面的長條，由前到後分段
+static func _patch(st: SurfaceTool, x0: float, x1: float, z0: float, z1: float, col: Color, lift := 0.01) -> void:
+	st.set_smooth_group(-1)
+	var n := maxi(1, int((z1 - z0) / 0.4))
+	for i in n:
+		var a := lerpf(z0, z1, float(i) / n)
+		var b := lerpf(z0, z1, float(i + 1) / n)
+		PlaneMeshBuilder._quad(st, Vector3(x0, _top(x0, a) + lift, a), Vector3(x1, _top(x1, a) + lift, a), Vector3(x1, _top(x1, b) + lift, b), Vector3(x0, _top(x0, b) + lift, b), col)
+
+
+## 探頭和回頭時近看得到的機身表面：罩緣外側、檢修蓋、加油口、渦流片
+static func _skin(st: SurfaceTool, c: Color) -> void:
+	var line := Color(0.07, 0.08, 0.1)
+	var paint := Color(0.5, 0.54, 0.58)
+	for s: float in [-1.0, 1.0]:
+		# 罩緣外側：蒙皮、密封條、鉚釘、救援標示
+		UnitMesh._box(st, Vector3(0.03, 0.36, 3.3), Vector3(s * 0.598, 0.8, -2.3), c)
+		UnitMesh._box(st, Vector3(0.036, 0.022, 3.3), Vector3(s * 0.6, 0.985, -2.3), DARK)
+		for k in 17:
+			for y: float in [0.94, 0.72]:
+				UnitMesh._box(st, Vector3(0.008, 0.016, 0.016), Vector3(s * 0.616, y, -3.85 + k * 0.194), paint.darkened(0.25))
+		for k in 3:
+			UnitMesh._box(st, Vector3(0.006, 0.012, 0.3 - k * 0.07), Vector3(s * 0.616, 0.87 - k * 0.03, -1.55), paint)
+		for k in 2:      # 黃黑警示條
+			UnitMesh._box(st, Vector3(0.006, 0.05, 0.05), Vector3(s * 0.616, 0.84, -2.9 + k * 0.1), Color(0.72, 0.56, 0.12))
+		UnitMesh._box(st, Vector3(0.02, 0.07, 0.16), Vector3(s * 0.612, 0.83, -2.1), c.darkened(0.3))      # 外部開艙把手
+		UnitMesh._box(st, Vector3(0.024, 0.016, 0.1), Vector3(s * 0.62, 0.83, -2.1), paint)
+		# 檢修蓋：細縫框與四角螺絲
+		for q: Array in [[1.36, 1.72, -0.95, -0.25], [1.4, 1.95, 0.35, 1.0], [0.74, 1.0, -2.45, -2.05]]:
+			for e: Array in [[q[0], q[1], q[2], q[2] + 0.014], [q[0], q[1], q[3] - 0.014, q[3]], [q[0], q[0] + 0.014, q[2], q[3]], [q[1] - 0.014, q[1], q[2], q[3]]]:
+				_patch(st, s * float(e[0]), s * float(e[1]), e[2], e[3], line, 0.012)
+			for x: float in [float(q[0]) + 0.05, float(q[1]) - 0.05]:
+				for z: float in [float(q[2]) + 0.05, float(q[3]) - 0.05]:
+					_patch(st, s * (x - 0.01), s * (x + 0.01), z - 0.01, z + 0.01, paint.darkened(0.2), 0.014)
+		_patch(st, s * 1.8, s * 1.86, -0.55, 0.05, Color(0.16, 0.3, 0.26, 0.5), 0.014)      # 編隊燈
+		for k in 5:      # 翼套前緣的渦流片
+			var at := Vector3(s * (0.74 + k * 0.06), 0, -3.35 + k * 0.17)
+			at.y = _top(at.x, at.z) + 0.025
+			UnitMesh._box(st, Vector3(0.012, 0.06, 0.13), at, c.lightened(0.12))
+	UnitMesh._lathe(st, Vector3(1.15, _top(1.15, -1.75) + 0.005, -1.75), [[0.0, 0.1], [0.016, 0.095]], Color(0.42, 0.13, 0.1), 14)      # 空中加油口
+	UnitMesh._lathe(st, Vector3(1.15, _top(1.15, -1.75) + 0.012, -1.75), [[0.012, 0.062], [0.018, 0.058]], paint.darkened(0.4), 14)
 
 
 ## 會轉的砲塔頭，-z 是射擊方向。砲管頂點 alpha 0.5，由 glow 控制發紅
@@ -478,13 +530,13 @@ static func turret_gun() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c := Color(0.21, 0.245, 0.31)
-	PlaneMeshBuilder._loft(st, 0.0, 0.05, [[-0.44, 0.02, 0.02, 0.02, 2.0], [-0.4, 0.2, 0.13, 0.12, 2.6], [-0.2, 0.34, 0.24, 0.2, 2.6], [0.12, 0.37, 0.27, 0.2, 2.6], [0.4, 0.22, 0.17, 0.14, 2.4], [0.46, 0.02, 0.02, 0.02, 2.0]], c, 18)
+	PlaneMeshBuilder._loft(st, 0.0, 0.05, [[-0.44, 0.02, 0.02, 0.02, 2.0], [-0.4, 0.17, 0.07, 0.12, 2.6], [-0.2, 0.25, 0.12, 0.16, 2.6], [0.12, 0.27, 0.13, 0.16, 2.6], [0.4, 0.17, 0.09, 0.12, 2.4], [0.46, 0.02, 0.02, 0.02, 2.0]], c, 18)
 	for s: float in [-1.0, 1.0]:
 		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -0.2), Vector3(s * 0.15, 0.08, -0.75), 0.075, DARK, 10)
-		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -0.7), Vector3(s * 0.15, 0.08, -1.75), 0.042, Color(0.3, 0.085, 0.04, 0.5), 10)
+		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -0.7), Vector3(s * 0.15, 0.08, -1.75), 0.042, Color(0.17, 0.06, 0.04, 0.5), 10)
 		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -1.68), Vector3(s * 0.15, 0.08, -1.86), 0.06, DARK, 10)
-	UnitMesh._box(st, Vector3(0.12, 0.09, 0.16), Vector3(0, 0.35, -0.1), DARK)
-	UnitMesh._box(st, Vector3(0.07, 0.05, 0.02), Vector3(0, 0.355, -0.19), Color(0.9, 0.2, 0.12))
+	UnitMesh._box(st, Vector3(0.1, 0.05, 0.14), Vector3(0, 0.19, -0.1), DARK)
+	UnitMesh._box(st, Vector3(0.06, 0.03, 0.02), Vector3(0, 0.19, -0.18), Color(0.9, 0.2, 0.12))
 	st.generate_normals()
 	var mesh := st.commit()
 	mesh.surface_set_material(0, UnitMesh.material())
