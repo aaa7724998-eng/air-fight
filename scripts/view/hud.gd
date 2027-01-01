@@ -975,7 +975,7 @@ func _draw_radio() -> void:
 		if now:
 			draw_rect(Rect2(px - 16, y - 34, full + 32, 48), Color(0, 0.03, 0.06, 0.55 * fade))
 			if fade > 0.6:            # 說話者的頭像，疊在字幕左端
-				Portrait.draw(self, Rect2(px - 80, y - 42, 62, 62), l.who, _line_t > 1.0)
+				Portrait.draw(self, Rect2(px - 80, y - 42, 62, 62), l.who, _line_t > 1.0, 1 if l.persona == "enemy" else 0)
 		_text(Vector2(px, y), l.who, sz, Color(persona_color(l.persona), a))
 		_text(Vector2(px + name_w, y), l.text, sz, Color(1, 1, 1, a))
 		y -= 50 if now else 32
