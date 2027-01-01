@@ -79,7 +79,10 @@ static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top :=
 		[-6.4, 0.48, 0.41, 0.42, 2.0], [-5.2, 0.62, 0.55, 0.55, 2.1], [-4.0, 0.72, 0.64, 0.64, 2.3],
 		[-2.6, 0.8, 0.7, 0.66, 2.4], [-1.2, 0.86, 0.95, 0.66, 2.2], [0.5, 0.85, 0.92, 0.62, 2.2],
 		[2.6, 0.8, 0.8, 0.56, 2.2], [5.0, 0.62, 0.56, 0.42, 2.2], [7.0, 0.3, 0.3, 0.24, 2.0], [8.4, 0.08, 0.08, 0.06, 2.0]], PAINT)
-	_brake(st)
+	if prime:
+		_belly_brakes(st)
+	else:
+		_brake(st)
 	for s: float in [-1.0, 1.0]:
 		# 進氣道到引擎艙，由方變圓
 		_loft(st, s * 0.98, -0.15, [[-2.5, 0.44, 0.34, 0.52, 7.0], [-1.2, 0.5, 0.4, 0.58, 5.0], [1.0, 0.56, 0.46, 0.58, 3.4],
@@ -330,6 +333,21 @@ static func _wing(st: SurfaceTool, root_le: Vector3, tip_le: Vector3, tip_te: Ve
 		st.add_vertex(ends[k])
 	if not ctrl.is_empty():
 		st.set_custom(0, Color(0, 0, 0, 0))
+
+
+## 燕子的座機：減速板在兩具引擎下方，往下打開，才不會擋住後座看正後方
+static func _belly_brakes(st: SurfaceTool) -> void:
+	st.set_smooth_group(-1)
+	for s: float in [-1.0, 1.0]:
+		for part: Array in [[0.0, PAINT], [0.035, METAL]]:
+			var q := []
+			for v: Vector2 in [Vector2(-0.3, 0), Vector2(0.3, 0), Vector2(0.27, 1), Vector2(-0.27, 1)]:
+				q.append([Vector3(s * 0.98 + v.x, -0.75 + float(part[0]), lerpf(3.0, 4.7, v.y)), Color(0, -v.y * 1.7, 0, Ctrl.BRAKE)])
+			for k: int in [0, 1, 2, 0, 2, 3]:
+				st.set_custom(0, q[k][1])
+				st.set_color(part[1])
+				st.add_vertex(q[k][0])
+	st.set_custom(0, Color(0, 0, 0, 0))
 
 
 ## 機背減速板：平時貼齊機身，收油門時整片掀起
