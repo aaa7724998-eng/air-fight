@@ -73,9 +73,11 @@ static func occupied(k: Kind) -> bool:
 ## 這場戰役的重點目標（給敵方加成的設施與兵器）。由地點和階段決定，越後面越多
 static func assets(m: Mission) -> Array:
 	if m.kind == Kind.EVAC:
-		return []
+		return ["RAILAA"] if m.entry != Vector2.ZERO else []
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([m.place, m.stage, m.kind, 91])
+	if m.defend and m.entry != Vector2.ZERO:      # 擋下進攻之後，乘勝拿下敵方的前進陣地
+		return ["COMMAND", "FORTRESS"] if r.randf() < 0.5 else ["COMMAND", "RAILAA"]
 	if m.defend:
 		return ["EYE"] if m.tier > 0 and r.randf() < 0.5 else []
 	if m.kind == Kind.FLEET:

@@ -27,6 +27,12 @@ func _init() -> void:
 		m.allies = 8
 		m.foes = 8
 		m.entry = Vector2.from_angle(s * 2.1)
+		if s >= 8:                    # 8 起是防守與撤退：登陸、裝甲、無人機、空襲、撤退掩護
+			m.defend = true
+			m.kind = [Theater.Kind.LANDING, Theater.Kind.ARMOR, Theater.Kind.DRONES, Theater.Kind.AIR_RAID, Theater.Kind.EVAC][(s - 8) % 5]
+			m.place = [0, 2, 7, 17, 2][(s - 8) % 5]
+			m.style = Theater.style(m.place)
+			place = m.place
 		Terrain.prepare(place, m.style, 1)
 		var sim := BattleSim.new(s + 3, m, [6, 0, 0, 6, 0, 0])
 		sim.board()

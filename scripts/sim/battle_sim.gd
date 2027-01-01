@@ -275,7 +275,7 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 			if waiting:
 				f.fate = Fighter.Fate.HANGAR
 	support = mission.support
-	if mission.has_targets():
+	if mission.has_targets() or mission.entry != Vector2.ZERO:
 		_build_base()
 	if mission.airship > 0:
 		_launch_airship()
@@ -1385,6 +1385,8 @@ func _hit_ground(g: Ground, amount: float, by: Fighter) -> void:
 	if not g.alive():
 		return
 	if op and g.team == 1:
+		if mission.defend and g.key and not op.reached_main():      # 還沒進入戰區
+			return
 		if op.guarded(g):             # 周圍防空還在，打不太動
 			amount *= 0.15
 		if not _credit and by != seat:      # 其他小隊只是牽制，主攻是我們

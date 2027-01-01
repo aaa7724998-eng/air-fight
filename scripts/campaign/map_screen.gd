@@ -284,7 +284,7 @@ func _page_seat(v: VBoxContainer) -> void:
 	_label(v, "高塔：「%s。」" % o.why, 20, Hud.ALLY)
 	_label(v, "%s%s　%s　%s" % [Campaign.WEATHER_NAMES[m.weather], "　夜間" if m.night else "", Theater.STYLE_NAMES[m.style if m.style != "" else Theater.style(o.at)], "推進 %d/%d" % [m.stage, c.depth(o.at)] if o.kind == "attack" else "剩 %d 小時" % maxi(0, ceili(o.until - c.clock))], 18)
 	# 這趟要做的事，照順序列出來
-	var steps: Array = ["攔截第一波", m.title(), "擊退後續攻勢"] if m.defend else ["突破外圍巡邏", "依序清掉" + "、".join(Theater.assets(m).map(func(k: String) -> String: return Ground.TYPES[k][0])), m.title()] + (["掩護部隊佔領"] if Theater.occupied(m.kind) else []) + ["擊退反撲"]
+	var steps: Array = ["清開退路", m.title(), "擊退追兵"] if m.kind == Theater.Kind.EVAC else ["攔截第一波", m.title(), "擊退第二波", "反擊敵方前進陣地", "擊退反撲"] if m.defend else ["突破外圍巡邏", "依序清掉" + "、".join(Theater.assets(m).map(func(k: String) -> String: return Ground.TYPES[k][0])), m.title()] + (["掩護部隊佔領"] if Theater.occupied(m.kind) else []) + ["擊退反撲"]
 	for i in steps.size():
 		_label(v, "%d　%s" % [i + 1, steps[i]], 19, Color.WHITE if i < steps.size() - 1 else Hud.FOE)
 	if m.shadow_text() != "":

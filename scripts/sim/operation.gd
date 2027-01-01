@@ -61,6 +61,8 @@ func _build() -> void:
 	var last: Squad = foes.pop_back() if foes.size() > 1 else null
 	if m.kind == Theater.Kind.EVAC:
 		_add("air", "掃清退路上空", "車隊要上路了，先把追來的戰機趕走", Terrain.BASE + e * 2500.0, [], foes.slice(0, 1))
+		for g: Ground in sim.asset_list():
+			_site(g, "它封住了退路，不拆掉車隊走不了")
 		_add("main", "掩護車隊突圍", "五輛以上脫身就算成功", Terrain.BASE + Vector3(0, 0, 2200), sim.grounds.filter(func(g: Ground) -> bool: return g.key))
 	elif m.defend:
 		_add("air", "攔截第一波", "%s的前鋒已經越界，在他們碰到%s之前擋下來" % [m.foe, m.base_name], Terrain.BASE + Vector3(0, 0, -5000), [], foes.slice(0, 1))
@@ -68,6 +70,8 @@ func _build() -> void:
 			_add("main", {Theater.Kind.LANDING: "擊沉登陸艇", Theater.Kind.ARMOR: "擋住裝甲部隊", Theater.Kind.DRONES: "擊落無人機群"}.get(m.kind, m.title()), "他們的主力來了，一個都不能放過去", _middle(sim.grounds.filter(func(g: Ground) -> bool: return g.key)), sim.grounds.filter(func(g: Ground) -> bool: return g.key))
 		for q: Squad in foes.slice(1):
 			_add("air", "攔截第二波", "敵人還有餘力，新的機群接近中", Terrain.BASE + Vector3(3500, 0, -4500), [], [q])
+		for g: Ground in sim.asset_list():
+			_site(g, "他們的攻勢垮了，趁現在反擊，把前進陣地拿下來")
 	else:
 		_add("air", "突破外圍巡邏", "他們的巡邏機擋在路上，先打開一條通道", Terrain.BASE + e * 9000.0, [], foes.slice(0, 1))
 		var sites := sim.asset_list()
@@ -80,9 +84,8 @@ func _build() -> void:
 		sites = route
 		var n := 0
 		for g: Ground in sites:
-			var units: Array = [g] + sim.grounds.filter(func(o: Ground) -> bool: return o.team == 1 and o != g and not o.key and not o.asset and o.home.distance_to(g.pos) < 620.0 and o.weapon != "")
 			var with_squad: Array = foes.slice(1 + n, 2 + n) if n % 2 == 1 else []
-			_add("site", "%s%s" % ["擊落" if g.kind == "EYE" else "摧毀", g.name], str(Ground.ASSETS[g.kind][0]) + "，不除掉它後面會很難打", g.pos, units, with_squad)
+			_site(g, str(Ground.ASSETS[g.kind][0]) + "，不除掉它後面會很難打", with_squad)
 			n += 1
 		if m.kind == Theater.Kind.PUSH:
 			for i in 3:
@@ -100,6 +103,12 @@ func _build() -> void:
 			who = "擊敗 SHADOW %d 編隊" % last.members[0].shadow
 		_add("air", who, "他們把最強的留到最後", Terrain.BASE + Vector3(0, 0, -3500), [], [last])
 	_next()
+
+
+## 一個據點：主體加上周圍的防空
+func _site(g: Ground, why: String, squads := []) -> void:
+	var units: Array = [g] + sim.grounds.filter(func(o: Ground) -> bool: return o.team == 1 and o != g and not o.key and not o.asset and o.home.distance_to(g.pos) < 620.0 and o.weapon != "")
+	_add("site", "%s%s" % ["擊落" if g.kind == "EYE" else "摧毀", g.name], why, g.pos, units, squads)
 
 
 func _rank(q: Squad) -> float:
