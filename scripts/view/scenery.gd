@@ -426,7 +426,7 @@ func _process(dt: float) -> void:
 	_ride = fmod(_ride + dt * 0.75, _track.size() - 1.0)
 	for i in _train.instance_count:
 		var t := fposmod(_ride - i * 0.53, _track.size() - 1.0)
-		var k := int(t)
+		var k := mini(int(t), _track.size() - 2)      # 浮點誤差可能剛好落在終點
 		var at := _track[k].lerp(_track[k + 1], t - k) + Vector3(Terrain.BASE.x, 3.6, Terrain.BASE.z)
 		_train.set_instance_transform(i, Transform3D(Basis.looking_at((_track[k + 1] - _track[k]).normalized()), at))
 

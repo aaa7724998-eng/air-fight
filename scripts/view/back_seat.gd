@@ -130,7 +130,7 @@ func animate(at: Vector3, g: Vector3, dt: float) -> void:
 	_act(dt)
 
 
-## 燕子對後座比手勢。kind： rear 拇指往後比、point 指向 dir（機體座標）、flare 握拳張開、nod、shake、fist 碰拳
+## 燕子對後座比手勢。kind： fist 伸拳等著、bump 碰拳、rear 拇指往後比、point 指向 dir（機體座標）、flare 握拳張開、nod、shake、fist 碰拳
 func gesture(kind: String, dir := Vector3.FORWARD) -> void:
 	_sign = kind
 	_sign_t = 0.0
@@ -146,8 +146,9 @@ func face_back(on: bool) -> void:
 func _act(dt: float) -> void:
 	_sign_t += dt
 	var t := _sign_t
-	var on := _sign != "" and t < GESTURE
-	var k := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(GESTURE - 0.28, GESTURE, t)) if on else 0.0
+	var long := 3.3 if _sign == "fist" else GESTURE      # 伸拳等人碰，要停久一點
+	var on := _sign != "" and t < long
+	var k := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(long - 0.28, long, t)) if on else 0.0
 	var goal := AT_REST
 	var aim := Vector3.FORWARD
 	var up := Vector3.UP
@@ -172,8 +173,12 @@ func _act(dt: float) -> void:
 			pose = "open" if fmod(t, 0.62) > 0.3 else "fist"
 			if pose == "open":
 				goal.y += 0.03
-		"fist":      # 拳頭往後伸，停在玩家面前等著碰
+		"fist", "bump":      # 拳頭往後伸，停在玩家面前等著碰；bump 是真的碰上
 			goal = Vector3(0.235, 0.215, 0.4)
+			if _sign == "fist":      # 等待時輕輕往前遞
+				goal.z += maxf(sin(t * TAU * 0.9), 0.0) * 0.035
+			else:
+				goal.z -= exp(-absf(t - 0.42) * 14.0) * 0.03
 			aim = Vector3.BACK
 			_head.rotation.y = lerpf(_head.rotation.y, -0.95, k)
 			_body.rotation.y = lerpf(_body.rotation.y, -0.35, k)
@@ -204,10 +209,10 @@ func _act(dt: float) -> void:
 		up = Vector3.BACK
 	h.transform = Transform3D(Basis(rest.get_rotation_quaternion().slerp(Basis.looking_at(aim, up).get_rotation_quaternion(), k)).scaled(Vector3.ONE * lerpf(1.0, 1.3, k)), _hand)
 	# 碰拳：玩家的拳頭迎上去，碰到時輕輕一彈
-	_my_fist.visible = on and _sign == "fist" and t > 0.15
+	_my_fist.visible = on and _sign == "bump"
 	if _my_fist.visible:
-		var meet := smoothstep(0.25, 0.62, t) * (1.0 - smoothstep(1.05, 1.45, t))
-		var hit := exp(-absf(t - 0.66) * 16.0) * 0.02
+		var meet := smoothstep(0.0, 0.38, t) * (1.0 - smoothstep(0.95, 1.4, t))
+		var hit := exp(-absf(t - 0.42) * 16.0) * 0.02
 		_my_fist.position = Vector3(0.33, 0.95, -2.1).lerp(_body.transform * _hand + Vector3(0.02, -0.005, 0.155 + hit), meet)
 
 

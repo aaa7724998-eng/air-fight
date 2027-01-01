@@ -59,6 +59,14 @@ var _beacon: MeshInstance3D
 var _spent: Array[MeshInstance3D] = []
 var _turret_t := 0.0
 var _turret_side := 1.0
+var _surge := 0.0              ## 全攻擊模式換階段時的爆發
+var _flow := 0.0
+var _rail_open := 0.0
+var _rail_heat := 0.0
+var _rail_kick := 0.0
+var _pits: Array[MeshInstance3D] = []
+var _shell: SphereMesh
+var _beam_mesh: ArrayMesh
 var _volley := 0               ## 剛齊射的飛彈，還有幾枚要畫成藍白粗尾
 var _awacs: Node3D             ## 預警機，在我方後方高空繞圈，純佈景
 
@@ -223,6 +231,11 @@ func _enlist(f: Fighter) -> void:
 		var back := BackSeat.new()
 		back.hide()
 		mi.add_child(back)
+		for id: String in ["RailMount", "RailL", "RailR"]:
+			var rail := MeshInstance3D.new()
+			rail.mesh = Arms.rail_mount() if id == "RailMount" else Arms.rail_half(-1.0 if id == "RailL" else 1.0)
+			rail.name = id
+			mi.add_child(rail)
 		for id: String in ["TurretBase", "Turret"]:
 			var gun := MeshInstance3D.new()
 			gun.mesh = BackSeat.turret_base() if id == "TurretBase" else BackSeat.turret_gun()
@@ -539,25 +552,24 @@ func handle(e: Dictionary) -> void:
 				beam.advance(e.pos.lerp(e.to, i / 23.0), 0.001, cam.global_position)
 			beam.emitting = false
 			_loose.append(beam)
-		"rail_own":                   # 燕子的軌道砲：藍白光束貫穿到地面，震波掀開塵土
-			sfx.play_at("boom", e.pos, cam.global_position, 6.0)
-			for k in 2:
-				var beam := _ribbon(5.0 - k * 3.0, Color(0.45, 0.8, 1.0, 0.95) if k == 0 else Color(1, 1, 1, 1), 0.7 + k * 0.2)
-				for i in 24:
-					beam.advance(e.pos.lerp(e.to, i / 23.0), 0.001, cam.global_position)
-				beam.emitting = false
-				_loose.append(beam)
-			_explode(e.to, 2.0)
-			for i in 3:
-				_add_ring(e.to + Vector3.UP * (12.0 + i * 30.0), Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO, Color(0.6, 0.85, 1.0), 260.0 + i * 90.0, 0.8 + i * 0.25, 0.9)
-			_blaze = _blaze.max(Vector3(1.2, 2.0, 3.4))
-			rig.shake(0.9)
+		"rail_own":
+			_rail_shot(e.who, e.pos, e.to)
 		"special":                    # 王牌的特殊飛彈：離架時一圈震波，遠遠就看得出不一樣
 			sfx.play_at("launch", e.who.pos, cam.global_position, 5.0)
 			_add_ring(e.who.pos + e.who.fwd() * 15.0, Basis.looking_at(e.who.fwd()), e.who.vel(), SIDE[e.who.team], 120.0, 0.7, 0.9)
+			if e.kind == Missile.Kind.LANCE or e.kind == Missile.Kind.BURST:
+				_add_ring(e.who.pos - e.who.fwd() * 20.0, Basis.looking_at(e.who.fwd()), e.who.vel() * 0.6, SIDE[e.who.team], 190.0, 1.0, 0.7)
 		"lance":
 			sfx.play_at("launch", e.who.pos, cam.global_position, 4.0)
+			_add_ring(e.who.pos + e.who.fwd() * 20.0, Basis.looking_at(e.who.fwd()), e.who.vel(), SIDE[e.who.team], 110.0, 0.7, 0.8)
+			_blaze = _blaze.max(Vector3(1.6, 1.5, 1.3))
 			rig.shake(0.5)
+		"rush":
+			_surge = 1.0
+		"rush_end":
+			_surge = 0.0
+			if e.get("broken"):
+				_blaze = Vector3(3.0, 0.8, 0.5)
 		"qte_hit":
 			_add_ball(e.pos, Vector3.ZERO, Color(1.0, 0.85, 0.5), 22.0, 0.2, 2.4, true)
 		"qte_miss":
@@ -630,6 +642,9 @@ func handle(e: Dictionary) -> void:
 			_beacon_done(e.pos)
 		"unleash":
 			_rush_flash = 0.55
+			_surge = 1.0
+			if sim.seat and _planes.has(sim.seat) and _planes[sim.seat].get_child(0).has_node("Back"):      # 這一刻拳頭才真的碰上
+				(_planes[sim.seat].get_child(0).get_node("Back") as BackSeat).gesture("bump")
 		"released":
 			_volley = maxi(int(e.get("count", 1)) * 2, 1)
 			_rush_flash = 1.0
@@ -837,6 +852,11 @@ func _warm_up() -> void:
 	_parachute(Vector3.ZERO)
 	_fx.pop_back().node.reparent(_warm_node, false)
 	_new_missile().reparent(_warm_node, false)
+	_shock(Vector3.ZERO, 1.0, 1.0, Color.WHITE)
+	_fx.pop_back().node.reparent(_warm_node, false)
+	for kind in [Missile.Kind.LANCE, Missile.Kind.MULTI, Missile.Kind.AGILE, Missile.Kind.BURST]:      # 先算好網格
+		Arms.missile(kind)
+	Arms.crater()
 	for mesh: Mesh in [_inside, _canopy] + ["BOMBER", "BOMBER_ALLY", "AIRSHIP", "TRANSPORT", "TROOPS", "ROTOR", "HELI", "TRUCK_ALLY"].map(UnitMesh.mesh):      # 中途才進場的單位也先建好
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
@@ -919,6 +939,7 @@ func render(dt: float, real: float, a: float) -> void:
 				body.get_node("Back").visible = rear
 				if f == sim.seat:
 					_tail_gun(f, body, dt)
+					_rail_gun(body, dt)
 				if rear:
 					(body.get_node("Back") as BackSeat).face_back(cam.global_basis.z.dot(node.basis.z.normalized()) < -0.15)
 					_crew(f, body.get_node("Back"), a, dt)
@@ -1109,12 +1130,192 @@ func _seat_feel(dt: float, real: float, eye: Vector3) -> void:
 	var mat := BackSeat.material()
 	mat.set_shader_parameter("alarm", _alarm)
 	mat.set_shader_parameter("blaze", _blaze)
-	_rush_k = move_toward(_rush_k, 0.28 if sim.rush != BattleSim.Rush.NONE else 0.0, real * (4.0 if sim.rush != BattleSim.Rush.NONE else 1.6))
+	var wild := sim.rush != BattleSim.Rush.NONE
+	_rush_k = move_toward(_rush_k, 1.0 if wild else 0.0, real * (4.0 if wild else 1.6))
+	_surge = move_toward(_surge, 0.0, real * 0.75)
+	_flow += real * (0.16 + _surge * 0.5 + (0.22 if sim.rush == BattleSim.Rush.DIVE else 0.0))
+	if f and wild and _trails.has(f) and _trails[f].size() > 1:      # 全攻擊時翼尖拉出亮藍長帶，機外看特別明顯
+		for k in 2:
+			_trails[f][k].color = Color(0.45, 0.82, 1.0, 1.0)
+			_trails[f][k].width = 3.4
+	elif f and _trails.has(f) and _trails[f].size() > 1 and _trails[f][0].width > 3.0:
+		for k in 2:
+			_trails[f][k].color = _air(f)
+			_trails[f][k].width = 2.3
 	_rush_flash = move_toward(_rush_flash, 0.0, real * 2.4)
 	_rush.visible = (_rush_k > 0.001 or _rush_flash > 0.001) and rig.subject == f
 	if _rush.visible:
 		_rush.material.set_shader_parameter("strength", _rush_k)
+		_rush.material.set_shader_parameter("surge", _surge * _surge)
+		_rush.material.set_shader_parameter("flow", _flow)
 		_rush.material.set_shader_parameter("flash", _rush_flash * _rush_flash)
+
+
+## 特殊飛彈的彈體、尾焰和煙跡。遠看靠煙跡分辨：長程筆直粗白、多目標一節一節、高機動螺旋、空爆又黑又濃
+func _dress(m: Missile, holder: Node3D, tr: Ribbon) -> void:
+	var body: MeshInstance3D = holder.get_child(0)
+	var flame: MeshInstance3D = holder.get_child(1)
+	body.mesh = Arms.missile(m.kind)
+	holder.scale = Vector3.ONE * 1.5
+	var tint: Color = SIDE[m.team].lerp(Color.WHITE, 0.25)
+	tr.max_points = 190
+	match m.kind:
+		Missile.Kind.LANCE:
+			flame.position.z = 10.0
+			flame.scale = Vector3(1.5, 2.6, 1.5)
+			tr.width = 5.2
+			tr.grow = 15.0
+			tr.fade_time = 8.0
+			tr.color = Color(tint.lerp(Color.WHITE, 0.45), 1.0)
+		Missile.Kind.MULTI:
+			flame.position.z = 5.0
+			tr.width = 1.5
+			tr.grow = 5.0
+			tr.fade_time = 3.2
+			tr.color = Color(tint, 0.8)
+		Missile.Kind.AGILE:
+			flame.position.z = 4.6
+			flame.scale = Vector3(0.7, 1.0, 0.7)
+			tr.width = 2.1
+			tr.grow = 3.4
+			tr.fade_time = 3.8
+			tr.spacing = 8.0
+			tr.max_points = 260
+			tr.color = Color(tint, 0.95)
+		Missile.Kind.BURST:
+			flame.position.z = 6.4
+			flame.scale = Vector3(1.4, 1.7, 1.4)
+			tr.width = 6.0
+			tr.grow = 26.0
+			tr.fade_time = 6.0
+			tr.color = Color(Color(0.16, 0.14, 0.14).lerp(SIDE[m.team], 0.22), 0.92)
+
+
+## 特殊飛彈命中或引爆時各自的樣子
+func _special_blast(m: Missile) -> void:
+	var tint: Color = SIDE[m.team]
+	match m.kind:
+		Missile.Kind.LANCE:      # 貫穿：亮點之後火舌沿原方向噴出去
+			_add_ball(m.pos, Vector3.ZERO, Color(1.0, 0.95, 0.85), 260.0, 0.3, 3.0, true)
+			for i in 9:
+				_add_ball(m.pos + m.dir * i * 16.0, m.dir * (90.0 + i * 46.0), Color(1.0, 0.62, 0.2), 52.0 - i * 3.5, 0.9 + i * 0.07, 1.8, false, true)
+			_add_ring(m.pos, Basis.looking_at(m.dir if absf(m.dir.y) < 0.98 else Vector3.FORWARD), m.dir * 60.0, tint, 170.0, 0.9, 0.9)
+		Missile.Kind.MULTI:      # 連續幾個小爆炸散開
+			for i in 5:
+				_fx.append({"kind": "fuse", "pos": m.pos + Vector3(randf_range(-38, 38), randf_range(-26, 26), randf_range(-38, 38)), "vel": Vector3.ZERO, "t": 0.0, "life": 0.07 + i * 0.09, "power": 0.5})
+		Missile.Kind.AGILE:      # 兩道交叉的細環
+			_add_ball(m.pos, Vector3.ZERO, Color(0.9, 0.97, 1.0), 150.0, 0.18, 3.2, true)
+			_add_ring(m.pos, Basis(Vector3.UP, 0.8), Vector3.ZERO, tint, 105.0, 0.55, 1.0)
+			_add_ring(m.pos, Basis(Vector3.RIGHT, 1.3), Vector3.ZERO, tint, 105.0, 0.55, 1.0)
+		Missile.Kind.BURST:      # 整片空間被掀開：殼狀爆風、火環、久留的黑煙
+			_shock(m.pos, 210.0, 1.3, Color(1.0, 0.72, 0.45, 1.0))
+			_shock(m.pos, 120.0, 0.8, Color(tint, 0.9))
+			_add_ball(m.pos, Vector3.ZERO, Color(1.0, 0.85, 0.6), 380.0, 0.35, 3.0, false)
+			_explode(m.pos, 2.2)
+			for i in 18:
+				var d := Vector3(cos(TAU * i / 18.0), randf_range(-0.12, 0.12), sin(TAU * i / 18.0))
+				_add_ball(m.pos + d * 40.0, d * randf_range(150, 200), Color(1.0, 0.5, 0.14), randf_range(34, 50), randf_range(1.3, 2.0), 1.7, false, true)
+
+
+func _shock(at: Vector3, size: float, life: float, tint: Color) -> void:
+	if _shell == null:
+		_shell = SphereMesh.new()
+		_shell.radius = 1.0
+		_shell.height = 2.0
+		_shell.radial_segments = 32
+		_shell.rings = 16
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/shock.gdshader")
+		mat.set_shader_parameter("noise", World.ground_noise())
+		mat.render_priority = 2
+		_shell.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = _shell
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = at
+	mi.scale = Vector3.ONE * 0.01
+	mi.set_instance_shader_parameter("tint", tint)
+	add_child(mi)
+	_fx.append({"kind": "shock", "node": mi, "pos": at, "vel": Vector3.ZERO, "t": 0.0, "life": life, "size": size})
+
+
+## 燕子的軌道砲：砲口電光、光束貫穿到地面、爆風掀起一圈土浪，留下彈坑
+func _rail_shot(f: Fighter, pos: Vector3, to: Vector3) -> void:
+	var from := pos
+	if _planes.has(f):
+		from = _planes[f].get_child(0).global_transform * Arms.MUZZLE
+	_rail_heat = 0.0
+	_rail_kick = 1.0
+	sfx.play_at("boom", pos, cam.global_position, 6.0)
+	if _beam_mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for v: Array in [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]]:
+			st.set_uv(Vector2(v[0] * 0.5 + 0.5, v[1]))
+			st.add_vertex(Vector3(v[0], v[1], 0))
+		_beam_mesh = st.commit()
+		var mat := ShaderMaterial.new()
+		mat.shader = load("res://shaders/beam.gdshader")
+		mat.set_shader_parameter("noise", World.ground_noise())
+		mat.render_priority = 2
+		_beam_mesh.surface_set_material(0, mat)
+	var beam := MeshInstance3D.new()
+	beam.mesh = _beam_mesh
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.custom_aabb = AABB(Vector3(-50, -50, -50), Vector3(100, from.distance_to(to) + 100.0, 100))
+	var axis := from.direction_to(to)
+	var side := axis.cross(Vector3.UP if absf(axis.y) < 0.95 else Vector3.RIGHT).normalized()
+	beam.transform = Transform3D(Basis(side, axis, side.cross(axis)), from)
+	beam.set_instance_shader_parameter("reach", from.distance_to(to))
+	add_child(beam)
+	_fx.append({"kind": "beam", "node": beam, "pos": from, "vel": Vector3.ZERO, "t": 0.0, "life": 0.8})
+	_add_ball(from, f.vel(), Color(0.6, 0.86, 1.0), 46.0, 0.14, 3.2, true)
+	for i in 3:
+		_add_ring(from + axis * (10.0 + i * 42.0), Basis.looking_at(axis if absf(axis.y) < 0.98 else Vector3.FORWARD), f.vel() * 0.8, Color(0.55, 0.85, 1.0), 46.0 + i * 22.0, 0.45 + i * 0.12, 1.0)
+	_blaze = _blaze.max(Vector3(1.2, 2.0, 3.4))
+	rig.shake(0.9)
+	# 地面
+	var ground := Terrain.height(to)
+	var foot := Vector3(to.x, maxf(ground, 0.0), to.z)
+	_add_ball(foot + Vector3.UP * 12.0, Vector3.ZERO, Color(0.7, 0.9, 1.0), 420.0, 0.26, 3.2, false)
+	_shock(foot, 190.0, 0.9, Color(0.6, 0.85, 1.0, 1.0))
+	_add_ring(foot + Vector3.UP * 7.0, Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO, Color(0.85, 0.94, 1.0), 380.0, 1.0, 0.8)
+	_explode(foot + Vector3.UP * 8.0, 1.8)
+	var wet := ground <= 0.5
+	for i in 16:      # 貼地外推的土浪，海上是水霧
+		var d := Vector3(cos(TAU * i / 16.0), 0.1, sin(TAU * i / 16.0))
+		_add_ball(foot + d * 24.0 + Vector3.UP * 6.0, d * randf_range(120, 170), Color(0.78, 0.84, 0.88) if wet else Color(0.33, 0.28, 0.2), randf_range(36, 62), randf_range(1.6, 2.6), 1.0, false)
+	for i in 8:      # 往上噴的土柱
+		_add_ball(foot, Vector3(randf_range(-22, 22), randf_range(90, 230), randf_range(-22, 22)), Color(0.8, 0.86, 0.9) if wet else Color(0.2, 0.165, 0.12), randf_range(28, 46), randf_range(1.4, 2.3), 1.0, false)
+	if wet:
+		return
+	var pit := MeshInstance3D.new()
+	pit.mesh = Arms.crater()
+	var up := Vector3(Terrain.height(foot - Vector3(25, 0, 0)) - Terrain.height(foot + Vector3(25, 0, 0)), 50.0, Terrain.height(foot - Vector3(0, 0, 25)) - Terrain.height(foot + Vector3(0, 0, 25))).normalized()
+	var x := up.cross(Vector3.BACK).normalized()
+	pit.transform = Transform3D(Basis(x, up, x.cross(up)).rotated(up, randf() * TAU), foot)
+	pit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pit.visibility_range_end = 7000.0
+	add_child(pit)
+	_pits.append(pit)
+	if _pits.size() > 16:
+		_pits.pop_front().queue_free()
+
+
+## 機腹軌道砲：俯衝時兩軌分開、電容亮起；每一發之後先暗掉再充起來，砲身後座
+func _rail_gun(body: Node3D, dt: float) -> void:
+	var live := sim.rush == BattleSim.Rush.DIVE and sim.rail_left > 0
+	_rail_open = move_toward(_rail_open, 1.0 if live else 0.0, dt * 2.2)
+	_rail_heat = move_toward(_rail_heat, 1.0 if live else 0.0, dt * (2.4 if live else 1.2))
+	_rail_kick = move_toward(_rail_kick, 0.0, dt * 3.6)
+	var glow := 0.05 + _rail_heat * _rail_heat * (2.2 + 0.7 * sin(_clock * 46.0) * _rail_heat)
+	for id: String in ["RailMount", "RailL", "RailR"]:
+		var mi: MeshInstance3D = body.get_node(id)
+		mi.set_instance_shader_parameter("glow", glow)
+		if id != "RailMount":
+			mi.position = Vector3((-1.0 if id == "RailL" else 1.0) * _rail_open * 0.075, 0, _rail_kick * 0.55)
+	if live and _rail_heat > 0.5 and randf() < dt * 30.0:      # 軌間跳動的電花
+		_add_ball(body.global_transform * Vector3(0, -0.86, randf_range(-9.5, -3.0)) - sim.seat.vel() * dt, sim.seat.vel(), Color(0.55, 0.85, 1.0), randf_range(1.6, 3.4), 0.07, 3.0, true)
 
 
 ## 甩掉的飛彈從座艙罩旁邊擦過去，拖著一道煙衝到前方
@@ -1388,13 +1589,8 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 					_add_ball(port, m.owner.vel() + m.owner.basis.y * 10.0, Color(1.0, 0.8, 0.5), 5.0, 0.12, 2.4, true)
 					sfx.play_at("launch", m.owner.pos, eye, -9.0)
 					_blaze = _blaze.max(Vector3(0.8, 0.7, 0.55))
-			if m.kind != Missile.Kind.IR:      # 王牌的特殊飛彈：煙跡更粗更長，顏色偏亮
-				holder.scale = Vector3.ONE * 1.5
-				tr.width = [0.0, 4.6, 2.6, 2.2, 6.0][m.kind]
-				tr.grow = [0.0, 16.0, 8.0, 6.0, 20.0][m.kind]
-				tr.fade_time = [0.0, 6.5, 4.0, 3.4, 5.0][m.kind]
-				tr.max_points = 170
-				tr.color = Color(SIDE[m.team].lerp(Color.WHITE, 0.2), 0.95)
+			if m.kind != Missile.Kind.IR:
+				_dress(m, holder, tr)
 			if m.salvo:      # 齊射：又粗又長的白煙，火焰也放大
 				holder.scale = Vector3.ONE * 2.2
 				tr.width = 8.0
@@ -1402,10 +1598,12 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 				tr.fade_time = 7.0
 				tr.color = Color(SIDE[m.team].lerp(Color.WHITE, 0.6), 0.95)
 				tr.max_points = 200
-			_missiles[m] = {"node": holder, "trail": tr}
+			_missiles[m] = {"node": holder, "trail": tr, "size": holder.scale.x}
 	for m: Missile in _missiles.keys():
 		var v: Dictionary = _missiles[m]
 		if m.dead:
+			if m.kind != Missile.Kind.IR and m.life > 0.0:
+				_special_blast(m)
 			v.node.queue_free()
 			v.trail.emitting = false
 			_loose.append(v.trail)
@@ -1413,8 +1611,17 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 			continue
 		var p := m.prev_pos.lerp(m.pos, a)
 		v.node.position = p
-		v.node.basis = Basis.looking_at(m.dir, Vector3.UP if absf(m.dir.y) < 0.98 else Vector3.RIGHT).scaled(Vector3.ONE * (2.2 if m.salvo else (0.6 if m.get("swarm") else 1.0)))
-		v.trail.advance(p - m.dir * 5.0, dt, eye)
+		v.node.basis = Basis.looking_at(m.dir, Vector3.UP if absf(m.dir.y) < 0.98 else Vector3.RIGHT).scaled(Vector3.ONE * float(v.size))
+		var tail := p - m.dir * 5.0
+		if m.kind == Missile.Kind.AGILE:      # 側向噴口讓它繞著航線打轉，煙跡是螺旋
+			var phase := m.flown * 24.0 + m.id
+			tail += (v.node.basis.x.normalized() * cos(phase) + v.node.basis.y.normalized() * sin(phase)) * 12.0
+		elif m.kind == Missile.Kind.MULTI and dt > 0.0 and p.distance_to(v.get("bead", Vector3.INF)) > 65.0:      # 一節一節的煙團
+			v.bead = p
+			_add_ball(tail, Vector3.ZERO, SIDE[m.team].lerp(Color.WHITE, 0.3), 25.0, 3.0, 1.0, false)
+		elif m.kind == Missile.Kind.BURST and dt > 0.0 and randf() < dt * 26.0:
+			_add_ball(tail, m.dir * m.speed * 0.3, Color(1.0, 0.52, 0.14), randf_range(9, 15), 0.5, 1.9, false, true)
+		v.trail.advance(tail, dt, eye)
 
 
 func _update_fx(dt: float, eye: Vector3) -> void:
@@ -1449,7 +1656,12 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 				due.append({"pos": e.pos, "power": 1.1})
 		if e.has("node"):
 			e.node.position = e.pos
-		if e.kind == "icbm":
+		if e.kind == "beam":
+			e.node.set_instance_shader_parameter("age", k)
+		elif e.kind == "shock":
+			e.node.scale = Vector3.ONE * e.size * (1.0 - pow(1.0 - k, 2.6))
+			e.node.set_instance_shader_parameter("age", k)
+		elif e.kind == "icbm":
 			e.vel.y += 60.0 * dt
 			e.trail.advance(e.pos, dt, eye)
 		elif e.kind in ["debris", "flyby", "wreck"]:
