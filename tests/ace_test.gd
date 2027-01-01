@@ -306,7 +306,7 @@ func _support() -> void:
 	# 同一隊有沒有預警機的差別
 	var kept := [0, 0]
 	for level in 2:
-		for s in 12:
+		for s in 20:
 			var d := Mission.new()
 			d.defend = true
 			d.cap = 1

@@ -2178,7 +2178,7 @@ func _update_fighter(f: Fighter, dt: float) -> void:
 	if (_tick + f.id) % 45 == 0:
 		_check_ammo(f)
 	if (_tick + f.id) % 8 == 0 and Terrain.in_cloud(f.pos):
-		if f.hidden_t <= 0.0 and incoming(f) and rng.randf() < 0.6:      # 鑽進雲裡甩掉飛彈
+		if incoming(f) and rng.randf() < (0.5 if f.hidden_t <= 0.0 else 0.12):      # 鑽進雲裡甩掉飛彈；待在雲裡也持續有機會
 			for m in missiles:
 				if m.target == f:
 					m.target = null
@@ -3142,7 +3142,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 		if t.hidden_t > 0.0:              # 躲在雲裡，很難鎖定
 			reach *= 0.35
 		if d < reach and d > 600.0 and ang < 0.45:
-			f.lock += dt * (2.6 if f.prime else (1.6 if f.wind else 1.0)) * (0.4 + f.skill) * ordered * (1.35 if f.team == 1 and has_asset("COMMAND") else 1.0) * (2.2 if t.npc and is_ace(f) else 1.0)
+			f.lock += dt * (2.6 if f.prime else (1.6 if f.wind else 1.0)) * (0.4 + f.skill) * ordered * (1.35 if f.team == 1 and has_asset("COMMAND") else 1.0) * (1.0 + 0.2 * mission.awacs if f.team == 0 else 1.0) * (2.2 if t.npc and is_ace(f) else 1.0)
 			if f.lock > 1.8 and f.missiles > 0 and f.missile_cd <= 0.0:
 				_launch(f, t)
 		else:
@@ -3403,6 +3403,8 @@ static func is_ace(f: Fighter) -> bool:
 func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 	if not t.flying():
 		return
+	if t.team == 0:                   # 預警機提早示警，來得及避開要害
+		amount *= 1.0 - 0.1 * mission.awacs
 	if t.npc and by and is_ace(by):      # 王牌對正規軍是一面倒的屠殺
 		amount *= 2.2
 	elif t.boss > 0 or t.shadow > 0 and t.shadow < 100:      # 雜兵傷不了王牌，要精英才壓得住
