@@ -500,7 +500,7 @@ func _spawn(sq: Squad, slot: int, lane: int, lanes: int) -> Fighter:
 	f.callsign = "%s%d" % [sq.name, slot + 1]
 	var mine := sq.team == 0
 	f.pos = Vector3((slot - 1.5) * 260.0 + (lane - (lanes - 1) * 0.5) * 2600.0,
-		2800.0 + (lane % 3) * 1100.0 + rng.randf_range(-250, 250), (12000.0 if mine else -3200.0) + absf(slot - 1.5) * (120.0 if mine else -120.0))
+		2800.0 + (lane % 3) * 1100.0 + rng.randf_range(-250, 250), ((5500.0 if mission.defend else 12000.0) if mine else -3200.0) + absf(slot - 1.5) * (120.0 if mine else -120.0))
 	f.basis = Basis.looking_at(Vector3(0, 0, -1.0 if mine else 1.0))
 	f.prev_pos = f.pos
 	f.prev_basis = f.basis
