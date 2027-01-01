@@ -54,12 +54,17 @@ var _rush_flash := 0.0
 var _alarm_t := 0.0            ## 警示燈與心跳的相位
 var _alarm := 0.0
 var _blaze := Vector3.ZERO     ## 照進座艙的光
+var _beacon: MeshInstance3D
+var _turret_t := 0.0
+var _turret_side := 1.0
 var _volley := 0               ## 剛齊射的飛彈，還有幾枚要畫成藍白粗尾
 var _awacs: Node3D             ## 預警機，在我方後方高空繞圈，純佈景
 
 
 ## 顏色跟著個性走，任何小隊都看得出誰是菜鳥、誰是狂人
 static func accent(f: Fighter) -> Color:
+	if f.wind:      # 玩家這一隊用我方的藍，紅色留給敵人
+		return ACCENTS[0]
 	var i := ["vet", "rookie", "ace", "care"].find(f.persona)
 	return ACCENTS[i] if i >= 0 else Color("ff6b5a")
 
@@ -167,12 +172,21 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 			var back := BackSeat.new()
 			back.hide()
 			mi.add_child(back)
+			for id: String in ["TurretBase", "Turret"]:
+				var gun := MeshInstance3D.new()
+				gun.mesh = BackSeat.turret_base() if id == "TurretBase" else BackSeat.turret_gun()
+				gun.name = id
+				if id == "Turret":
+					gun.position = BackSeat.TURRET
+					gun.scale = Vector3.ONE * 1.4
+					gun.basis = Basis.looking_at(Vector3.BACK)
+				mi.add_child(gun)
 		var pivot := Node3D.new()
 		pivot.add_child(mi)
 		add_child(pivot)
 		_planes[f] = pivot
 		var mark: Color = SIDE[f.team].lerp(Color.WHITE, 0.25)
-		_trails[f] = [_ribbon(1.3, Color(mark, 0.55), 1.6), _ribbon(1.3, Color(mark, 0.55), 1.6)]
+		_trails[f] = [_ribbon(1.3, Color(mark, 0.55), 2.3), _ribbon(1.3, Color(mark, 0.55), 2.3)]
 		for jet: MeshInstance3D in burner.get_children():
 			jet.set_instance_shader_parameter("foe", float(f.team))
 		mi.set_meta("full", Vector2i(maxi(f.missiles, 1), maxi(f.agm, 1)))
@@ -188,7 +202,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		if BattleSim.is_ace(f):      # 王牌的尾跡更粗、更亮、留得更久
 			for k in 2:
 				_trails[f][k].width = 2.3
-				_trails[f][k].fade_time = 4.6
+				_trails[f][k].fade_time = 6.0
 				_trails[f][k].max_points = 110
 		_smoke[f] = null
 	_setup_sprites()
@@ -548,6 +562,18 @@ func handle(e: Dictionary) -> void:
 				_near_miss(e.who)
 		"called":
 			rig.shake(0.5)
+		"gesture":      # at 可以是世界位置，也可以是單位方向
+			var f: Fighter = e.who if e.get("who") else sim.seat
+			if f and _planes.has(f) and _planes[f].get_child(0).has_node("Back"):
+				var at: Variant = e.get("at")
+				var dir := Vector3.FORWARD
+				if at is Vector3:
+					dir = f.basis.inverse() * ((at as Vector3) if (at as Vector3).length() < 2.0 else f.pos.direction_to(at))
+				(_planes[f].get_child(0).get_node("Back") as BackSeat).gesture(e.kind, dir)
+		"op_stage":
+			_raise_beacon(e.pos)
+		"op_done":
+			_beacon_done(e.pos)
 		"unleash":
 			_rush_flash = 0.55
 		"released":
@@ -834,7 +860,10 @@ func render(dt: float, real: float, a: float) -> void:
 			body.get_node("Cockpit").visible = inside and not rear
 			if body.has_node("Back"):
 				body.get_node("Back").visible = rear
+				if f == sim.seat:
+					_tail_gun(f, body, dt)
 				if rear:
+					(body.get_node("Back") as BackSeat).face_back(cam.global_basis.z.dot(node.basis.z.normalized()) < -0.15)
 					_crew(f, body.get_node("Back"), a, dt)
 			body.get_node("Canopy").visible = not inside
 		for jet: MeshInstance3D in body.get_node("Burner").get_children():
@@ -863,6 +892,7 @@ func render(dt: float, real: float, a: float) -> void:
 			_slip_air(f, node.transform, dt, eye)
 		_wounds(f, node, dt, eye)
 	_seat_feel(dt, real, eye)
+	_update_beacon(dt)
 	_move_sites(dt)
 	_barrage(dt)
 	if _awacs:
@@ -888,6 +918,95 @@ func render(dt: float, real: float, a: float) -> void:
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
 	_update_streaks(dt, eye)
+
+
+## 任務光柱：同時只有一道，下一個目標下達時換位置
+func _raise_beacon(at: Vector3) -> void:
+	if _beacon and _beacon.get_meta("done", 0.0) == 0.0:
+		_beacon.queue_free()
+		_beacon = null
+	var tube := CylinderMesh.new()
+	tube.top_radius = 1.0
+	tube.bottom_radius = 1.0
+	tube.height = 1.0
+	tube.cap_top = false
+	tube.cap_bottom = false
+	tube.radial_segments = 24
+	tube.rings = 1
+	var st := SurfaceTool.new()      # 底部移到原點，著色器再拉高
+	st.append_from(tube, 0, Transform3D(Basis.IDENTITY, Vector3.UP * 0.5))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/beacon.gdshader")
+	m.render_priority = 2
+	m.set_shader_parameter("born", 0.0)
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-700, 0, -700), Vector3(1400, 14000, 1400))
+	mi.position = Vector3(at.x, maxf(Terrain.height(at), 0.0) - 5.0, at.z)
+	add_child(mi)
+	_beacon = mi
+	for i in 3:
+		_add_ring(mi.position + Vector3.UP * (30.0 + i * 120.0), Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO, Color(1.0, 0.3, 0.2), 420.0 - i * 90.0, 1.4 + i * 0.3, 0.8)
+
+
+func _beacon_done(at: Vector3) -> void:
+	if _beacon == null:
+		return
+	_beacon.set_meta("done", 0.001)
+	for i in 4:
+		_add_ring(_beacon.position + Vector3.UP * (20.0 + i * 220.0), Basis(Vector3.RIGHT, PI * 0.5), Vector3.UP * 40.0, Color(0.35, 0.75, 1.0), 760.0 - i * 110.0, 1.8 + i * 0.2, 0.9)
+	_add_ball(at + Vector3.UP * 30.0, Vector3.ZERO, Color(0.4, 0.75, 1.0), 420.0, 0.5, 2.6, true)
+
+
+func _update_beacon(dt: float) -> void:
+	if _beacon == null:
+		return
+	var m: ShaderMaterial = _beacon.material_override
+	var born := minf(_beacon.get_meta("born", 0.0) + dt * 1.8, 1.0)
+	_beacon.set_meta("born", born)
+	m.set_shader_parameter("born", ease(born, 0.35))
+	var done: float = _beacon.get_meta("done", 0.0)
+	if done > 0.0:
+		done += dt / 1.5
+		_beacon.set_meta("done", done)
+		m.set_shader_parameter("done", done)
+		if done >= 1.0:
+			_beacon.queue_free()
+			_beacon = null
+
+
+## 尾部機砲塔：轉向 sim.turret_dir；開火時兩管輪流噴火、拋殼，打久了砲管燒紅
+func _tail_gun(f: Fighter, body: Node3D, dt: float) -> void:
+	var gun: MeshInstance3D = body.get_node("Turret")
+	var to: Variant = sim.get("turret_dir")
+	var aim := Vector3.BACK
+	if to is Vector3 and (to as Vector3).length_squared() > 0.01:
+		aim = (f.basis.inverse() * (to as Vector3)).normalized()
+		aim.y = maxf(aim.y, -0.28)      # 不會打到自己的機背
+	var turn := gun.basis.get_rotation_quaternion().slerp(Basis.looking_at(aim.normalized(), Vector3.UP if absf(aim.y) < 0.97 else Vector3.FORWARD).get_rotation_quaternion(), 1.0 - exp(-22.0 * dt))
+	gun.basis = Basis(turn).scaled(Vector3.ONE * 1.4)
+	var heat: Variant = sim.get("gun_heat")
+	gun.set_instance_shader_parameter("glow", pow(heat, 2.2) * 3.4 if heat is float else 0.0)
+	var hot: Variant = sim.get("turret_hot")
+	gun.position = BackSeat.TURRET
+	if not (hot is float and hot > 0.0) or dt <= 0.0:
+		return
+	_turret_t -= dt
+	if _turret_t > 0.0:
+		return
+	_turret_t = 0.045
+	_turret_side = -_turret_side
+	gun.position = BackSeat.TURRET + gun.basis.z * 0.07      # 後座力
+	var world := body.global_transform * gun.transform
+	world.origin -= f.vel() * dt      # 火花這一幀還會再往前走一步
+	var tip := world * Vector3(_turret_side * 0.15, 0.08, -2.0)
+	_add_ball(tip, f.vel(), Color(1.0, 0.78, 0.42), randf_range(1.5, 2.4), 0.05, 2.6, true)
+	_add_ball(tip, f.vel() * 0.94, Color(0.5, 0.5, 0.52), 0.9, 0.35, 1.0, false)
+	_add_ball(world * Vector3(_turret_side * 0.4, 0.1, 0.0), f.vel() * 0.9 + world.basis.x.normalized() * _turret_side * 9.0 + f.basis.y * 7.0, Color(0.95, 0.66, 0.22), 0.34, 0.9, 1.3, false)
+	_blaze = _blaze.max(Vector3(0.9, 0.55, 0.25))
+	sfx.play_at("gun", f.pos, cam.global_position, -3.0)
 
 
 ## 前座的燕子：看向正在處理的東西，身體隨過載晃動
@@ -962,7 +1081,7 @@ func _wounds(f: Fighter, node: Node3D, dt: float, eye: Vector3) -> void:
 	var bad := 1.0 - smoothstep(0.2, 0.4, left)
 	r.width = lerpf(2.2, 5.5, bad)
 	r.grow = lerpf(9.0, 24.0, bad)
-	r.fade_time = lerpf(1.5, 3.4, bad)
+	r.fade_time = lerpf(2.1, 4.6, bad)
 	r.color = Color(0.72, 0.72, 0.73, 0.32).lerp(Color(0.07, 0.065, 0.065, 0.85), bad)
 	var tail := node.transform * Vector3(0, 0, 15)
 	r.advance(tail, dt, eye)
@@ -1190,6 +1309,20 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 				tr.color = Color(0.62, 0.86, 1.0, 0.95)
 				tr.max_points = 160
 				_add_ball(m.pos, m.dir * m.speed * 0.8, Color(0.6, 0.85, 1.0), 42.0, 0.45, 2.6, true)
+			if m.get("swarm"):      # 蜂群飛彈：小、細白煙、轉得急，煙跡要密才畫得出弧線
+				holder.scale = Vector3.ONE * 0.6
+				tr.width = 0.9
+				tr.grow = 3.4
+				tr.fade_time = 2.4
+				tr.spacing = 11.0
+				tr.max_points = 120
+				tr.color = Color(0.97, 0.98, 1.0, 0.9)
+				if m.owner:
+					var port := m.owner.pos + m.owner.basis * Vector3((1 if m.id % 2 else -1) * 1.0, 2.3, 4.6)
+					_add_ball(port, m.owner.vel() + m.owner.basis.y * 26.0, Color(0.95, 0.95, 0.96), 7.0, 0.7, 1.0, false)
+					_add_ball(port, m.owner.vel() + m.owner.basis.y * 10.0, Color(1.0, 0.8, 0.5), 5.0, 0.12, 2.4, true)
+					sfx.play_at("launch", m.owner.pos, eye, -9.0)
+					_blaze = _blaze.max(Vector3(0.8, 0.7, 0.55))
 			if m.salvo:      # 齊射：又粗又長的白煙，火焰也放大
 				holder.scale = Vector3.ONE * 2.2
 				tr.width = 8.0
@@ -1208,7 +1341,7 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 			continue
 		var p := m.prev_pos.lerp(m.pos, a)
 		v.node.position = p
-		v.node.basis = Basis.looking_at(m.dir, Vector3.UP if absf(m.dir.y) < 0.98 else Vector3.RIGHT).scaled(Vector3.ONE * (2.2 if m.salvo else 1.0))
+		v.node.basis = Basis.looking_at(m.dir, Vector3.UP if absf(m.dir.y) < 0.98 else Vector3.RIGHT).scaled(Vector3.ONE * (2.2 if m.salvo else (0.6 if m.get("swarm") else 1.0)))
 		v.trail.advance(p - m.dir * 5.0, dt, eye)
 
 
@@ -1311,10 +1444,10 @@ func _update_streaks(dt: float, eye: Vector3) -> void:
 	if dt <= 0.0:
 		return
 	var v := move / dt
-	if v.length() < 120.0 or v.length() > 1500.0:      # 固定機位或剛換鏡頭
+	if v.length() < 80.0 or v.length() > 1500.0:      # 固定機位或剛換鏡頭
 		return
 	const BOX := 170.0
-	var trail := v * 0.03
+	var trail := v * 0.042
 	_streak_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for s in _specks:
 		var p := Vector3(fposmod(s.x * BOX - eye.x, BOX), fposmod(s.y * BOX - eye.y, BOX), fposmod(s.z * BOX - eye.z, BOX)) - Vector3.ONE * BOX * 0.5
@@ -1357,6 +1490,23 @@ func _update_tracers(dt: float, a: float, eye: Vector3) -> void:
 		var waist := head.lerp(tail, 0.22)      # 兩頭尖的梭形
 		for v: Vector3 in [head, waist - side, waist + side, waist + side, waist - side, tail]:
 			_tracer_mesh.surface_add_vertex(v)
+	if sim.get("laser_on") and sim.seat and sim.get("laser_at") is Vector3:      # 導引雷射：機腹到目標的一條細紅線，末端一個亮點
+		if not begun:
+			_tracer_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+			begun = true
+		var from := pose(sim.seat, a) - sim.seat.basis.y * 3.0
+		var spot: Vector3 = sim.get("laser_at")
+		_tracer_mesh.surface_set_color(Color(1.0, 0.06, 0.05))
+		var n := 12
+		for i in n:
+			var p := from.lerp(spot, float(i) / n)
+			var q := from.lerp(spot, float(i + 1) / n)
+			var s0 := (q - p).cross(eye - p).normalized() * clampf(eye.distance_to(p) * 0.0011, 0.05, 2.2)
+			var s1 := (q - p).cross(eye - q).normalized() * clampf(eye.distance_to(q) * 0.0011, 0.05, 2.2)
+			for v: Vector3 in [p - s0, p + s0, q + s1, p - s0, q + s1, q - s1]:
+				_tracer_mesh.surface_add_vertex(v)
+		if dt > 0.0:
+			_add_ball(spot, Vector3.ZERO, Color(1.0, 0.12, 0.08), clampf(eye.distance_to(spot) * 0.012, 8.0, 60.0) * randf_range(0.8, 1.2), 0.05, 2.4, true)
 	if begun:
 		_tracer_mesh.surface_end()
 	if _burst.size() > 600:
