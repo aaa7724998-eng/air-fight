@@ -563,6 +563,15 @@ func handle(e: Dictionary) -> void:
 			_loose.append(beam)
 		"rail_own":
 			_rail_shot(e.who, e.pos, e.to)
+		"shield":                     # 雨傘擋掉飛彈
+			_add_ring(e.pos, cam.global_basis, Vector3.ZERO, SIDE[0], 90.0, 0.6, 0.9)
+			_add_ball(e.pos, Vector3.ZERO, Color(0.6, 0.85, 1.0), 30.0, 0.4, 2.2, true)
+			sfx.play_at("boom", e.pos, cam.global_position, -4.0)
+		"snipe":
+			sfx.play_at("launch", e.who.pos, cam.global_position, 2.0)
+		"charge":
+			_add_ring(e.who.pos - e.who.fwd() * 12.0, Basis.looking_at(e.who.fwd()), e.who.vel() * 0.6, SIDE[0], 110.0, 0.8, 0.9)
+			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
 		"special":                    # 王牌的特殊飛彈：離架時一圈震波，遠遠就看得出不一樣
 			sfx.play_at("launch", e.who.pos, cam.global_position, 5.0)
 			_add_ring(e.who.pos + e.who.fwd() * 15.0, Basis.looking_at(e.who.fwd()), e.who.vel(), SIDE[e.who.team], 120.0, 0.7, 0.9)

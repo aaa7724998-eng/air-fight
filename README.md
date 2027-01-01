@@ -18,6 +18,11 @@
 
 尾砲塔是自動的，會打咬在後面的敵機和飛彈。
 
+**寮機的專長**（`Fighter.Job`、`BattleSim._wing_job`、`_update_wing`），機體性能跟著專長調（`JOB_*`），全部自己判斷：
+- **雨傘　護衛**：耐打、速度慢。跟在燕子身邊趕走追兵、擋飛彈；全攻擊時替玩家補上第一次漏掉的威脅。
+- **節拍　搶攻**：衝刺最快、轉得緊、最脆。先衝進最遠的敵群，把一半截擊機引開。
+- **紙鶴　狙擊**：雷達看得遠、飛得高、轉彎鈍。在外圍盤旋，從九公里外先敲掉據點的防空。
+
 **全攻擊模式**（`BattleSim.Rush`）：信任滿了和燕子碰拳。他只攻擊、不閃飛彈也不閃機砲，奪取空優 → 俯衝軌道砲 → 拉起，拉起時由後座一次鎖定最多六個地面目標。
 威脅逼近會進入慢動作（`qte`），點掉它或往箭頭方向滑；漏掉兩次他就收手。
 
@@ -133,7 +138,7 @@ tests/run_campaign.sh 6 1,1,2                  # 固定分配（1 牽制 2 打�
 DEFEND=1 tests/run_campaign.sh 25                # 防衛戰的擬合
 godot --headless -s tests/world_test.gd -- 2   # 世界推演（機器人指揮官；加 idle = 玩家完全不動）
 godot --headless -s tests/play_test.gd -- 1 5  # 用真正的主程式連打 5 場，走完戰役與戰鬥的每個環節
-godot --headless -s tests/seat_test.gd -- ok 6   # 副駕的影響力：none 不操作、new 新手、ok 普通、pro 熟練；加第三個參數只跑第幾場並列出每項命令的時間（8 起是防守）；hq 只推演 AI 總部
+godot --headless -s tests/seat_test.gd -- ok 6   # 副駕的影響力：none 不操作、new 新手、ok 普通、pro 熟練；加第三個參數只跑第幾場並列出每項命令的時間（8 起是防守），第四個參數拿掉某位寮機（1 雨傘 2 節拍 3 紙鶴 9 全部）；hq 只推演 AI 總部
 godot --headless --fixed-fps 20 -s tests/copilot_test.gd -- <輸出資料夾>  # 用觸控事件玩一場副駕；有畫面時會截圖
 godot --headless -s tests/end_test.gd -- 0 4   # 每場戰役都要能自己結束
 godot --headless -s tests/live_test.gd         # 撤退掩護、王牌、天氣與雲、增援、分兵、王牌屠殺（可指定單項）

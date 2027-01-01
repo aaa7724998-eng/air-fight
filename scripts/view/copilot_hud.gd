@@ -52,6 +52,8 @@ func handle(e: Dictionary) -> void:
 		_: super(e)
 	match e.type:
 		"down", "ground_down", "asset_down":
+			if e.type == "down" and e.who.job != Fighter.Job.NONE and sim.on_wing(e.who):
+				show_banner(["", "雨傘被擊落　沒有人替你補漏了", "節拍被擊落　敵機會集中過來", "紙鶴被擊落　防空要自己清了"][e.who.job], FOE)
 			super(e) if e.type == "asset_down" else null
 			_banner_t = 0.0 if e.type == "asset_down" else _banner_t
 		"op_stage":
@@ -89,6 +91,12 @@ func handle(e: Dictionary) -> void:
 		"superior":
 			show_banner("取得空優！可以對地攻擊了", ALLY)
 		"guards": show_toast("守備機升空！先搶下這片天空")
+		"shield":
+			if e.saved:
+				_zap = 0.35
+				show_banner("雨傘替你補上了！只有這一次", ALLY)
+			else:
+				show_toast("雨傘擋掉一枚飛彈")
 		"special":
 			if e.who.team == 1:
 				show_toast("%s 發射%s！" % [e.who.callsign, Missile.KIND_NAMES[e.kind]])
@@ -475,7 +483,7 @@ func _draw_targets() -> void:
 		if f.team == 0:
 			draw_circle(p, 3.0, Color(ALLY, 0.7))
 			if f.squad == sim.seat.squad:
-				_text(p + Vector2(-60, -14), f.nick, 16, Color(ALLY, 0.9), HORIZONTAL_ALIGNMENT_CENTER, 120)
+				_text(p + Vector2(-60, -14), f.nick + ("　" + Fighter.JOB_NAMES[f.job] if at.distance_to(sim.seat.pos) < 2500.0 else ""), 16, Color(ALLY, 0.9), HORIZONTAL_ALIGNMENT_CENTER, 120)
 		else:
 			draw_colored_polygon([p + Vector2(-6, -20), p + Vector2(6, -20), p + Vector2(0, -12)], Color(FOE, 0.9))
 			if f.boss > 0 or f.drift:
@@ -726,6 +734,8 @@ func _draw_controls() -> void:
 	draw_circle(_fist, 44.0, Color(0.02, 0.1, 0.18, 0.5))
 	draw_arc(_fist, 44.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 if rushing else sim.sync / 100.0), 56, FOE if rushing else ALLY, 7.0)
 	_text(_fist + Vector2(-50, 8), "碰拳" if full else "全攻擊" if rushing else "信任", 21, Color.WHITE if full or rushing else Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER, 100)
+	if rushing and sim.rush_cover:
+		_text(_fist + Vector2(-70, -60), "雨傘可補 1 次", 17, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 140)
 	if rushing:
 		_text(Vector2(size.x * 0.5 - 400, 156), _phase, 34 if _phase_t > 0.0 else 24, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 800)
 	# 視角切換

@@ -108,7 +108,7 @@ func _write_op() -> void:
 		say.call("高塔", "敵方王牌「%s」也在。%s，小心應付。" % [Campaign.BOSSES[m.boss].nick, Campaign.BOSSES[m.boss].desc], "")
 	if m.shadow_text() != "":
 		say.call("高塔", "另外，確認 %s。" % m.shadow_text(), "")
-	say.call("雨傘", "後座的，燕子負責飛，其他的靠你了。他比手勢的時候記得看。", "")
+	say.call("雨傘", "後座的，我守你們旁邊，節拍衝前面，紙鶴在上面敲防空。燕子就靠你了。", "")
 	say.call("高塔", "出發。", "")
 
 

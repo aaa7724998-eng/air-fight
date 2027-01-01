@@ -36,6 +36,10 @@ func _init() -> void:
 		Terrain.prepare(place, m.style, 1)
 		var sim := BattleSim.new(s + 3, m, [6, 0, 0, 6, 0, 0])
 		sim.board()
+		if a.size() > 3:              # 拿掉某位寮機，看他有多重要（1 雨傘 2 節拍 3 紙鶴，9 全部）
+			for f: Fighter in sim.seat.squad.members:
+				if f.job == int(a[3]) or int(a[3]) == 9 and f != sim.seat:
+					f.fate = Fighter.Fate.WITHDRAWN
 		var r := RandomNumberGenerator.new()
 		r.seed = s
 		var n_step := 0
@@ -54,7 +58,7 @@ func _init() -> void:
 					log.append("（空優 %d）" % (sim.time - began))
 				elif e.type == "rush_end":
 					rushes.append(("中斷" if e.broken else "") + str(int(sim.rush_all)))
-				elif e.type in ["special", "qte_ok", "qte_miss"]:
+				elif e.type in ["special", "shield", "snipe", "charge", "qte_ok", "qte_miss"]:
 					tally[e.type] = tally.get(e.type, 0) + 1
 				elif e.type == "down" and e.who == sim.seat:
 					log.append("【被擊落 %d 秒】" % sim.time)
@@ -67,6 +71,12 @@ func _init() -> void:
 		for k: String in sum:
 			sum[k] += sim.score[k]
 		print("　%s %s %d 秒　%d/%d 項：%s" % [Campaign.info(place).name, ["?", "勝", "敗", "逾時"][sim.result], sim.time, sim.op.at, sim.op.total(), "、".join(log)], "" if sim.op.over else "　卡在「%s」剩 %d" % [sim.op.stage().title, sim.op.targets().size()], " " + sim.failure, "　全攻擊 ", rushes, " ", tally)
+		var wing := {}
+		for f: Fighter in sim.seat.squad.members:
+			if f != sim.seat:
+				wing[f.nick] = str(f.kills + f.prey) + ("" if f.flying() else "✕")
+		print("SUM %d %d %d %d %d" % [int(sim.result == BattleSim.Result.WIN), sim.time, sim.seat.kills - sim.score.kills, rushes.filter(func(x: String) -> bool: return "中斷" in x).size(), rushes.size()])
+		print("　　寮機 ", wing, " ", tally)
 		print("　　燕子 %d 架，每分鐘 %.1f 架；後座 %d 架" % [sim.seat.kills - sim.score.kills, (sim.seat.kills - sim.score.kills) * 60.0 / sim.time, sim.score.kills])
 		sim.dispose()
 	n = 1 if only >= 0 else n

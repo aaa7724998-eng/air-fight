@@ -38,6 +38,12 @@ var move_cd := 0.0
 var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
+## ACE 隊員的專長，機體性能也照專長調過：護衛、搶攻、狙擊
+enum Job { NONE, GUARD, STRIKER, SNIPER }
+const JOB_NAMES := ["", "護衛", "搶攻", "狙擊"]
+var job := Job.NONE
+var job_cd := 6.0        ## 專長能力的冷卻
+var charge_t := 0.0      ## 節拍衝刺的剩餘秒數
 var special := 0         ## 王牌的特殊飛彈種類（Missile.Kind），0 = 沒有
 var special_cd := 8.0
 var boss := 0            ## 各國王牌：1 日晷、2 鐵冬、3 白后、4 信風、5 獨眼鯊；0 = 不是

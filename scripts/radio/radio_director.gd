@@ -252,6 +252,13 @@ func _war(type: String, e: Dictionary) -> void:
 				return
 			var pool: Dictionary = WarLines.SPECIAL_ALLY if own else WarLines.SPECIAL_FOE
 			_push(e.who.callsign, e.who.nick if own else "", e.who.persona if own else "enemy", _fresh(pool[e.kind]), 5, 4.0, 0.0)
+		"shield", "snipe", "charge":
+			var gap: float = {"shield": 9.0, "snipe": 16.0, "charge": 18.0}[type]
+			if not e.get("saved", false) and clock - _last_said.get(type, -99.0) < gap:
+				return
+			_last_said[type] = clock
+			var lines: Array = WarLines.SHIELD_SAVE if e.get("saved", false) else {"shield": WarLines.SHIELD, "snipe": WarLines.SNIPE, "charge": WarLines.CHARGE}[type]
+			_push(e.who.callsign, e.who.nick, e.who.persona, _fresh(lines).replace("{g}", e.get("group", "")), 6 if e.get("saved", false) else 4, 4.0, 0.0)
 		"superior":
 			_push(TOWER, "", "tower", _fresh(WarLines.SUPERIOR).replace("{t}", e.title.trim_prefix("摧毀").trim_prefix("擊落")), 7, 7.0, 0.0)
 		"unleash":
