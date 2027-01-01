@@ -18,6 +18,7 @@ var rig: CameraRig
 
 var _planes := {}              ## Fighter -> Node3D
 var _trails := {}              ## Fighter -> Array[Ribbon]
+var _boost := {}               ## 正在衝刺的飛機 -> 剩餘秒數
 var _hulls := {}               ## 機體網格快取
 var _smoke := {}               ## Fighter -> Ribbon
 var _missiles := {}            ## Missile -> {node, trail}
@@ -102,6 +103,14 @@ func _steer(f: Fighter, body: Node3D, eye: Vector3) -> void:
 			(body.get_node(part) as MeshInstance3D).set_instance_shader_parameter("stick", now)
 
 
+## ACE 隊員的專長，決定機體外形
+static func _job(f: Fighter) -> int:
+	if not f.wind or f.prime:
+		return 0
+	var j: Variant = f.get("job")
+	return clampi(j, 0, 3) if j is int else maxi(["雨傘", "節拍", "紙鶴"].find(f.nick) + 1, 0)
+
+
 ## 有專屬機體的我方小隊
 static func _role(f: Fighter) -> int:
 	if f.boss:
@@ -178,9 +187,9 @@ func _muster() -> void:
 func _hull(f: Fighter) -> ArrayMesh:
 	var enemy := f.team == 1
 	var tint := Color("c0392b") if enemy else accent(f)
-	var key := [enemy, tint, f.wind, f.shadow, f.drift, f.prime, _role(f)]
+	var key := [enemy, tint, f.wind, f.shadow, f.drift, f.prime, _role(f), _job(f)]
 	if not _hulls.has(key):
-		_hulls[key] = PlaneMeshBuilder.build(enemy, tint, f.wind, f.shadow, f.drift, f.prime, _role(f))
+		_hulls[key] = PlaneMeshBuilder.build(enemy, tint, f.wind, f.shadow, f.drift, f.prime, _role(f), _job(f))
 	return _hulls[key]
 
 
@@ -192,12 +201,12 @@ func _enlist(f: Fighter) -> void:
 	if f.wind:       # 可變後掠翼是獨立零件，每幀依 sweep 轉動
 		for side: float in [-1.0, 1.0]:
 			var wing := MeshInstance3D.new()
-			wing.mesh = PlaneMeshBuilder.build_wing(side, f.prime)
+			wing.mesh = PlaneMeshBuilder.build_wing(side, f.prime, _job(f))
 			wing.name = "WingL" if side < 0.0 else "WingR"
 			mi.add_child(wing)
 	var burner := Node3D.new()
 	burner.name = "Burner"
-	for at: Vector3 in PlaneMeshBuilder.NOZZLES:
+	for at: Vector3 in PlaneMeshBuilder.nozzles(_job(f)):
 		var jet := MeshInstance3D.new()
 		jet.mesh = _jet
 		jet.rotation_degrees.x = -90
@@ -207,7 +216,7 @@ func _enlist(f: Fighter) -> void:
 	mi.add_child(burner)
 	for ground: bool in [false, true]:      # 掛彈：剩幾枚就顯示幾枚，模型共用
 		var rack := MultiMeshInstance3D.new()
-		rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind or _role(f) > 10)
+		rack.multimesh = PlaneMeshBuilder.stores(enemy, ground, f.wind or _role(f) > 10, _job(f))
 		rack.name = "Agm" if ground else "Aam"
 		mi.add_child(rack)
 	var muzzle := MeshInstance3D.new()          # 槍口火焰，開火時閃爍
@@ -579,6 +588,29 @@ func handle(e: Dictionary) -> void:
 			_surge = 0.0
 			if e.get("broken"):
 				_blaze = Vector3(3.0, 0.8, 0.5)
+		"shield":                     # 雨傘替座機擋下一枚：在飛彈和自己之間撐開一面傘形的光盾
+			var f: Fighter = e.who
+			var way := f.pos.direction_to(e.pos)
+			_shock(e.pos, 85.0, 0.9, Color(0.35, 0.85, 1.0, 1.0))
+			_explode(e.pos, 0.9)
+			for i in 3:
+				_add_ring(f.pos.lerp(e.pos, 0.4 + i * 0.25), Basis.looking_at(way if absf(way.y) < 0.98 else Vector3.FORWARD), f.vel() * 0.7, Color(0.4, 0.9, 0.95), 130.0 - i * 32.0, 1.0 + i * 0.15, 1.0)
+			for i in 12:      # 兩側莢艙同時打光
+				var s := 1.0 if i % 2 else -1.0
+				_add_ball(f.pos + f.basis.x * s * 6.0, f.vel() * 0.85 + f.basis.x * s * randf_range(40, 95) + f.basis.y * randf_range(-30, 45), Color(1.0, 0.88, 0.66), 9.0, randf_range(1.6, 2.6), 2.0, true)
+		"snipe":                      # 紙鶴的遠距射擊：鏡頭一閃，長煙筆直拉向地面
+			var f: Fighter = e.who
+			sfx.play_at("launch", f.pos, cam.global_position, 5.0)
+			_add_ball(f.pos + f.basis * Vector3(0, 4.7, -5.5), f.vel(), Color(0.55, 1.0, 0.85), 46.0, 0.45, 3.0, true)
+			_add_ring(f.pos + f.fwd() * 18.0, Basis.looking_at(f.fwd()), f.vel(), Color(0.45, 1.0, 0.8), 125.0, 0.8, 0.9)
+			for i in 5:
+				_add_ball(f.pos - f.basis.y * 4.0 - f.fwd() * i * 6.0, f.vel() * 0.8 - f.fwd() * 40.0, Color(0.9, 0.93, 0.95), 20.0, 1.3, 1.0, false)
+		"charge":                     # 節拍衝進敵群：噴焰暴長，身後留下一串音爆環
+			var f: Fighter = e.who
+			_boost[f] = 4.0
+			sfx.play_at("boom", f.pos, cam.global_position, 2.0)
+			for i in 4:
+				_add_ring(f.pos - f.fwd() * (10.0 + i * 34.0), Basis.looking_at(f.fwd()), f.vel() * 0.35, SIDE[0], 60.0 + i * 26.0, 0.7 + i * 0.16, 1.0)
 		"qte_hit":
 			_add_ball(e.pos, Vector3.ZERO, Color(1.0, 0.85, 0.5), 22.0, 0.2, 2.4, true)
 		"qte_miss":
@@ -919,6 +951,13 @@ func render(dt: float, real: float, a: float) -> void:
 			_warm_node.queue_free()
 			_warm_node = null
 	_muster()
+	for f: Fighter in _boost.keys():
+		_boost[f] -= dt
+		if _trails.has(f) and _trails[f].size() > 1:
+			for k in 2:
+				_trails[f][k].width = 4.2 if _boost[f] > 0.0 else 2.3
+		if _boost[f] <= 0.0:
+			_boost.erase(f)
 	rig.update(dt, real, a)
 	var eye := cam.global_position
 	for f: Fighter in _planes:
@@ -955,12 +994,15 @@ func render(dt: float, real: float, a: float) -> void:
 			body.get_node("Canopy").visible = not inside
 		for jet: MeshInstance3D in body.get_node("Burner").get_children():
 			var length := clampf(f.throttle * 1.3, 0.25, 1.4) * randf_range(0.94, 1.06)
-			jet.scale = Vector3(1, length, 1)
+			if _boost.has(f):      # 節拍衝刺：後燃器全開
+				length *= 1.9
+			var bore: float = [1.0, 1.05, 1.5, 0.9][_job(f)]
+			jet.scale = Vector3(bore, length, bore)
 			jet.position.z = PlaneMeshBuilder.NOZZLES[0].z + 2.2 * length      # 縮短時仍貼著噴口
 			jet.set_instance_shader_parameter("power", clampf(f.throttle * 1.6 - 0.35, 0.12, 1.25))
 		if f.wind:
-			body.get_node("WingL").transform = PlaneMeshBuilder.wing_pose(-1.0, f.sweep, f.prime)
-			body.get_node("WingR").transform = PlaneMeshBuilder.wing_pose(1.0, f.sweep, f.prime)
+			body.get_node("WingL").transform = PlaneMeshBuilder.wing_pose(-1.0, f.sweep, f.prime, _job(f))
+			body.get_node("WingR").transform = PlaneMeshBuilder.wing_pose(1.0, f.sweep, f.prime, _job(f))
 		var aam: MultiMesh = body.get_node("Aam").multimesh
 		var agm: MultiMesh = body.get_node("Agm").multimesh
 		var full: Vector2i = body.get_meta("full")      # 掛架照比例減少，打完剛好全空
@@ -970,7 +1012,7 @@ func render(dt: float, real: float, a: float) -> void:
 		aam.visible_instance_count = mini(ceili(float(f.missiles) / full.x * aam.instance_count), aam.instance_count)
 		agm.visible_instance_count = mini(ceili(float(f.agm) / full.y * agm.instance_count), agm.instance_count)
 		for i in 2:
-			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f)) * PLANE_SCALE
+			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f), _job(f)) * PLANE_SCALE
 			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
 			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.6 if BattleSim.is_ace(f) else 0.3), dt * 1.5)
@@ -1710,7 +1752,7 @@ func _nav_lights(n: int, eye: Vector3) -> int:
 		if night < 0.25 and not f.resupply or away > 4000.0:
 			continue
 		var node: Node3D = _planes[f]
-		var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f)) * PLANE_SCALE
+		var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f), _job(f)) * PLANE_SCALE
 		var size := clampf(away * 0.006, 1.2, 9.0)
 		var glow := maxf(night, float(f.resupply))
 		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * (tip * Vector3(-1, 1, 1))}, Color(1.6, 0.16, 0.1, glow), size)

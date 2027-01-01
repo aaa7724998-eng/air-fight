@@ -9,6 +9,14 @@ const DARK := Color(0.07, 0.07, 0.08, 0.2)
 const NOZZLES := [Vector3(-0.95, -0.15, 8.1), Vector3(0.95, -0.15, 8.1)]   ## 尾焰位置
 const RING := 18
 
+## ACE 隊員的專長機體，數值和 Fighter.Job 相同
+const GUARD := 1           ## 雨傘：寬厚的護衛機，兩側大型熱焰彈莢艙
+const STRIKER := 2         ## 節拍：細長的搶攻機，鴨翼與粗大噴口
+const SNIPER := 3          ## 紙鶴：長翼展狙擊機，機背感測艙與機腹長程彈
+const JADE := Color(0.25, 0.75, 0.6, 0.6)
+## 中央機身寬高倍率、引擎間距與粗細，依 job
+const FRAMES := [[1.0, 1.0, 0.98, 1.0], [1.3, 1.1, 1.24, 1.08], [0.8, 0.94, 0.8, 1.2], [0.96, 1.0, 0.96, 0.94]]
+
 const HAMMER := 4          ## 重錘隊：對地打擊機
 const ALBATROSS := 5       ## 信天翁隊：艦載機
 ## 各國王牌（role = 10 + Fighter.boss）
@@ -35,67 +43,90 @@ static var _stores := {}
 
 
 ## 翼尖位置（機體座標，右側），凝結尾從這裡拉出
-static func wingtip(enemy: bool, wind := false, prime := false, sweep := 0.0, role := 0) -> Vector3:
+static func wingtip(enemy: bool, wind := false, prime := false, sweep := 0.0, role := 0, job := 0) -> Vector3:
 	if role in BOSSES:
 		return BOSSES[role][5]
 	if role:
 		return Vector3(6.3, 0.05, 1.6) if role == HAMMER else Vector3(6.6, 0.25, 3.0)
 	if wind:
-		return wing_pose(1.0, sweep, prime) * (Vector3(4.7, 0.1, 7.4) if prime else Vector3(4.3, 0.1, 5.75))
+		var w: Array = SWING[0 if prime else 1 + job]
+		return wing_pose(1.0, sweep, prime, job) * ((w[3] as Vector3).lerp(w[4], 0.5))
 	return Vector3(5.8 if enemy else 6.2, 0, 3.4)
 
 
-## ACE 隊的可變後掠翼。活動翼以「收成三角形」的姿勢建模，展開時繞樞軸往前轉。前者是夜燕，後者是其他隊員
-const PIVOTS := [Vector3(1.57, 0.0, 1.21), Vector3(1.385, 0.0, 0.86)]
-const SPREADS := [48.0, 40.0]
+## ACE 隊的可變後掠翼。活動翼以「收成三角形」的姿勢建模，展開時繞樞軸往前轉。
+## 順序：夜燕、通用隊員、雨傘、節拍、紙鶴。[樞軸, 展開角度, 前緣根, 前緣尖, 後緣尖, 後緣根, 根部厚度]
+const SWING := [
+	[Vector3(1.57, 0.0, 1.21), 48.0, Vector3(2.29, 0.12, -0.01), Vector3(4.9, 0.1, 7.15), Vector3(4.35, 0.1, 7.75), Vector3(0.1, 0.12, 1.85), 0.2],
+	[Vector3(1.385, 0.0, 0.86), 40.0, Vector3(1.86, 0.12, -0.24), Vector3(4.5, 0.1, 5.4), Vector3(4.1, 0.1, 6.1), Vector3(0.12, 0.12, 1.45), 0.2],
+	[Vector3(1.9, 0.0, 1.0), 38.0, Vector3(2.75, 0.12, -0.5), Vector3(6.1, 0.1, 5.3), Vector3(5.5, 0.1, 7.1), Vector3(0.3, 0.12, 2.3), 0.34],
+	[Vector3(1.15, 0.0, 1.5), 30.0, Vector3(1.62, 0.12, 0.5), Vector3(3.35, 0.1, 5.2), Vector3(3.0, 0.1, 6.1), Vector3(0.1, 0.12, 2.3), 0.15],
+	[Vector3(1.5, 0.0, 0.7), 62.0, Vector3(2.05, 0.12, -0.45), Vector3(5.0, 0.1, 9.3), Vector3(4.55, 0.1, 9.75), Vector3(0.15, 0.12, 1.5), 0.2],
+]
 
 
-static func wing_pose(side: float, sweep: float, prime: bool) -> Transform3D:
-	var k := 0 if prime else 1
-	var turn := Basis(Vector3.UP, side * deg_to_rad(SPREADS[k]) * (1.0 - clampf(sweep, 0.0, 1.0)))
-	var at: Vector3 = PIVOTS[k] * Vector3(side, 1, 1)
+static func wing_pose(side: float, sweep: float, prime: bool, job := 0) -> Transform3D:
+	var w: Array = SWING[0 if prime else 1 + job]
+	var turn := Basis(Vector3.UP, side * deg_to_rad(w[1]) * (1.0 - clampf(sweep, 0.0, 1.0)))
+	var at: Vector3 = (w[0] as Vector3) * Vector3(side, 1, 1)
 	return Transform3D(turn, at - turn * at)
 
 
-static func build_wing(side: float, prime: bool) -> ArrayMesh:
+static func build_wing(side: float, prime: bool, job := 0) -> ArrayMesh:
 	var st := _begin()
-	if prime:
-		_wing(st, Vector3(side * 2.29, 0.12, -0.01), Vector3(side * 4.9, 0.1, 7.15), Vector3(side * 4.35, 0.1, 7.75), Vector3(side * 0.1, 0.12, 1.85), 0.2, 0.07, PAINT, PAINT, 1.0, [[0.42, 0.92, Ctrl.AILERON]])
-	else:
-		_wing(st, Vector3(side * 1.86, 0.12, -0.24), Vector3(side * 4.5, 0.1, 5.4), Vector3(side * 4.1, 0.1, 6.1), Vector3(side * 0.12, 0.12, 1.45), 0.2, 0.07, PAINT, PAINT, 1.0, [[0.42, 0.92, Ctrl.AILERON]])
+	var w: Array = SWING[0 if prime else 1 + job]
+	var m := Vector3(side, 1, 1)
+	_wing(st, (w[2] as Vector3) * m, (w[3] as Vector3) * m, (w[4] as Vector3) * m, (w[5] as Vector3) * m, w[6], 0.07, PAINT, JADE if job == SNIPER else PAINT, 0.95 if job == SNIPER else 1.0, [[0.42, 0.92, Ctrl.AILERON]])
 	st.generate_normals()
 	var mesh := st.commit()
 	mesh.surface_set_material(0, _paint(false, true, 0, false, prime))
 	return mesh
 
 
-static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false, role := 0) -> ArrayMesh:
+## 噴口位置，左右各一
+static func nozzles(job := 0) -> Array:
+	return [Vector3(-float(FRAMES[job][2]) + 0.03, -0.15, 8.1), Vector3(float(FRAMES[job][2]) - 0.03, -0.15, 8.1)] if job else NOZZLES
+
+
+static func build(enemy: bool, accent: Color, wind := false, shadow := 0, top := false, prime := false, role := 0, job := 0) -> ArrayMesh:
 	if role in BOSSES:
 		accent = BOSSES[role][4]
 	var mark := Color(accent.r, accent.g, accent.b, 0.6)
 	var st := _begin()
 	# 中央機身剖面： z, 半寬, 上, 下, 方正程度（2 = 橢圓）
-	_loft(st, 0.0, 0.0, [[-8.6, 0.02, 0.02, 0.02, 2.0], [-8.2, 0.14, 0.12, 0.13, 2.0], [-7.4, 0.31, 0.27, 0.29, 2.0],
+	var fr: Array = FRAMES[job]
+	var hull := [[-8.6, 0.02, 0.02, 0.02, 2.0], [-8.2, 0.14, 0.12, 0.13, 2.0], [-7.4, 0.31, 0.27, 0.29, 2.0],
 		[-6.4, 0.48, 0.41, 0.42, 2.0], [-5.2, 0.62, 0.55, 0.55, 2.1], [-4.0, 0.72, 0.64, 0.64, 2.3],
 		[-2.6, 0.8, 0.7, 0.66, 2.4], [-1.2, 0.86, 0.95, 0.66, 2.2], [0.5, 0.85, 0.92, 0.62, 2.2],
-		[2.6, 0.8, 0.8, 0.56, 2.2], [5.0, 0.62, 0.56, 0.42, 2.2], [7.0, 0.3, 0.3, 0.24, 2.0], [8.4, 0.08, 0.08, 0.06, 2.0]], PAINT)
+		[2.6, 0.8, 0.8, 0.56, 2.2], [5.0, 0.62, 0.56, 0.42, 2.2], [7.0, 0.3, 0.3, 0.24, 2.0], [8.4, 0.08, 0.08, 0.06, 2.0]]
+	for h: Array in hull:
+		h[1] *= fr[0]
+		h[3] *= fr[1]
+		if job == STRIKER and h[0] < -5.5:      # 針一樣往前伸的機鼻
+			h[0] = -5.5 + (float(h[0]) + 5.5) * 1.55
+	_loft(st, 0.0, 0.0, hull, PAINT)
 	if prime:
 		_belly_brakes(st)
 	else:
 		_brake(st)
 	for s: float in [-1.0, 1.0]:
 		# 進氣道到引擎艙，由方變圓
-		_loft(st, s * 0.98, -0.15, [[-2.5, 0.44, 0.34, 0.52, 7.0], [-1.2, 0.5, 0.4, 0.58, 5.0], [1.0, 0.56, 0.46, 0.58, 3.4],
-			[3.8, 0.6, 0.54, 0.58, 2.5], [6.4, 0.6, 0.58, 0.58, 2.0], [7.2, 0.56, 0.56, 0.56, 2.0]], PAINT)
-		_loft(st, s * 0.98, -0.15, [[-2.52, 0.38, 0.28, 0.46, 7.0], [-2.5, 0.01, 0.01, 0.01, 7.0]], DARK)
-		var nozzle: Vector3 = NOZZLES[0 if s < 0.0 else 1]
-		_loft(st, nozzle.x, nozzle.y, [[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0],
-			[8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL)
-		_loft(st, nozzle.x, nozzle.y, [[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK)
+		var ex: float = fr[2]
+		var er: float = fr[3]
+		for part: Array in [[[[-2.5, 0.44, 0.34, 0.52, 7.0], [-1.2, 0.5, 0.4, 0.58, 5.0], [1.0, 0.56, 0.46, 0.58, 3.4], [3.8, 0.6, 0.54, 0.58, 2.5], [6.4, 0.6, 0.58, 0.58, 2.0], [7.2, 0.56, 0.56, 0.56, 2.0]], PAINT],
+				[[[-2.52, 0.38, 0.28, 0.46, 7.0], [-2.5, 0.01, 0.01, 0.01, 7.0]], DARK],
+				[[[7.1, 0.53, 0.53, 0.53, 2.0], [7.7, 0.54, 0.54, 0.54, 2.0], [8.3, 0.42, 0.42, 0.42, 2.0], [8.28, 0.38, 0.38, 0.38, 2.0], [7.5, 0.4, 0.4, 0.4, 2.0]], METAL],
+				[[[7.5, 0.4, 0.4, 0.4, 2.0], [7.49, 0.01, 0.01, 0.01, 2.0]], DARK]]:
+			for h: Array in part[0]:
+				for k in [1, 2, 3]:
+					h[k] *= er
+			_loft(st, s * (ex if part[1] == PAINT or float(part[0][0][0]) < 0.0 else ex - 0.03), -0.15, part[0], part[1])
 		if prime:      # 夜燕：固定的翼套與水平尾翼，和收起的活動翼（build_wing）拼成一整片三角形
 			_wing(st, Vector3(s * 0.3, 0.14, -5.5), Vector3(s * 2.6, 0.12, 0.835), Vector3(s * 2.6, 0.12, 2.5), Vector3(s * 0.8, 0.14, 3.6), 0.34, 0.26, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.3, -0.02, 3.5), Vector3(s * 4.2, 0.0, 7.35), Vector3(s * 4.35, 0.0, 8.05), Vector3(s * 1.3, -0.02, 7.7), 0.16, 0.05, PAINT, PAINT, 1.0, [[0.0, 1.0, Ctrl.TAIL]])
 			_wing(st, Vector3(s * 1.3, 0.25, 3.6), Vector3(s * 2.0, 2.3, 6.4), Vector3(s * 2.0, 2.3, 7.3), Vector3(s * 1.3, 0.25, 6.9), 0.16, 0.05, PAINT, mark, 0.92, [[0.1, 0.84, Ctrl.RUDDER]])
+		elif wind and job:
+			_wingman(st, job, s, mark)
 		elif wind:     # ACE 隊員：同樣是可變後掠翼，但較短小，單片垂尾
 			_wing(st, Vector3(s * 0.4, 0.14, -3.4), Vector3(s * 2.2, 0.12, 0.48), Vector3(s * 2.2, 0.12, 2.0), Vector3(s * 0.8, 0.14, 3.0), 0.34, 0.26, PAINT, PAINT, 1.0)
 			_wing(st, Vector3(s * 1.3, -0.02, 2.75), Vector3(s * 4.05, 0.0, 5.95), Vector3(s * 4.15, 0.0, 6.7), Vector3(s * 1.3, -0.02, 6.7), 0.16, 0.05, PAINT, PAINT, 1.0, [[0.0, 1.0, Ctrl.TAIL]])
@@ -189,11 +220,13 @@ static func _paint(enemy: bool, wind: bool, shadow: int, top: bool, prime: bool,
 
 
 ## 一架飛機的掛彈位置，每架各一份，用 visible_instance_count 控制顯示幾枚
-static func stores(enemy: bool, ground: bool, wind: bool) -> MultiMesh:
+static func stores(enemy: bool, ground: bool, wind: bool, job := 0) -> MultiMesh:
 	var spots: Array[Vector3] = []
 	if wind:      # 機翼會動，飛彈改貼在機腹和翼套下
 		spots.assign([Vector3(0.98, -0.88, 3.4), Vector3(-0.98, -0.88, 3.4)] if ground else
 			[Vector3(2.15, -0.16, 1.0), Vector3(-2.15, -0.16, 1.0), Vector3(0.98, -0.88, 0.2), Vector3(-0.98, -0.88, 0.2)])
+		for i in spots.size():
+			spots[i].x *= [1.0, 1.24, 0.78, 1.0][job]
 	else:
 		for k in 4 if ground else 8:
 			var x := (2.2 if ground else 4.9) - (k / 2) * (-0.75 if ground else 0.75)
@@ -558,6 +591,48 @@ static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color) -> void:
 	_tri(st, a, b, c, col)
 	_tri(st, a, c, d, col)
+
+
+## ACE 隊員各自的翼面與裝備，每側各呼叫一次
+static func _wingman(st: SurfaceTool, job: int, s: float, mark: Color) -> void:
+	match job:
+		GUARD:
+			_wing(st, Vector3(s * 0.5, 0.16, -4.4), Vector3(s * 3.1, 0.12, 0.1), Vector3(s * 3.1, 0.12, 2.6), Vector3(s * 0.9, 0.16, 3.6), 0.5, 0.4, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.6, -0.02, 4.4), Vector3(s * 4.5, 0.0, 6.5), Vector3(s * 4.6, 0.0, 8.0), Vector3(s * 1.6, -0.02, 8.1), 0.22, 0.09, PAINT, PAINT, 1.0, [[0.0, 1.0, Ctrl.TAIL]])
+			_wing(st, Vector3(s * 1.5, 0.3, 3.2), Vector3(s * 2.1, 2.1, 5.3), Vector3(s * 2.1, 2.1, 7.0), Vector3(s * 1.5, 0.3, 7.3), 0.26, 0.12, PAINT, JADE, 0.92, [[0.1, 0.84, Ctrl.RUDDER]])
+			# 熱焰彈莢艙：翼套上下各一排發射管，是它最醒目的特徵
+			_loft(st, s * 2.35, 0.42, [[-1.5, 0.05, 0.05, 0.05, 4.0], [-1.1, 0.42, 0.3, 0.26, 6.0], [2.9, 0.42, 0.3, 0.26, 6.0], [3.6, 0.2, 0.14, 0.12, 4.0], [3.61, 0.01, 0.01, 0.01, 2.0]], PAINT, 14)
+			st.set_smooth_group(-1)
+			for k in 7:
+				for x: float in [-0.19, 0.19]:
+					_box(st, Vector3(s * 2.35 + x, 0.725, -0.75 + k * 0.52), Vector3(0.25, 0.03, 0.36), DARK)
+				_box(st, Vector3(s * 2.78, 0.42, -0.75 + k * 0.52), Vector3(0.03, 0.26, 0.36), DARK)
+			_box(st, Vector3(s * 2.35, 0.44, -1.13), Vector3(0.6, 0.06, 0.04), JADE)
+			# 肩部裝甲
+			_loft(st, s * 0.62, 0.62, [[-1.0, 0.05, 0.05, 0.05, 4.0], [-0.5, 0.44, 0.34, 0.2, 5.0], [3.4, 0.46, 0.32, 0.2, 5.0], [4.8, 0.1, 0.08, 0.08, 4.0]], PAINT, 12)
+		STRIKER:
+			_wing(st, Vector3(s * 0.4, 0.12, -1.9), Vector3(s * 1.85, 0.12, 1.0), Vector3(s * 1.85, 0.12, 2.7), Vector3(s * 0.7, 0.12, 3.5), 0.26, 0.2, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 0.5, 0.34, -4.6), Vector3(s * 2.5, 0.6, -2.7), Vector3(s * 2.5, 0.6, -2.15), Vector3(s * 0.5, 0.34, -2.9), 0.1, 0.04, PAINT, JADE, 0.9, [[0.0, 1.0, Ctrl.CANARD]])
+			_wing(st, Vector3(s * 1.3, -0.05, 5.0), Vector3(s * 3.0, -0.1, 7.2), Vector3(s * 3.0, -0.1, 7.9), Vector3(s * 1.3, -0.05, 7.6), 0.14, 0.05, PAINT, PAINT, 1.0, [[0.0, 1.0, Ctrl.TAIL]])
+			_wing(st, Vector3(s * 1.0, -0.7, 4.8), Vector3(s * 1.5, -1.75, 6.5), Vector3(s * 1.5, -1.75, 7.1), Vector3(s * 1.0, -0.7, 6.9), 0.12, 0.05, PAINT, mark, 0.9)
+			_loft(st, s * 0.8, -0.15, [[7.3, 0.72, 0.72, 0.72, 2.0], [7.9, 0.74, 0.74, 0.74, 2.0], [8.5, 0.6, 0.6, 0.6, 2.0], [8.48, 0.54, 0.54, 0.54, 2.0], [7.9, 0.5, 0.5, 0.5, 2.0]], METAL)      # 外圈的大口徑噴口
+			if s > 0.0:
+				_wing(st, Vector3(0, 0.6, 1.0), Vector3(0, 3.1, 6.0), Vector3(0, 3.1, 7.0), Vector3(0, 0.3, 7.2), 0.2, 0.05, PAINT, JADE, 0.94, [[0.1, 0.84, Ctrl.RUDDER]])
+				_loft(st, 0.0, 0.0, [[-12.6, 0.02, 0.02, 0.02, 2.0], [-10.1, 0.045, 0.045, 0.045, 2.0]], METAL, 8)
+		SNIPER:
+			_wing(st, Vector3(s * 0.4, 0.14, -3.2), Vector3(s * 2.35, 0.12, 0.35), Vector3(s * 2.35, 0.12, 2.0), Vector3(s * 0.8, 0.14, 3.0), 0.34, 0.26, PAINT, PAINT, 1.0)
+			_wing(st, Vector3(s * 1.1, 0.25, 4.1), Vector3(s * 3.1, 2.5, 6.9), Vector3(s * 3.1, 2.5, 7.9), Vector3(s * 1.1, 0.25, 7.6), 0.18, 0.06, PAINT, JADE, 0.95, [[0.1, 0.84, Ctrl.VTAIL]])
+			if s > 0.0:
+				# 機背感測艙：架高的長水滴，前端是大鏡頭
+				_loft(st, 0.0, 1.95, [[-1.9, 0.3, 0.3, 0.3, 2.0], [-1.6, 0.5, 0.46, 0.46, 2.0], [-0.6, 0.62, 0.56, 0.54, 2.2], [1.6, 0.58, 0.5, 0.5, 2.2], [4.4, 0.06, 0.06, 0.06, 2.0]], PAINT, 18)
+				_loft(st, 0.0, 1.95, [[-1.96, 0.26, 0.26, 0.26, 2.0], [-2.12, 0.16, 0.16, 0.16, 2.0], [-2.16, 0.01, 0.01, 0.01, 2.0]], Color(0.03, 0.09, 0.12, 0.2), 16)
+				_loft(st, 0.0, 1.95, [[-1.62, 0.52, 0.48, 0.48, 2.0], [-1.5, 0.535, 0.495, 0.49, 2.0]], JADE, 18)
+				_wing(st, Vector3(0, 0.7, -0.5), Vector3(0, 1.6, -0.3), Vector3(0, 1.6, 1.9), Vector3(0, 0.7, 2.6), 0.26, 0.22, PAINT, PAINT, 1.0)
+				_loft(st, 0.0, -0.62, [[-6.7, 0.16, 0.05, 0.16, 2.0], [-6.3, 0.27, 0.08, 0.28, 2.0], [-5.6, 0.25, 0.08, 0.2, 2.0], [-5.0, 0.05, 0.05, 0.05, 2.0]], DARK, 12)      # 機鼻下的瞄準鏡
+				# 機腹一支長程飛彈
+				_store(st, Vector3(0, -1.2, -1.3), 0.27, 9.6, Color(0.62, 0.65, 0.66))
+				st.set_smooth_group(-1)
+				_box(st, Vector3(0, -0.84, -0.6), Vector3(0.14, 0.42, 2.6), METAL)
 
 
 ## 王牌座機的翼面與外掛外形，每側各呼叫一次
