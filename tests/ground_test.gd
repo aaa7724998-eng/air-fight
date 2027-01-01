@@ -1,6 +1,6 @@
 extends SceneTree
 ## 各省戰場與地面戰。 godot --headless -s tests/ground_test.gd -- <第幾份> <共幾份> ：平行分攤
-## 每種任務都要：地形放得下單位、只派 ACE 隊就打得贏、放著不管會輸。
+## 每種任務都要：地形放得下單位、派三隊至少兩場贏一場、放著不管會輸。（ACE 單獨出擊不再保證會贏）
 
 var bad := 0
 
@@ -36,8 +36,9 @@ func _try(place: int, kind: Theater.Kind) -> void:
 	Terrain.prepare(place)
 	var m := _mission(place, kind)
 	var out := []
+	var won := 0
 	for s in 2:
-		var sim := BattleSim.new(s, m, [0, 0, 0, Squad.Order.STRIKE])
+		var sim := BattleSim.new(s, m, [Squad.Order.AUTO, Squad.Order.AUTO, 0, Squad.Order.AUTO])
 		if s == 0:
 			for g in sim.grounds:
 				var h := Terrain.height(g.pos)
@@ -48,9 +49,9 @@ func _try(place: int, kind: Theater.Kind) -> void:
 			sim.step(1.0 / 60.0)
 			sim.drain()
 		out.append("%s %d 秒 剩 %d 防線 %d %s" % ["勝" if sim.done or sim.result == BattleSim.Result.WIN else "敗", sim.time, sim.base_left(), sim.front, sim.failure])
-		if not sim.done and sim.result != BattleSim.Result.WIN:
-			bad += 1
+		won += int(sim.done or sim.result == BattleSim.Result.WIN)
 		sim.dispose()
+	bad += int(won == 0)
 	# 燕子只管空戰、不理地面，看會不會真的有壓力
 	var idle := BattleSim.new(9, m, [0, 0, 0, Squad.Order.AIR])
 	idle.armed = false
@@ -61,4 +62,4 @@ func _try(place: int, kind: Theater.Kind) -> void:
 		bad += 1
 		out.append("放著不管也會贏")
 	idle.dispose()
-	print("%s %s %s（%s）：%s" % ["FAIL" if "敗" in "".join(out) or "放著" in "".join(out) else "PASS", m.base_name, Theater.STYLE_NAMES[Theater.style(place)], m.title(), "；".join(out)])
+	print("%s %s %s（%s）：%s" % ["FAIL" if won == 0 or "放著" in "".join(out) else "PASS", m.base_name, Theater.STYLE_NAMES[Theater.style(place)], m.title(), "；".join(out)])

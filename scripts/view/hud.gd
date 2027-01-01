@@ -472,7 +472,7 @@ func _draw_markers() -> void:
 		if not view.cam.is_position_behind(b.pos):
 			var p := view.cam.unproject_position(b.pos)
 			if screen.has_point(p):
-				_text(p + Vector2(-60, -24), "轟炸機 %d%%" % ceili(b.hp / 1.8), 17, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 120)
+				_text(p + Vector2(-60, -24), "轟炸機 %d%%" % ceili(b.hp / 2.6), 17, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 120)
 	for f: Fighter in sim.salvo_marks:    # 飛彈齊射鎖定的敵機
 		if f.flying() and not view.cam.is_position_behind(f.pos):
 			var p := view.cam.unproject_position(view.pose(f, alpha))

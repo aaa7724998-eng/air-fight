@@ -104,6 +104,19 @@ const SITES := {"FORTRESS": Vector2(900, 3900), "RAILAA": Vector2(3700, 2000), "
 	"JAMMER": Vector2(4400, -1100), "COMMAND": Vector2(-2300, -3600), "EYE": Vector2(0, -7500), "CRUISER": Vector2(-2600, 2600)}
 
 
+## 正南方的海岸線離戰場中心多遠
+static func _shore() -> float:
+	var z := 600.0
+	while z < 9000.0:
+		var wet := true
+		for x: float in [-700.0, -350.0, 0.0, 350.0, 700.0]:
+			wet = wet and Terrain.height(Terrain.BASE + Vector3(x, 0, z + 250.0)) < 2.0
+		if wet:
+			return z
+		z += 100.0
+	return 600.0
+
+
 static func _dry(at: Vector2) -> bool:
 	var h := Terrain.height(Terrain.BASE + Vector3(at.x, 0, at.y))
 	return h > 8.0 and absf(Terrain.height(Terrain.BASE + Vector3(at.x + 90.0, 0, at.y)) - h) < 45.0 and absf(Terrain.height(Terrain.BASE + Vector3(at.x, 0, at.y + 90.0)) - h) < 45.0
@@ -235,10 +248,11 @@ static func layout(m: Mission) -> Array:
 			for i in 3:
 				add.call("TANK", -300.0 + i * 300.0, 600.0)
 		Kind.LANDING:
+			var shore := _shore()            # 島大小不同，從真正的海岸線外開始搶灘
 			for i in 13 - mini(m.fleet, 3):       # 近海的我方艦隊先擋掉幾艘
-				add.call("LANDER", (i % 4 - 1.5) * 260.0, 4300.0 + (i / 4) * 420.0, true, 1, Vector2((i % 4 - 1.5) * 200.0, 600.0))
-			add.call("DESTROYER", -700.0, 4900.0)
-			add.call("BATTLESHIP", 500.0, 5400.0)
+				add.call("LANDER", (i % 4 - 1.5) * 260.0, shore + 3700.0 + (i / 4) * 420.0, true, 1, Vector2((i % 4 - 1.5) * 200.0, shore))
+			add.call("DESTROYER", -700.0, shore + 4300.0)
+			add.call("BATTLESHIP", 500.0, shore + 4800.0)
 		Kind.ARMOR:
 			for i in 9:
 				add.call("TANK", (i % 3 - 1) * 160.0, 2700.0 + (i / 3) * 260.0, true, 1, Vector2((i % 3 - 1) * 160.0, 0.0))

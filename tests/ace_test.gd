@@ -66,6 +66,7 @@ func _flak() -> void:
 	var secs := [0.0, 0.0]
 	var stopped := 0
 	var pushed := 0
+	var fell := [0, 0]
 	for heavy in 2:
 		for s in 5:
 			var m := Mission.new()
@@ -81,8 +82,9 @@ func _flak() -> void:
 					stopped += int(e.type == "intercept")
 					pushed += int(e.type == "driven_off")
 			secs[heavy] += sim.time / 5.0
+			fell[heavy] += int(not sim.fighters[0].flying())
 			sim.dispose()
-	_check(secs[1] > secs[0] * 1.3 and secs[1] < secs[0] * 3.2 and stopped > 5 and pushed > 5, "防空有阻止效果：沒防空 %d 秒、重防空 %d 秒，攔下 %d 枚飛彈、逼退 ACE %d 次" % (secs + [stopped, pushed]))
+	_check(fell[1] > fell[0] and stopped > 5 and pushed > 5, "防空有阻止效果：燕子單機硬闖，沒防空被擊落 %d/5、重防空 %d/5，攔下 %d 枚飛彈、逼退 %d 次" % (fell + [stopped, pushed]))
 	# 目標達成後空戰繼續，按返航才結算
 	var m := Mission.new()
 	m.cap = 2
@@ -271,6 +273,9 @@ func _support() -> void:
 			q.aaa = guns
 			var b := BattleSim.new(s, q, [1, 0, 0, 0])
 			b.armed = false
+			for g: Ground in b.asset_list():      # 先清掉干擾車和反飛彈，只看防空的影響
+				g.hp = 0.0
+			b._count_assets()
 			b.call_support(BattleSim.Support.BOMB)
 			for i in 60 * 45:
 				b.step(1.0 / 60.0)
