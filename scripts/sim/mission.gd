@@ -218,8 +218,8 @@ static func _logit(w: Array, x: Array[float]) -> float:
 
 
 ## 防衛戰只看軍力比
-const HOLD := [0.21, 5.82]
-const HOLD_LOSS := [0.27, -4.88]
+const HOLD := [0.13, 5.49]
+const HOLD_LOSS := [-1.08, -1.23]
 const FIT := [-1.84, 3.19, -0.27, 1.35, 0.83, -1.0]
 const LOSS := [-0.34, -1.54, -0.05, 0.15, 0.33, 0.1]
 
