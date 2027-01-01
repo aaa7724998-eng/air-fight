@@ -1,28 +1,25 @@
 class_name CopilotHud
 extends Hud
-## 後座武器官的介面。三件事永遠看得到，而且只有這三件：
-##   上方：總部現在要我們做什麼（第幾項、做什麼、還有多遠）
-##   右手：三種武器和發射；左手：對燕子喊話和熱焰彈
-##   中央：目前武器的準星
-## 拖曳畫面任何地方 = 移動準星。支援多點觸控；沒有觸控時用滑鼠。
+## 後座武器官的頭盔顯示器。
+##   視野裡：飛行資料（俯仰梯、速度、高度、航向）、盯住的目標與目前武器的提前量
+##   右側：武器選單，點哪一列就換哪一種，準星和數據跟著整組換掉；下面是發射
+##   左側：盯住（換下一個目標）、熱焰彈、燕子的信任
+## 拖曳畫面 = 轉頭，放手回正。直接點畫面上的敵機也能盯住它。支援多點觸控；沒有觸控時用滑鼠。
 
-const PAD_R := 98.0
-const TELLS := ["attack", "right", "steady", "left"]
-const TELL_NAMES := ["去打它", "右閃", "穩住", "左閃"]
-const ARM_HELP := ["按住發射　打追兵和飛彈", "準星掃過敵機就會鎖住，按發射全部射出", "把準星放在目標上發射，命中前別移開"]
+const LOCK_R := 72.0
+const ROWS := [SeatOps.Arm.GUN, SeatOps.Arm.SWARM, SeatOps.Arm.LANCE, SeatOps.Arm.LASER]
+const HUDC := Color(0.5, 1.0, 0.6, 0.92)
 
-var _pad := Vector2.ZERO
+var _lock := Vector2.ZERO
+var _free_btn := Vector2.ZERO
+var _fist := Vector2.ZERO
 var _fire := Vector2.ZERO
 var _flare := Vector2.ZERO
-var _tabs: Array[Vector2] = []
-var _flip := Vector2.ZERO
-var _rage := Rect2()
-var _fingers := {}            ## 手指編號 -> {"what", "from"}
-var _pad_hit := -1            ## 剛喊的方向，閃一下
-var _pad_t := 0.0
+var _tabs: Array[Rect2] = []
+var _cam := Rect2()
+var _fingers := {}            ## 手指編號 -> {"what", "from", "moved", "t"}
 var _fire_t := 0.0
 var _hit_t := 0.0
-var _pick_t := 0.0            ## 剛自己選了武器，幾秒內不搶鏡頭
 var _kill := ""               ## 剛剛打掉的東西
 var _kill_t := 0.0
 var _card := {}               ## 總部剛下的命令，放大顯示幾秒
@@ -31,6 +28,10 @@ var _done_t := 0.0
 var _gest := ""               ## 燕子手勢的字幕
 var _gest_t := 0.0
 var _gest_c := Color.WHITE
+var _phase := ""              ## 全攻擊目前在做什麼
+var _phase_t := 0.0
+var _zap := 0.0             ## 處理掉威脅時整個畫面閃一下
+var _swipe := Vector2.ZERO
 var teach := false            ## 頭幾場：第一次遇到狀況時教一次怎麼做
 var _tip := ""
 var _tip_t := 0.0
@@ -42,7 +43,7 @@ func setup(battle: BattleSim, v: BattleView) -> void:
 	view.rig.back_seat = true
 	view.rig.follow = sim.seat
 	view.rig.subject = sim.seat
-	view.rig.look_to(sim.seat.fwd())
+	view.rig.look_ahead()
 
 
 func handle(e: Dictionary) -> void:
@@ -58,9 +59,7 @@ func handle(e: Dictionary) -> void:
 			_card_t = 5.5
 			view.rig.slow_t = 1.2
 			if sim.seat.flying() and sim.incoming(sim.seat) == null and _free():      # 轉頭看新目標在哪個方向
-				if sim.crew.arm == SeatOps.Arm.GUN or e.kind == "air":
-					sim.crew.choose(SeatOps.Arm.SWARM)
-				view.rig.look_to(sim.seat.pos.direction_to(e.pos))
+				view.rig.look_to(sim.seat.pos.direction_to(e.pos), 1.6)
 		"op_done":
 			_done_t = 3.5
 			_card = e
@@ -74,13 +73,39 @@ func handle(e: Dictionary) -> void:
 		"gesture": _on_gesture(e)
 		"gun_hot": show_toast("尾砲過熱，先換別的武器")
 		"last_stand": show_banner("燕子硬把飛機拉回來了！只有這一次！", FOE)
-		"unleash": show_banner("武器全開！", ALLY)
+		"unleash":
+			show_banner("碰拳！燕子把背後交給你了", ALLY)
+		"rush":
+			_phase = ["", "全攻擊　奪取空優", "俯衝　軌道砲", "拉起！地面交給你鎖定"][e.phase]
+			_phase_t = 2.2
+		"rush_end":
+			_phase_t = 0.0
+			show_banner("漏掉太多，燕子收手了" if e.broken else "燕子回到正常飛行", FOE if e.broken else ALLY)
+		"qte":
+			_swipe = Vector2.ZERO
+		"qte_ok":
+			_zap = 0.5
+		"qte_miss":
+			show_toast("中彈！再漏一次燕子就會收手" if e.left > 0 else "中彈！")
+		"superior":
+			show_banner("取得空優！可以對地攻擊了", ALLY)
+		"guards": show_toast("守備機升空！先搶下這片天空")
+		"team_kill":
+			_kill = "%s（聯手）" % e.name
+			_kill_t = 1.8
+		"linked":
+			_gest = "燕子看到你盯著的目標，轉過去了"
+			_gest_c = ALLY
+			_gest_t = 1.6
+		"special":
+			if e.who.team == 1:
+				show_toast("%s 發射%s！" % [e.who.callsign, Missile.KIND_NAMES[e.kind]])
 		"hunters": show_toast("截擊機從後面上來了！")
 
 
 ## 玩家手上沒在忙，才可以幫他轉鏡頭
 func _free() -> bool:
-	return _fingers.is_empty() and view.rig._idle_t > 1.6 and _pick_t <= 0.0 and sim.guiding() == null and not sim.crew.trigger
+	return _fingers.is_empty() and view.rig._idle_t > 1.2 and sim.guiding() == null and not sim.crew.trigger and sim.crew.focus == null and sim.rush == BattleSim.Rush.NONE
 
 
 func _on_gesture(e: Dictionary) -> void:
@@ -89,17 +114,16 @@ func _on_gesture(e: Dictionary) -> void:
 	match e.kind:
 		"rear":
 			_gest = "燕子用拇指比了比後面：顧好後方"
-			if _free():
-				sim.crew.choose(SeatOps.Arm.GUN)
+			if _free() and e.has("at"):
 				view.rig.look_to(sim.seat.pos.direction_to(e.at))
 		"point":
 			_gest = "燕子伸手指了一個目標：打那個"
-			if _free():
+			if _free() and e.has("at"):
 				view.rig.look_to(sim.seat.pos.direction_to(e.at))
 		"flare": _gest = "燕子張開手掌：快放熱焰彈！"
 		"fist":
-			_gest = "燕子把拳頭伸到後面，跟你碰了一下"
-			_gest_t = 2.4
+			_gest = "燕子把拳頭伸到後面，等你碰拳"
+			_gest_t = 2.0
 		"nod":
 			_gest = "燕子點頭"
 			_gest_t = 1.2
@@ -108,23 +132,11 @@ func _on_gesture(e: Dictionary) -> void:
 			_gest_t = 1.2
 
 
-## 打掉一個之後，準星自動帶到下一個（手指正在拖的時候不搶）
-func _advance() -> void:
-	# 飛機自己做大動作把尾砲帶出射界時，幫玩家轉回後方
-	if sim.crew.arm == SeatOps.Arm.GUN and not sim.crew.in_arc() and view.rig._idle_t > 0.5 and view.rig._glide_t <= 0.0:
-		view.rig.look_to(-sim.seat.fwd())
-		return
-	if sim.crew.arm != SeatOps.Arm.LASER or sim.crew.spot or sim.guiding() or view.rig._idle_t < 0.7 or view.rig._glide_t > 0.0:
-		return
-	var t := _target()
-	if t and t.pos.distance_to(sim.seat.pos) < SeatOps.LASER_RANGE and sim.crew.aim.angle_to(t.pos - sim.crew.eye) > 0.03:
-		view.rig.look_to(t.pos - sim.crew.eye)
-
-
 func tick(real: float, a: float) -> void:
-	_advance()
-	_pad_t -= real
-	_pick_t -= real
+	_phase_t -= real
+	_zap -= real
+	for id: int in _fingers:
+		_fingers[id].t += real
 	_fire_t -= real
 	_kill_t -= real
 	_card_t -= real
@@ -141,13 +153,16 @@ func _layout() -> void:
 	super()
 	var m := safe_margins(self)
 	_rows.clear()                 # 副駕不下令，沒有編隊列
-	_pad = Vector2(m.x + PAD_R + 6.0, size.y - PAD_R - 18.0)
-	_flare = Vector2(m.x + PAD_R * 2.0 + 72.0, size.y - 74.0)
+	_lock = Vector2(m.x + LOCK_R + 14.0, size.y - LOCK_R - 22.0)
+	_flare = Vector2(m.x + LOCK_R * 2.0 + 84.0, size.y - 74.0)
+	_free_btn = Vector2(m.x + LOCK_R * 2.0 + 44.0, size.y - 178.0)
+	_fist = Vector2(m.x + 62.0, size.y - LOCK_R * 2.0 - 96.0)
 	_fire = Vector2(size.x - m.y - 104.0, size.y - 110.0)
-	_tabs = [Vector2(size.x - m.y - 262.0, size.y - 64.0), Vector2(size.x - m.y - 246.0, size.y - 184.0), Vector2(size.x - m.y - 138.0, size.y - 270.0)]
-	_flip = Vector2(size.x - m.y - 44.0, size.y - 318.0)
+	_tabs.clear()
+	for i in 4:
+		_tabs.append(Rect2(size.x - m.y - 232.0, size.y - 440.0 + i * 56.0, 220, 50))
+	_cam = Rect2(size.x - m.y - 190.0, 14, 92, 64)
 	_radar = Vector2(m.x + RADAR_R - 10.0, RADAR_R + 8.0)
-	_rage = Rect2(size.x * 0.5 - 150.0, size.y - 196.0, 300, 62)
 
 
 # ---------------------------------------------------------------- 教學
@@ -165,23 +180,21 @@ func _teach() -> void:
 		view.rig.slow_t = slow
 		return true
 	var c := sim.crew
-	if say_.call("role", "燕子負責飛，也會自己開火。你有另一套武器，照上面的命令打"):
+	if say_.call("role", "燕子負責飛，也會自己開火。你是他的後座，先照上面的命令搶下空優"):
 		return
-	if say_.call("look", "拖曳畫面移動準星。右邊三個圓是武器，亮起來的是現在最適合的"):
+	if say_.call("lock", "按左下「盯住」，頭就會跟著那架敵機轉。再按換下一架，也可以直接點畫面上的敵機"):
 		return
-	if c.arm == SeatOps.Arm.SWARM and not c.locks.is_empty() and say_.call("swarm", "蜂群：準星掃過的敵機會被框住。框越多越好，再按一次「發射」全部射出，後方的也打得到"):
+	if c.focus is Fighter and say_.call("lead", "綠圈是提前量，按你手上的武器計算。盯久一點，燕子也會去打同一架"):
 		return
-	if c.hint == SeatOps.Arm.GUN and say_.call("gun", "後面有人！按「尾砲」轉身，按住「發射」。飛來的飛彈也打得掉", 2.5):
+	if c.arm == SeatOps.Arm.SWARM and not c.locks.is_empty() and say_.call("swarm", "蜂群：看過去的敵機會被框住，按一次「發射」全部射出，後方的也打得到"):
 		return
-	if c.hint == SeatOps.Arm.LASER and say_.call("laser", "到據點了。按「導引彈」，準星放在紅框上發射。先清掉周圍防空，中間的主體才打得動"):
+	if c.hint == SeatOps.Arm.GUN and say_.call("gun", "後面有人！右邊選單點「尾砲」，按住「發射」。飛來的飛彈也打得掉", 2.0):
 		return
-	if c.arm == SeatOps.Arm.LASER and sim.guiding() and say_.call("hold", "命中前準星別移開，壓得越穩越痛。飛彈會自己補充，不用省"):
+	if c.can_ground() and say_.call("laser", "空優到手。點「導引彈」，準星壓住紅框發射。先清掉周圍防空，中間的主體才打得動"):
 		return
-	if sim.seat.in_danger() and _taught.has("gun") and say_.call("tell", "左下是對燕子喊話：喊左閃、右閃，他會照做；「穩住」讓他平飛給你瞄準"):
+	if not c.gesture.is_empty() and say_.call("gest", "燕子不說話，但會比手勢。照他比的做，他會更信任你"):
 		return
-	if not c.gesture.is_empty() and say_.call("gest", "燕子不說話，但會比手勢。照他比的做，默契會增加"):
-		return
-	if sim.sync >= 100.0 and say_.call("rage", "默契滿了！按「燕子，交給你了」，幾秒內武器無限"):
+	if sim.sync >= 100.0 and say_.call("rage", "信任滿了！點左邊的拳頭跟他碰拳：他只管進攻，威脅全部由你處理"):
 		return
 
 
@@ -221,75 +234,99 @@ func _down(id: int, p: Vector2) -> void:
 		return
 	if not sim.seat.flying():
 		return
-	var what := "look"
-	if sim.sync >= 100.0 and sim.rage_t <= 0.0 and _rage.grow(8).has_point(p):
-		sim.unleash()
+	if not sim.qte.is_empty():         # 慢動作：點威脅，或往箭頭方向滑
+		if sim.qte.kind == "tap":
+			sim.answer("tap")
+		_fingers[id] = {"what": "qte", "from": p, "moved": 0.0, "t": 0.0}
+		_swipe = Vector2.ZERO
 		return
-	for i in 3:
-		if p.distance_to(_tabs[i]) < 60.0:
-			_pick_arm(i)
+	var what := "look"
+	if _cam.grow(6).has_point(p):
+		view.rig.third = not view.rig.third
+		view.rig._hero_t = 0.0
+		return
+	if sim.sync >= 100.0 and sim.rush == BattleSim.Rush.NONE and p.distance_to(_fist) < 62.0:
+		if sim.unleash():
+			view.rig.look_to(sim.seat.fwd(), 0.9)
+		return
+	for i in 4:
+		if _tabs[i].grow(3).has_point(p):
+			_pick_arm(ROWS[i])
 			what = "tab"
 	if what != "tab":
 		if p.distance_to(_fire) < 104.0:
 			what = "fire"
 			_shoot()
-		elif p.distance_to(_flip) < 44.0:
-			what = "flip"
-			view.rig.turn_around()
-			if sim.crew.arm == SeatOps.Arm.GUN and view.rig.seat_rear():      # 尾砲打不到前面，順手換成蜂群
-				sim.crew.choose(SeatOps.Arm.SWARM)
 		elif p.distance_to(_flare) < 60.0:
 			what = "flare"
 			if not sim.crew.flare():
 				show_toast("熱焰彈補充中")
-		elif p.distance_to(_pad) < PAD_R + 20.0:
-			what = "pad"
-			var d := p - _pad
-			_pad_hit = (1 if d.x > 0.0 else 3) if absf(d.x) > absf(d.y) else (2 if d.y > 0.0 else 0)
-			_pad_t = 0.5
-			sim.crew.tell(TELLS[_pad_hit])
-	_fingers[id] = {"what": what, "from": p}
+		elif p.distance_to(_lock) < LOCK_R + 10.0:
+			what = "lock"
+			view.rig._off = Vector2.ZERO
+			if not sim.crew.next_focus():
+				show_toast("附近沒有目標")
+		elif p.distance_to(_free_btn) < 46.0 and sim.crew.focus:
+			what = "free"
+			sim.crew.watch(null)
+			sim.seat.wish = null
+			view.rig.look_ahead()
+	_fingers[id] = {"what": what, "from": p, "moved": 0.0, "t": 0.0}
 
 
-## 拖曳：準星。按著發射的那根手指也能拖，單手就能邊射邊瞄
+## 拖曳：轉頭。按著發射的那根手指也能拖，單手就能邊射邊瞄
 func _move(id: int, rel: Vector2) -> void:
-	if _fingers.has(id) and _fingers[id].what in ["look", "fire"]:
+	if not _fingers.has(id):
+		return
+	var f: Dictionary = _fingers[id]
+	f.moved += rel.length()
+	if f.what == "qte":
+		_swipe += rel
+		if _swipe.length() > 55.0:
+			if sim.answer("swipe", _swipe):
+				_swipe = Vector2.ZERO
+			elif _swipe.length() > 140.0:
+				_swipe = Vector2.ZERO
+	elif f.what in ["look", "fire"] and f.moved > 10.0:
 		view.rig.aim_drag(rel)
 
 
 func _up(id: int) -> void:
 	if not _fingers.has(id):
 		return
-	if _fingers[id].what == "fire":
+	var f: Dictionary = _fingers[id]
+	if f.what == "fire":
 		sim.crew.trigger = false
+	elif f.what == "look" and f.moved < 14.0 and f.t < 0.35:
+		_touch_target(f.from)
 	_fingers.erase(id)
 
 
-## 換武器時鏡頭自動轉到該看的地方，不用自己找
+## 點畫面上的敵機就盯住它
+func _touch_target(p: Vector2) -> void:
+	var best := 78.0
+	var who: Object
+	for o: Object in sim.crew.marks():
+		var w := _where(view.pose(o, alpha) if o is Fighter else o.pos)
+		if not w[1] and p.distance_to(w[0]) < best:
+			best = p.distance_to(w[0])
+			who = o
+	if who:
+		view.rig._off = Vector2.ZERO
+		sim.crew.watch(who)
+
+
 func _pick_arm(i: int) -> void:
-	var c := sim.crew
-	c.choose(i as SeatOps.Arm)
-	_pick_t = 4.0
-	var to := Vector3.ZERO
-	match i:
-		SeatOps.Arm.GUN:
-			to = -sim.seat.fwd() + Vector3.UP * 0.05
-			var best := 2600.0
-			for f in sim.fighters:
-				if f.team == 1 and f.flying() and f.pos.distance_to(sim.seat.pos) < best and (-sim.seat.fwd()).angle_to(f.pos - sim.seat.pos) < 1.0:
-					best = f.pos.distance_to(sim.seat.pos)
-					to = f.pos - sim.seat.pos
-		SeatOps.Arm.SWARM:
-			to = sim.seat.fwd()
-			var best := SeatOps.SWARM_RANGE
-			for f in sim.fighters:
-				if f.team == 1 and f.flying() and f.pos.distance_to(sim.seat.pos) < best:
-					best = f.pos.distance_to(sim.seat.pos)
-					to = f.pos - sim.seat.pos
-		SeatOps.Arm.LASER:
-			var t := _target()
-			to = (t.pos if t else (sim.op.stage().pos if sim.op and not sim.op.stage().is_empty() else Terrain.BASE)) - sim.seat.pos
-	view.rig.look_to(to)
+	if i == SeatOps.Arm.LASER and not sim.crew.can_ground():
+		show_toast("還沒拿到空優，燕子沒辦法讓你對地" if sim.op and sim.op.ground_stage() else "現在沒有地面目標")
+		return
+	sim.crew.choose(i as SeatOps.Arm)
+	view.rig._off = Vector2.ZERO
+	view.rig._glance_t = 0.0
+	if sim.crew.focus == null and i != SeatOps.Arm.GUN:      # 直接幫你盯好最值得打的
+		sim.crew.next_focus()
+	elif i == SeatOps.Arm.GUN and sim.crew.focus and not sim.crew.in_arc():      # 尾砲打不到前面的，改看後面
+		sim.crew.watch(sim.seat.threat)
 
 
 ## 這一項命令現在該打的東西
@@ -304,7 +341,7 @@ func _shoot() -> void:
 	if st == "ok":
 		_fire_t = 0.25
 	elif st != "":
-		show_toast({"hot": "尾砲過熱", "arc": "尾砲打不到前面，按「回頭」", "no_lock": "先用準星掃過敵機", "no_spot": "準星要對著地面目標", "masked": "被山擋住了，等燕子繞過去", "empty": "導引彈補充中"}[st])
+		show_toast({"hot": "尾砲過熱", "arc": "尾砲打不到前面", "no_focus": "先按「盯住」選一架敵機", "locking": "還在鎖定", "empty_lance": "長槍補充中", "no_lock": "先用準星掃過敵機", "no_spot": "準星要對著地面目標", "masked": "被山擋住了，等燕子繞過去", "empty": "導引彈補充中"}[st])
 
 
 # ---------------------------------------------------------------- 畫面
@@ -316,6 +353,8 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.05, 0.1, 0.45))
 		_draw_map()
 	else:
+		if sim.qte.is_empty() and not view.rig.busy() and view.rig.shot != CameraRig.Shot.POD:
+			_draw_helmet()
 		_draw_targets()
 		_draw_sight()
 		_draw_radar()
@@ -326,8 +365,11 @@ func _draw() -> void:
 	for i in 2:
 		draw_rect(Rect2(_pause.position + Vector2(25 + i * 14, 19), Vector2(8, 26)), Color.WHITE)
 	if sim.seat.flying():
-		_draw_controls()
-		_draw_gesture()
+		if sim.qte.is_empty():
+			_draw_controls()
+			_draw_gesture()
+		else:
+			_draw_qte()
 	if _banner_t > 0.0:
 		_text(Vector2(size.x * 0.5 - 400, 196), _banner, 30, Color(_banner_c, minf(1.0, _banner_t)), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	elif _toast_t > 0.0:
@@ -393,7 +435,9 @@ func _draw_orders() -> void:
 	var far: float = Vector2(s.pos.x - sim.seat.pos.x, s.pos.z - sim.seat.pos.z).length() / 1000.0
 	var left := sim.op.targets().size()
 	var more := ""
-	if s.kind == "site" and left > 1:
+	if sim.op.ground_stage() and not sim.op.superior and not s.done:
+		more = "　先搶空優，剩 %d 架" % sim.op.rivals().size() if sim.op.holding else "　前往目標"
+	elif s.kind == "site" and left > 1:
 		more = "　先清周圍防空，剩 %d" % (left - 1)
 	elif s.kind in ["main", "line"]:
 		more = "　剩 %d" % left
@@ -411,7 +455,7 @@ func _draw_orders() -> void:
 
 ## 只標真正要打的：這一項命令的目標、鎖住的、燕子指的
 func _draw_targets() -> void:
-	if view.rig._dive > 0.3 and view.rig.in_cockpit():      # 正低頭看螢幕
+	if view.rig.busy() or not sim.qte.is_empty():
 		return
 	var op := sim.op
 	var laser := sim.crew.arm == SeatOps.Arm.LASER
@@ -478,12 +522,16 @@ func _draw_sight() -> void:
 		return
 	var c := sim.crew
 	var mid := size * 0.5
+	if c.climbing:
+		_draw_climb(c, mid)
+		return
+	_draw_focus(c)
 	match c.arm:
 		SeatOps.Arm.GUN:
 			var on := c.gun_mark() != null
-			var col := FOE if on else ALLY
+			var col := FOE if on else HUDC
 			if not c.in_arc():
-				_text(mid + Vector2(-300, 70), "尾砲打不到這裡，按「回頭」", 24, FOE, HORIZONTAL_ALIGNMENT_CENTER, 600)
+				_text(mid + Vector2(-300, 70), "尾砲打不到前方", 22, FOE, HORIZONTAL_ALIGNMENT_CENTER, 600)
 				col = Color(1, 1, 1, 0.35)
 			draw_circle(mid, 3.0, col)
 			draw_arc(mid, 30.0, 0, TAU, 32, col, 3.0)
@@ -492,25 +540,34 @@ func _draw_sight() -> void:
 				draw_line(mid + d * 38.0, mid + d * 58.0, col, 3.0)
 			if c.heat > 0.05:
 				draw_arc(mid, 46.0, PI * 0.5, PI * 0.5 + TAU * c.heat, 48, FOE if c.heat > 0.7 or c.jammed else Color(1, 1, 1, 0.7), 5.0)
-			var mark := c.gun_mark()
-			if mark is Fighter:
-				var at := view.cam.global_position + c.lead(mark).normalized() * 600.0
-				if not view.cam.is_position_behind(at):
-					draw_arc(view.cam.unproject_position(at), 9.0, 0, TAU, 16, FOE, 2.5)
 		SeatOps.Arm.SWARM:
 			var rad := size.y * 0.5 * tan(SeatOps.SWARM_CONE) / tan(deg_to_rad(view.cam.fov * 0.5))
-			draw_arc(mid, rad, 0, TAU, 64, Color(ALLY, 0.55), 2.5)
+			draw_arc(mid, rad, 0, TAU, 64, Color(HUDC, 0.5), 2.5)
 			var slots := int(c.swarm_max())
 			for i in slots:               # 圈上的刻度 = 有幾發，紅色 = 已鎖定幾個
 				var d := Vector2.from_angle(-PI * 0.5 + TAU * i / slots)
-				var col := FOE if i < c.locks.size() else (ALLY if i < int(c.swarm) else Color(1, 1, 1, 0.22))
+				var col := FOE if i < c.locks.size() else (HUDC if i < int(c.swarm) else Color(1, 1, 1, 0.22))
 				draw_line(mid + d * (rad + 6.0), mid + d * (rad + 22.0), col, 6.0)
 			var seen := {}
 			for l: Dictionary in c.locks:
 				var w := _where(view.pose(l.who, alpha) if l.who is Fighter else l.who.pos)
 				var k: int = seen.get(l.who, 0)
 				seen[l.who] = k + 1
-				draw_rect(Rect2(w[0] - Vector2.ONE * (18.0 + k * 7.0), Vector2.ONE * (36.0 + k * 14.0)), FOE, false, 3.0)
+				draw_rect(Rect2(w[0] - Vector2.ONE * (24.0 + k * 7.0), Vector2.ONE * (48.0 + k * 14.0)), FOE, false, 3.0)
+		SeatOps.Arm.LANCE:                # 長槍：大菱形，四角往中間收，收攏就是鎖定
+			var k := c.lance_t / SeatOps.LANCE_LOCK
+			var col := FOE if k >= 1.0 else HUDC
+			var w: Array = _where(view.pose(c.focus, alpha) if c.focus is Fighter else c.focus.pos) if c.focus else [mid, false]
+			var at: Vector2 = w[0] if not w[1] else mid
+			var gap := lerpf(120.0, 34.0, k)
+			for i in 4:
+				var d := Vector2.from_angle(i * PI * 0.5)
+				var n := d.orthogonal()
+				draw_polyline([at + d * gap + n * 16.0, at + d * (gap + 16.0), at + d * gap - n * 16.0], col, 3.5)
+			if k >= 1.0:
+				_text(at + Vector2(-100, -72), "鎖定", 24, FOE, HORIZONTAL_ALIGNMENT_CENTER, 200)
+			elif c.focus == null:
+				_text(mid + Vector2(-300, 84), "按「盯住」選一架敵機", 22, HUDC, HORIZONTAL_ALIGNMENT_CENTER, 600)
 		SeatOps.Arm.LASER:
 			var on := c.spot != null
 			var col := FOE if on else Color(1, 1, 1, 0.8)
@@ -525,7 +582,7 @@ func _draw_sight() -> void:
 				var t := m.pos.distance_to(m.ground.pos) / maxf(m.speed, 1.0)
 				draw_arc(mid, 62.0, -PI * 0.5, -PI * 0.5 + TAU * sim._laser(m), 48, ALLY, 8.0)
 				_text(mid + Vector2(-200, -84), "%.1f 秒後命中　%s" % [t, "壓住！" if c.spot == m.ground else "準星拉回目標！"], 24, ALLY if c.spot == m.ground else FOE, HORIZONTAL_ALIGNMENT_CENTER, 400)
-	if c.masked and (c.locks.is_empty() if c.arm == SeatOps.Arm.SWARM else c.spot == null) and c.arm != SeatOps.Arm.GUN:
+	if c.masked and (c.locks.is_empty() if c.arm == SeatOps.Arm.SWARM else c.spot == null or c.arm == SeatOps.Arm.LANCE) and c.arm != SeatOps.Arm.GUN:
 		_text(mid + Vector2(-200, 112), "被地形擋住", 22, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 400)
 	if _hit_t > 0.0:                  # 命中：準星外跳出四條斜線
 		for k in 4:
@@ -572,44 +629,161 @@ func _disc(p: Vector2, r: float, label: String, sub: String, ready: bool, c: Col
 		_text(p + Vector2(-r, 26), sub, 19, Color(1, 1, 1, 0.9 if ready else 0.5), HORIZONTAL_ALIGNMENT_CENTER, r * 2.0)
 
 
+## 頭盔上的飛行資料：俯仰梯和機頭標記對準真實方向，速度、高度、航向固定在視野裡
+func _draw_helmet() -> void:
+	_pilot.cam = view.cam
+	var f := sim.seat
+	var nose := -view.plane_basis(f, alpha).z
+	var mid := Vector2(size.x * 0.5, size.y * 0.52)
+	_pilot._ladder(f, nose)
+	_pilot._tape(mid + Vector2(-330, 0), -1.0, f.speed * 3.6, 100.0, 0.34, f.speed < BattleSim.LOW_ENERGY)
+	_pilot._tape(mid + Vector2(330, 0), 1.0, f.pos.y, 200.0, 0.17, false)
+	var g := 1.0 + f.turn_accel.length() / maxf(f.speed, 1.0) / BattleSim.TURN_RATE * 8.0
+	_text(mid + Vector2(-420, 146), "G %.1f" % g, 20, WARN if g > 7.0 else HUDC)
+	if not view.rig._pilot_ahead():      # 沒在看正前方：標出機頭在哪個方向
+		var w := _where(view.cam.global_position + nose * 2000.0)
+		if w[1]:
+			_arrow(w[0], (w[0] - size * 0.5).normalized(), 12.0, Color(HUDC, 0.8))
+			_text(w[0] + Vector2(-50, 34 if w[0].y < size.y * 0.5 else -22), "機頭", 17, HUDC, HORIZONTAL_ALIGNMENT_CENTER, 100)
+
+
+## 盯住的目標：框、距離、接近率，加上目前武器的提前量
+func _draw_focus(c: SeatOps) -> void:
+	var o := c.focus
+	if o == null:
+		return
+	var at: Vector3 = view.pose(o, alpha) if o is Fighter else o.pos
+	var label: String = o.callsign if o is Fighter else o.name
+	_frame(at, 30.0, FOE, label, 3.5, o.hp / (o.max_hp if o is Fighter else maxf(o.full, 1.0)))
+	var w := _where(at)
+	if w[1]:
+		return
+	var d: float = o.pos.distance_to(sim.seat.pos)
+	var close: float = (sim.seat.vel() - o.vel()).dot(sim.seat.pos.direction_to(o.pos)) * 3.6
+	_text(w[0] + Vector2(40, 2), "%.1f 公里" % (d / 1000.0), 19, HUDC)
+	_text(w[0] + Vector2(40, 24), "%s %d" % ["接近" if close > 0.0 else "遠離", absi(int(close))], 17, Color(HUDC, 0.8))
+	if c.arm == SeatOps.Arm.LASER:
+		return
+	var p := view.cam.global_position + c.lead_for(o) * d      # 提前量：武器飛到時，目標會在這裡
+	if view.cam.is_position_behind(p):
+		return
+	var q := view.cam.unproject_position(p)
+	var reach: float = [SeatOps.GUN_RANGE, SeatOps.SWARM_RANGE, SeatOps.LASER_RANGE, SeatOps.LANCE_RANGE][c.arm]
+	var ok := d < reach and (c.arm != SeatOps.Arm.GUN or c.in_arc())
+	var col := FOE if ok else Color(HUDC, 0.55)
+	if q.distance_to(w[0]) > 14.0:
+		draw_line(w[0], q, Color(col, 0.5), 2.0)
+	draw_arc(q, 13.0, 0, TAU, 24, Color(0, 0.05, 0.02, 0.6), 6.0)
+	draw_arc(q, 13.0, 0, TAU, 24, col, 3.0)
+	draw_circle(q, 3.0, col)
+	# 射程環：剩多少圓弧就是還差多遠進入射程
+	draw_arc(q, 20.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(d / reach, 0.0, 1.0), 32, Color(col, 0.8), 2.5)
+	_text(q + Vector2(-60, 44), "%.1f 秒" % c.flight_time(o) if ok else "射程外", 16, col, HORIZONTAL_ALIGNMENT_CENTER, 120)
+
+
+## 燕子拉起時：一次鎖住好幾個地面目標
+func _draw_climb(c: SeatOps, mid: Vector2) -> void:
+	var rad := size.y * 0.5 * tan(0.24) / tan(deg_to_rad(view.cam.fov * 0.5))
+	draw_arc(mid, rad, 0, TAU, 72, Color(HUDC, 0.55), 3.0)
+	var left := clampf(1.0 - sim.rush_t / BattleSim.CLIMB_TIME, 0.0, 1.0)
+	draw_arc(mid, rad + 14.0, -PI * 0.5, -PI * 0.5 + TAU * left, 72, FOE if left < 0.3 else ALLY, 7.0)
+	var seen := {}
+	for g: Ground in c.climb:
+		seen[g] = seen.get(g, 0) + 1
+	for g: Ground in seen:
+		var w := _where(g.pos)
+		draw_rect(Rect2(w[0] - Vector2.ONE * 24.0, Vector2.ONE * 48.0), FOE, false, 3.5)
+		_text(w[0] + Vector2(-60, -32), "%s%s" % [g.name, " ×%d" % seen[g] if seen[g] > 1 else ""], 18, FOE, HORIZONTAL_ALIGNMENT_CENTER, 120)
+	_text(mid + Vector2(-300, rad + 50.0), "鎖定 %d/%d　按發射全部投下" % [c.climb.size(), SeatOps.CLIMB_MAX], 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 600)
+
+
+## 慢動作：畫面只剩威脅和你要做的事
+func _draw_qte() -> void:
+	var q := sim.qte
+	var mid := size * 0.5
+	var left := clampf(q.t / q.full, 0.0, 1.0)
+	for i in 5:                       # 四周壓暗，視線集中到威脅
+		draw_rect(Rect2(Vector2.ZERO, size).grow(-i * 26.0), Color(0.25, 0.0, 0.0, 0.16), false, 52.0)
+	var at: Vector3 = view.missile_pos(q.who, alpha) if q.who is Missile else view.pose(q.who, alpha)
+	var w := _where(at)
+	var p: Vector2 = w[0]
+	if q.kind == "tap":
+		var big := 46.0 + 110.0 * left
+		draw_circle(p, 46.0, Color(FOE, 0.28))
+		draw_arc(p, 46.0, 0, TAU, 48, FOE, 4.0)
+		draw_arc(p, big, 0, TAU, 64, Color.WHITE, 5.0)
+		_text(Vector2(mid.x - 400, size.y * 0.24), "飛彈！點一下打掉它" if q.who is Missile else "咬在後面！連點 %d 下" % q.need, 40, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 800)
+	else:
+		draw_arc(p, 40.0, 0, TAU, 40, FOE, 4.0)
+		var d: Vector2 = q.dir
+		var go := fmod(_t * 1.6, 1.0)
+		for i in 3:
+			_arrow(mid + d * (40.0 + i * 64.0 + go * 30.0), d, 34.0, Color(ALLY, clampf(1.0 - absf(i * 0.34 - go), 0.25, 1.0)))
+		_text(Vector2(mid.x - 400, size.y * 0.24), "飛彈！往%s滑，放熱焰彈" % {Vector2.LEFT: "左", Vector2.RIGHT: "右", Vector2.DOWN: "下"}[d], 40, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, 800)
+	var bar := Rect2(mid.x - 180, size.y * 0.24 + 18.0, 360, 9)
+	draw_rect(bar, Color(0, 0, 0, 0.6))
+	draw_rect(Rect2(bar.position, Vector2(360.0 * left, 9)), FOE if left < 0.35 else Color.WHITE)
+
+
 func _draw_controls() -> void:
 	var c := sim.crew
-	# 左手：對燕子喊話
-	draw_circle(_pad, PAD_R, Color(0.02, 0.1, 0.18, 0.45))
-	draw_arc(_pad, PAD_R, 0, TAU, 56, Color(ALLY, 0.7), 2.5)
-	_text(_pad + Vector2(-60, 8), "燕子", 22, Color(ALLY, 0.9), HORIZONTAL_ALIGNMENT_CENTER, 120)
-	var soon := false
-	for m in sim.missiles:
-		soon = soon or m.target == sim.seat and sim._time_to_hit(m) < 2.0
-	for i in 4:
-		var d: Vector2 = [Vector2.UP, Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT][i]
-		var hot := _pad_t > 0.0 and _pad_hit == i or soon and i % 2 == 1 and fmod(_t, 0.3) < 0.18
-		var q := _pad + d * (60.0 if i % 2 == 0 else 62.0)
-		_arrow(q + d * 24.0, d, 13.0, Color.WHITE if hot else Color(ALLY, 0.85))
-		_text(q + Vector2(-50, 7), TELL_NAMES[i], 20, Color.WHITE if hot else Color(1, 1, 1, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 100)
+	var rushing := sim.rush != BattleSim.Rush.NONE
+	if _zap > 0.0:
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.6, 0.85, 1.0, _zap * 0.5))
+	# 左手：盯住、熱焰彈、信任
+	_disc(_lock, LOCK_R, "盯住", "換下一個" if c.focus else "選目標", true, FOE if c.focus else ALLY)
+	if c.focus:
+		_disc(_free_btn, 38.0, "放開", "", true, Color.WHITE)
 	_disc(_flare, 52.0, "熱焰彈", str(int(c.flares)), c.flares >= 1.0, FOE if c.gesture.get("kind", "") == "flare" and fmod(_t, 0.4) < 0.25 else ALLY)
-	# 右手：武器
-	for i in 3:
-		var now: bool = c.arm == i
-		var flash := c.hint == i and fmod(_t, 0.7) < 0.42
-		var left: float = [1.0 - c.heat, c.swarm / c.swarm_max(), c.bombs / c.bomb_max()][i]
-		var sub: String = ["過熱" if c.jammed else "", str(int(c.swarm)), str(int(c.bombs))][i]
+	var full := sim.sync >= 100.0 and not rushing
+	if full:
+		draw_circle(_fist, 52.0 + 5.0 * sin(_t * 6.0), Color(ALLY, 0.35))
+	draw_circle(_fist, 44.0, Color(0.02, 0.1, 0.18, 0.5))
+	draw_arc(_fist, 44.0, -PI * 0.5, -PI * 0.5 + TAU * (1.0 if rushing else sim.sync / 100.0), 56, FOE if rushing else ALLY, 7.0)
+	_text(_fist + Vector2(-50, 8), "碰拳" if full else "全攻擊" if rushing else "信任", 21, Color.WHITE if full or rushing else Color(1, 1, 1, 0.75), HORIZONTAL_ALIGNMENT_CENTER, 100)
+	if rushing:
+		_text(Vector2(size.x * 0.5 - 400, 156), _phase, 34 if _phase_t > 0.0 else 24, ALLY, HORIZONTAL_ALIGNMENT_CENTER, 800)
+	# 視角切換
+	_box(_cam, PANEL, Color(1, 1, 1, 0.3))
+	_text(_cam.position + Vector2(0, 40), "座艙" if view.rig.third else "機外", 23, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, _cam.size.x)
+	# 右側武器選單：頭盔顯示器的一部分，只有線條和字
+	for i in 4:
+		var k: int = ROWS[i]
+		var now: bool = c.arm == k and not c.climbing
+		var off := k == SeatOps.Arm.LASER and not c.can_ground()
+		var flash := c.hint == k and fmod(_t, 0.7) < 0.42
+		var col := FOE if flash else Color(HUDC, 0.28) if off else Color.WHITE if now else HUDC
+		var q := _tabs[i]
+		draw_rect(q, Color(0.0, 0.1, 0.05, 0.62 if now else 0.3))
 		if now:
-			draw_circle(_tabs[i], 56.0, Color(ALLY, 0.25))
-		_disc(_tabs[i], 48.0, SeatOps.ARM_NAMES[i], sub, true, FOE if flash else ALLY)
-		draw_arc(_tabs[i], 54.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(left, 0.0, 1.0), 40, FOE if flash else Color.WHITE if now else Color(ALLY, 0.8), 6.0 if now else 4.0)
-	var ready: bool = [not c.jammed and c.in_arc(), not c.locks.is_empty(), c.spot != null and c.bombs >= 1.0][c.arm]
-	_disc(_fire, 84.0 + (6.0 if _fire_t > 0.0 or c.trigger else 0.0), "發射", ["按住", "鎖定 %d" % c.locks.size(), "就緒" if ready else "對準目標"][c.arm], ready, FOE if ready else ALLY)
-	draw_arc(_fire, 97.0, -PI * 0.5, -PI * 0.5 + TAU * sim.sync / 100.0, 56, Color(ALLY, 0.95), 6.0)      # 外圈 = 和燕子的默契
-	_disc(_flip, 36.0, "回頭", "", true, ALLY)
+			draw_rect(q, col, false, 2.5)
+			draw_colored_polygon([q.position + Vector2(-16, 14), q.position + Vector2(-4, 25), q.position + Vector2(-16, 36)], col)
+		else:
+			draw_line(q.position + Vector2(0, q.size.y), q.end, Color(col, 0.4), 1.5)
+		_text(q.position + Vector2(12, 33), SeatOps.ARM_NAMES[k], 23, col)
+		if off:
+			_text(q.position + Vector2(96, 33), "需要空優", 18, col, HORIZONTAL_ALIGNMENT_RIGHT, 114)
+			continue
+		if k == SeatOps.Arm.GUN:
+			var bar := Rect2(q.position + Vector2(104, 21), Vector2(104, 9))
+			draw_rect(bar, Color(0, 0, 0, 0.5))
+			draw_rect(Rect2(bar.position, Vector2(104.0 * (1.0 - c.heat), 9)), FOE if c.jammed or c.heat > 0.7 else col)
+		else:
+			var n: float = {SeatOps.Arm.SWARM: c.swarm, SeatOps.Arm.LANCE: c.lances, SeatOps.Arm.LASER: c.bombs}[k]
+			var top: int = int({SeatOps.Arm.SWARM: c.swarm_max(), SeatOps.Arm.LANCE: c.lance_max(), SeatOps.Arm.LASER: c.bomb_max()}[k])
+			var step := minf(16.0, 104.0 / top)
+			for j in top:             # 一格一發，正在補的那一格慢慢長高
+				var fill := clampf(n - j, 0.0, 1.0)
+				var cell := Rect2(q.end.x - 12.0 - (top - j) * step, q.position.y + 15.0, step - 4.0, 20)
+				draw_rect(cell, Color(col, 0.25))
+				draw_rect(Rect2(cell.position + Vector2(0, 20.0 * (1.0 - fill)), Vector2(cell.size.x, 20.0 * fill)), Color(col, 1.0 if fill >= 1.0 else 0.5))
+	var ready: bool = not c.climb.is_empty() if c.climbing else [not c.jammed and c.in_arc(), not c.locks.is_empty(), c.spot != null and c.bombs >= 1.0, c.lance_t >= SeatOps.LANCE_LOCK and c.lances >= 1.0][c.arm]
+	var sub: String = "鎖定 %d" % c.climb.size() if c.climbing else ["按住", "鎖定 %d" % c.locks.size(), "就緒" if ready else "對準目標", "就緒" if ready else "鎖定中" if c.lance_t > 0.0 else "盯住目標"][c.arm]
+	_disc(_fire, 84.0 + (6.0 if _fire_t > 0.0 or c.trigger else 0.0), "發射", sub, ready, FOE if ready else ALLY)
 	# 座機狀況：只在受傷時出現
 	var hp := sim.seat.hp / sim.seat.max_hp
 	if hp < 0.7:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.8, 0.05, 0.0, (0.7 - hp) * 0.16 * (1.0 + 0.5 * sin(_t * 4.0))))
-	if sim.sync >= 100.0 and sim.rage_t <= 0.0:
-		draw_rect(_rage.grow(4.0 + 3.0 * sin(_t * 6.0)), Color(ALLY, 0.25))
-		_box(_rage, Color(0.03, 0.2, 0.42, 0.92), ALLY, 3.0)
-		_text(_rage.position + Vector2(0, 42), "燕子，交給你了", 30, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, _rage.size.x)
 
 
 ## 燕子的手勢與他正在等你做的事
@@ -630,6 +804,6 @@ func _draw_radio() -> void:
 		return
 	var keep := _radar                # 父類別用雷達和按鈕決定字幕範圍，這裡改成左盤到右鍵之間
 	_radar = Vector2(_flare.x - RADAR_R + 54.0, _radar.y)
-	_btns[0].position.x = _tabs[0].x - 54.0
+	_btns[0].position.x = _fire.x - 104.0
 	super()
 	_radar = keep

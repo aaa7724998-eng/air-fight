@@ -18,7 +18,6 @@ var rig: CameraRig
 
 var _planes := {}              ## Fighter -> Node3D
 var _trails := {}              ## Fighter -> Array[Ribbon]
-var _ghost: Ghost              ## 玩家座機的透視效果
 var _hulls := {}               ## 機體網格快取
 var _smoke := {}               ## Fighter -> Ribbon
 var _missiles := {}            ## Missile -> {node, trail}
@@ -237,8 +236,6 @@ func _enlist(f: Fighter) -> void:
 	pivot.add_child(mi)
 	add_child(pivot)
 	_planes[f] = pivot
-	if f == sim.seat:
-		_ghost = Ghost.new(mi)
 	for jet: MeshInstance3D in burner.get_children():
 		jet.set_instance_shader_parameter("foe", float(f.team))
 	mi.set_meta("full", Vector2i(maxi(f.missiles, 1), maxi(f.agm, 1)))
@@ -542,6 +539,30 @@ func handle(e: Dictionary) -> void:
 				beam.advance(e.pos.lerp(e.to, i / 23.0), 0.001, cam.global_position)
 			beam.emitting = false
 			_loose.append(beam)
+		"rail_own":                   # 燕子的軌道砲：藍白光束貫穿到地面，震波掀開塵土
+			sfx.play_at("boom", e.pos, cam.global_position, 6.0)
+			for k in 2:
+				var beam := _ribbon(5.0 - k * 3.0, Color(0.45, 0.8, 1.0, 0.95) if k == 0 else Color(1, 1, 1, 1), 0.7 + k * 0.2)
+				for i in 24:
+					beam.advance(e.pos.lerp(e.to, i / 23.0), 0.001, cam.global_position)
+				beam.emitting = false
+				_loose.append(beam)
+			_explode(e.to, 2.0)
+			for i in 3:
+				_add_ring(e.to + Vector3.UP * (12.0 + i * 30.0), Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO, Color(0.6, 0.85, 1.0), 260.0 + i * 90.0, 0.8 + i * 0.25, 0.9)
+			_blaze = _blaze.max(Vector3(1.2, 2.0, 3.4))
+			rig.shake(0.9)
+		"special":                    # 王牌的特殊飛彈：離架時一圈震波，遠遠就看得出不一樣
+			sfx.play_at("launch", e.who.pos, cam.global_position, 5.0)
+			_add_ring(e.who.pos + e.who.fwd() * 15.0, Basis.looking_at(e.who.fwd()), e.who.vel(), SIDE[e.who.team], 120.0, 0.7, 0.9)
+		"lance":
+			sfx.play_at("launch", e.who.pos, cam.global_position, 4.0)
+			rig.shake(0.5)
+		"qte_hit":
+			_add_ball(e.pos, Vector3.ZERO, Color(1.0, 0.85, 0.5), 22.0, 0.2, 2.4, true)
+		"qte_miss":
+			_blaze = Vector3(4.0, 1.6, 0.6)
+			rig.shake(1.4)
 		"bomb":
 			_explode(e.pos, 1.1)
 		"unit_spawn":
@@ -928,8 +949,6 @@ func render(dt: float, real: float, a: float) -> void:
 			_slip_air(f, node.transform, dt, eye)
 		_wounds(f, node, dt, eye)
 	_seat_feel(dt, real, eye)
-	if _ghost:
-		_ghost.update(rig.ghost if rig.in_cockpit() else 0.0, real)
 	_update_beacon(dt)
 	_move_sites(dt)
 	_barrage(dt)
@@ -1090,7 +1109,7 @@ func _seat_feel(dt: float, real: float, eye: Vector3) -> void:
 	var mat := BackSeat.material()
 	mat.set_shader_parameter("alarm", _alarm)
 	mat.set_shader_parameter("blaze", _blaze)
-	_rush_k = move_toward(_rush_k, 1.0 if sim.rage_t > 0.0 else 0.0, real * (4.0 if sim.rage_t > 0.0 else 1.6))
+	_rush_k = move_toward(_rush_k, 1.0 if sim.rush != BattleSim.Rush.NONE else 0.0, real * (4.0 if sim.rush != BattleSim.Rush.NONE else 1.6))
 	_rush_flash = move_toward(_rush_flash, 0.0, real * 2.4)
 	_rush.visible = (_rush_k > 0.001 or _rush_flash > 0.001) and rig.subject == f
 	if _rush.visible:
@@ -1369,6 +1388,13 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 					_add_ball(port, m.owner.vel() + m.owner.basis.y * 10.0, Color(1.0, 0.8, 0.5), 5.0, 0.12, 2.4, true)
 					sfx.play_at("launch", m.owner.pos, eye, -9.0)
 					_blaze = _blaze.max(Vector3(0.8, 0.7, 0.55))
+			if m.kind != Missile.Kind.IR:      # 王牌的特殊飛彈：煙跡更粗更長，顏色偏亮
+				holder.scale = Vector3.ONE * 1.5
+				tr.width = [0.0, 4.6, 2.6, 2.2, 6.0][m.kind]
+				tr.grow = [0.0, 16.0, 8.0, 6.0, 20.0][m.kind]
+				tr.fade_time = [0.0, 6.5, 4.0, 3.4, 5.0][m.kind]
+				tr.max_points = 170
+				tr.color = Color(SIDE[m.team].lerp(Color.WHITE, 0.2), 0.95)
 			if m.salvo:      # 齊射：又粗又長的白煙，火焰也放大
 				holder.scale = Vector3.ONE * 2.2
 				tr.width = 8.0

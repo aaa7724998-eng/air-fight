@@ -40,6 +40,8 @@ func _init() -> void:
 		r.seed = s
 		var n_step := 0
 		var log := []
+		var rushes := []
+		var tally := {}
 		var began := 0.0
 		while sim.result == BattleSim.Result.ONGOING:
 			sim.step(1.0 / 60.0)
@@ -48,6 +50,12 @@ func _init() -> void:
 					began = sim.time
 				elif e.type == "op_done":
 					log.append("%s %d 秒" % [e.title, sim.time - began])
+				elif e.type == "superior":
+					log.append("（空優 %d）" % (sim.time - began))
+				elif e.type == "rush_end":
+					rushes.append(("中斷" if e.broken else "") + str(int(sim.rush_all)))
+				elif e.type in ["special", "team_kill", "qte_ok", "qte_miss"]:
+					tally[e.type] = tally.get(e.type, 0) + 1
 				elif e.type == "down" and e.who == sim.seat:
 					log.append("【被擊落 %d 秒】" % sim.time)
 			n_step += 1
@@ -58,7 +66,7 @@ func _init() -> void:
 		secs += sim.time
 		for k: String in sum:
 			sum[k] += sim.score[k]
-		print("　%s %s %d 秒　%d/%d 項：%s" % [Campaign.info(place).name, ["?", "勝", "敗", "逾時"][sim.result], sim.time, sim.op.at, sim.op.total(), "、".join(log)], "" if sim.op.over else "　卡在「%s」剩 %d" % [sim.op.stage().title, sim.op.targets().size()], " " + sim.failure)
+		print("　%s %s %d 秒　%d/%d 項：%s" % [Campaign.info(place).name, ["?", "勝", "敗", "逾時"][sim.result], sim.time, sim.op.at, sim.op.total(), "、".join(log)], "" if sim.op.over else "　卡在「%s」剩 %d" % [sim.op.stage().title, sim.op.targets().size()], " " + sim.failure, "　全攻擊 ", rushes, " ", tally)
 		sim.dispose()
 	n = 1 if only >= 0 else n
 	print("%s　勝 %d/%d　自己被擊落 %d　平均 %d 秒　每場命中 %.1f 擊落 %.1f 摧毀 %.1f 閃過/打掉飛彈 %.1f 完成燕子的請求 %.1f" % [{"none": "不操作", "ok": "普通副駕", "pro": "熟練副駕"}[who], win, n, down, secs / n, sum.hits / float(n), sum.kills / float(n), sum.ground / float(n), sum.dodges / float(n), sum.asks / float(n)])
@@ -74,14 +82,24 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 		if c.hint >= 0:
 			c.choose(c.hint as SeatOps.Arm)
 		for m in sim.missiles:
-			if m.target == me and sim._time_to_hit(m) < (1.7 if pro else 2.6) and me.dodge_cd > 0.5:
-				if r.randf() < (0.9 if pro else 0.5):
-					c.tell("left" if r.randf() < 0.5 else "right")
-				else:
-					c.flare()
+			if m.target == me and sim.rush == BattleSim.Rush.NONE and sim._time_to_hit(m) < (1.7 if pro else 2.6) and me.dodge_cd > 0.5:
+				c.flare()
 				break
+		if c.focus == null:
+			c.next_focus()
 		if sim.sync >= 100.0:
 			sim.unleash()
+	if not sim.qte.is_empty() and sim.qte.t < 0.2 and not sim.qte.has("tried"):      # 慢動作裡的反應：普通人八成做得到
+		sim.qte.tried = true
+		if r.randf() < (0.97 if pro else 0.8):
+			while not sim.qte.is_empty() and sim.answer(sim.qte.kind, sim.qte.dir):
+				pass
+	if c.climbing:
+		if not sim.op.targets().is_empty():
+			c.aim = me.pos.direction_to(sim.op.targets()[0].pos)
+		if c.climb.size() >= 5 or sim.rush_t > 5.0:
+			c.fire()
+		return
 	# 瞄準：朝該打的東西轉過去，帶一點人手的誤差
 	var want := c.aim
 	match c.arm:
@@ -97,6 +115,9 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 					want = c.lead(f).normalized()
 		SeatOps.Arm.SWARM:
 			var d := 5000.0
+			if c.focus and c.focus.pos.distance_to(me.pos) < d and c._count(c.focus) < 2:
+				d = 0.0
+				want = me.pos.direction_to(c.focus.pos)
 			for f in sim.fighters:
 				if f.team == 1 and f.flying() and f.pos.distance_to(me.pos) < d and c._count(f) == 0:
 					d = f.pos.distance_to(me.pos)
@@ -104,6 +125,11 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 		SeatOps.Arm.LASER:
 			if not sim.op.targets().is_empty():
 				want = me.pos.direction_to(sim.op.targets()[0].pos)
+		SeatOps.Arm.LANCE:
+			if c.focus:
+				want = me.pos.direction_to(c.focus.pos)
+				if n % 30 == 0:
+					c.fire()
 	var off := 0.01 if pro else 0.035
 	want = (want + Vector3(sin(n * 0.07), cos(n * 0.05), sin(n * 0.043)) * off).normalized()
 	c.aim = c.aim.slerp(want, 0.12 if pro else 0.06).normalized() if c.aim.dot(want) > -0.99 else want

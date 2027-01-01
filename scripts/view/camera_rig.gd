@@ -22,7 +22,11 @@ var head := Quaternion.IDENTITY ## 飛行員頭部相對機身的朝向
 var gazing_at := "前方"
 var slow_t := 0.0               ## 新手教學時放慢的剩餘秒數
 var back_seat := false          ## 玩家是副駕：從後座看，視線跟著標定的目標
-var ghost := 0.0                ## 準星被自己的機身擋住多少，交給 Ghost 做透視
+var third := false              ## 機外第三人稱
+var _off := Vector2.ZERO        ## 手指撥開的角度（左右、上下），放手後慢慢回正
+var _sight_dir := Vector3.FORWARD    ## 頭現在看的方向（機體座標）
+var _glance := Vector3.ZERO     ## 暫時瞄一眼的世界方向
+var _chase_dir := Vector3.FORWARD
 var _eye := Vector3.ZERO        ## 後座眼睛現在的位置（機體座標）
 var _side_to := 0.0             ## 往哪一側探頭：-1 左、1 右、0 坐正
 var _dive := 0.0                ## 0 坐在座艙、1 眼睛貼到中央螢幕
@@ -31,12 +35,9 @@ var _hero_cd := 20.0
 var _hero_side := 1.0
 var _aim_yaw := 0.0             ## 準星的世界方位
 var _aim_pitch := 0.0
-var _last_heading := 0.0
 var _idle_t := 9.0              ## 手指多久沒拖了
-var _glide := Vector3.FORWARD   ## 自動轉向的目的方向
-var _glide_t := 0.0
+var _glance_t := 0.0
 var _hold_point := Vector3.ZERO ## 導引彈準星黏住的地面點
-var _mag_last := Vector3.ZERO
 
 var _axis := Vector3.FORWARD
 var _snap := true
@@ -76,7 +77,7 @@ func _init(battle: BattleSim, camera: Camera3D, v: BattleView) -> void:
 
 
 func in_cockpit() -> bool:
-	return shot == Shot.COCKPIT and subject != null and subject.flying()
+	return shot == Shot.COCKPIT and not (back_seat and third) and subject != null and subject.flying()
 
 
 func set_mode(m: Mode) -> void:
@@ -105,29 +106,35 @@ func shake(amount: float) -> void:
 
 # ---------------------------------------------------------------- 後座武器官的鏡頭
 
-## 手指拖曳：移動準星。放大時動得慢一點
+## 手指拖曳：轉頭。放大時動得慢一點
 func aim_drag(rel: Vector2) -> void:
 	var k := deg_to_rad(cam.fov) / 720.0 * 1.15
-	_aim_yaw -= rel.x * k
-	_aim_pitch = clampf(_aim_pitch - rel.y * k, -1.35, 1.25)
+	if shot == Shot.POD:
+		_aim_yaw -= rel.x * k
+		_aim_pitch = clampf(_aim_pitch - rel.y * k, -1.35, 1.25)
+	else:
+		_off = Vector2(clampf(_off.x - rel.x * k, -2.8, 2.8), clampf(_off.y - rel.y * k, -1.3, 1.3))
 	_idle_t = 0.0
 	_hero_t = 0.0
-
-
-## 轉身看正後方，或轉回正前方
-func turn_around() -> void:
-	look_to(subject.fwd() if seat_rear() else -subject.fwd())
+	_glance_t = 0.0
 
 
 func seat_rear() -> bool:
 	return sim.crew.aim.dot(subject.fwd()) < 0.0
 
 
-## 平順地把準星轉到某個方向（換武器、點目標、燕子比手勢時用）
-func look_to(dir: Vector3) -> void:
+## 轉頭瞄一眼某個方向（新命令、燕子比手勢），之後自己回來
+func look_to(dir: Vector3, secs := 1.5) -> void:
 	_hero_t = 0.0
-	_glide = dir.normalized()
-	_glide_t = 0.55
+	_glance = dir.normalized()
+	_glance_t = secs
+	_off = Vector2.ZERO
+
+
+## 眼睛馬上回到正前方
+func look_ahead() -> void:
+	_off = Vector2.ZERO
+	_glance_t = 0.0
 
 
 func _dir_of(yaw: float, pitch: float) -> Vector3:
@@ -139,78 +146,130 @@ func _set_aim(dir: Vector3) -> void:
 	_aim_pitch = asin(clampf(dir.y, -0.98, 0.98))
 
 
-## 準星是世界方向，飛機翻滾時地平線大致不動，玩家才不會暈。
-## 導引彈的準星黏在地面那一點；其他武器跟著機頭航向慢慢帶。
-func _seat_shot(p: Vector3, dt: float, real: float, a: float) -> void:
+## 後座：眼睛固定在飛機上，飛機怎麼滾、畫面就怎麼滾。
+## 沒事看正前方；盯住目標時頭跟著它轉；尾砲預設看正後方；手指可以撥開視線。
+func _seat_shot(p: Vector3, _dt_: float, real: float, a: float) -> void:
 	var c := sim.crew
-	_idle_t += real
 	var body := view.plane_basis(subject, a)
-	var heading := atan2(-subject.track.x, -subject.track.z)
-	var local := (body.inverse() * c.aim).normalized()
+	_idle_t += real
 	_hero_t -= real
 	_hero_cd -= real
-	# 導引彈：先低頭湊近中央螢幕，再整個切進熱影像；收起來時從螢幕退回座艙
-	_dive = move_toward(_dive, 1.0 if c.arm == SeatOps.Arm.LASER else 0.0, real / 0.42)
-	c.belly = local.y < (0.06 if c.belly else -0.04)
-	_lean_to(local, c.arm == SeatOps.Arm.GUN, real)
-	if c.arm == SeatOps.Arm.LASER:
+	_glance_t -= real
+	var pod := c.arm == SeatOps.Arm.LASER and not c.climbing
+	_dive = move_toward(_dive, 1.0 if pod else 0.0, real / 0.42)
+	if _idle_t > 1.4:                 # 放手後回正
+		_off = _off.lerp(Vector2.ZERO, 1.0 - exp(-3.2 * real))
+	var want := _want_look(c, p, body, a)
+	# 頭的轉動：近的話穩穩跟住，差很多就快速轉過去，不會瞬間跳
+	var gap := _sight_dir.angle_to(want)
+	if gap > 3.0:                     # 幾乎正對面：從側邊轉，不要翻過頭頂
+		want = Vector3.RIGHT if _sight_dir.x >= 0.0 else Vector3.LEFT
+	_sight_dir = _sight_dir.slerp(want, 1.0 - exp(-(10.0 if gap < 0.5 else 7.0) * real)).normalized()
+	c.belly = _sight_dir.y < (0.06 if c.belly else -0.04)
+	_lean_to(_sight_dir, real)
+	if pod:
 		c.eye = p - body.y * 7.0
-		if _hold_point != Vector3.ZERO and _idle_t > 0.02 and _glide_t <= 0.0:
-			_set_aim(c.eye.direction_to(_hold_point))
-	else:
-		c.eye = p + body * (_eye * BattleView.PLANE_SCALE)
-		_aim_yaw += wrapf(heading - _last_heading, -PI, PI) * 0.9
-		# 準星旁邊的敵機會把準星輕輕帶著走，手機上才跟得住
-		var near := _magnet(c)
-		if near != Vector3.ZERO and _glide_t <= 0.0:
-			var now := _dir_of(_aim_yaw, _aim_pitch)
-			if _mag_last != Vector3.ZERO and _mag_last.angle_to(near) < 0.2:
-				_set_aim((now + (near - _mag_last) * 0.85 + (near - now) * minf(1.0, 1.6 * real)).normalized())
-		_mag_last = near
-	_last_heading = heading
-	if _glide_t > 0.0:
-		_glide_t -= real
-		var now := _dir_of(_aim_yaw, _aim_pitch)
-		if now.dot(_glide) < -0.96:       # 正對面：先往旁邊轉，不要翻過頭頂
-			now = now.rotated(Vector3.UP, 0.4)
-		_set_aim(now.slerp(_glide, 1.0 - exp(-9.0 * real)).normalized())
-	c.aim = _dir_of(_aim_yaw, _aim_pitch)
-	if c.arm == SeatOps.Arm.LASER:
-		_hold_point = sim.laser_at if _idle_t > 0.25 or _hold_point == Vector3.ZERO else c.eye + c.aim * maxf(c.eye.distance_to(sim.laser_at), 300.0)
+		_pod_aim(c)
 	else:
 		_hold_point = Vector3.ZERO
-	head = (body.inverse() * Basis.looking_at(c.aim, Vector3.UP)).get_rotation_quaternion()
-	var tilt := Vector3.UP.lerp(body.y, 0.16).normalized()      # 只跟著機身傾一點點，保留飛行感
-	if absf(c.aim.dot(tilt)) > 0.97:
-		tilt = body.z
+		c.eye = p + body * (_eye * BattleView.PLANE_SCALE)
+		c.aim = body * _sight_dir
+		_set_aim(c.aim)
+	# 看頭頂或腳下時，用機身前後方向當上方，畫面才不會打轉
+	var k := smoothstep(0.8, 0.97, absf(_sight_dir.y))
+	var up := Vector3.UP.lerp(Vector3(0, 0, signf(_sight_dir.y)), k).normalized()
+	head = Basis.looking_at(_sight_dir, up).get_rotation_quaternion()
+	var want_fov := 68.0
 	if shot == Shot.HERO:
 		_hero_shot(p, real)
 		return
-	cam.global_position = c.eye
-	cam.global_basis = Basis.looking_at(c.aim, tilt)
-	var want := 64.0
-	if _dive > 0.0 and shot == Shot.COCKPIT:
-		var k := smoothstep(0.0, 1.0, _dive)
-		var face := Basis(Vector3.RIGHT, -0.42)
-		var seat := Transform3D(cam.global_basis, p + body * (_eye * BattleView.PLANE_SCALE))
-		var near := Transform3D((body * face).orthonormalized(), p + body * ((SCREEN + face.z * 0.17) * BattleView.PLANE_SCALE))
-		cam.global_transform = seat.interpolate_with(near, k)
-		cam.fov = lerpf(64.0, 56.0, k)
-		ghost = 0.0
-		_apply_shake(real)
-		return
-	if c.arm == SeatOps.Arm.LASER:
-		want = clampf(rad_to_deg(900.0 / maxf(c.eye.distance_to(sim.laser_at), 300.0)), 13.0, 34.0)
-	elif c.arm == SeatOps.Arm.GUN:
-		want = 54.0 if c.trigger else 64.0
-	cam.fov = lerpf(cam.fov, want, 1.0 - exp(-8.0 * real))
+	if shot == Shot.POD:
+		cam.global_position = c.eye
+		cam.global_basis = Basis.looking_at(c.aim, Vector3.UP if absf(c.aim.y) < 0.97 else body.z)
+		want_fov = clampf(rad_to_deg(900.0 / maxf(c.eye.distance_to(sim.laser_at), 300.0)), 13.0, 34.0)
+	elif third:
+		_third_shot(p, body, real)
+		want_fov = 62.0 + clampf((subject.speed - 250.0) / 300.0, 0.0, 1.0) * 10.0
+	else:
+		cam.global_position = c.eye if not pod else p + body * (_eye * BattleView.PLANE_SCALE)
+		cam.global_basis = body * Basis(head)
+		if c.arm == SeatOps.Arm.GUN and c.trigger:
+			want_fov = 58.0
+		if _dive > 0.0:               # 低頭湊近螢幕
+			var d := smoothstep(0.0, 1.0, _dive)
+			var face := Basis(Vector3.RIGHT, -0.42)
+			var near := Transform3D((body * face).orthonormalized(), p + body * ((SCREEN + face.z * 0.17) * BattleView.PLANE_SCALE))
+			cam.global_transform = cam.global_transform.orthonormalized().interpolate_with(near, d)
+			want_fov = lerpf(68.0, 56.0, d)
+	cam.fov = lerpf(cam.fov, want_fov, 1.0 - exp(-8.0 * real))
 	if sim.turret_hot > 0.0:
 		_shake = maxf(_shake, 0.16)
+	if subject.firing:
+		_shake = maxf(_shake, 0.1)
 	_apply_shake(real)
 
 
-## 身體跟著視線動：往側下方看就探出艙外，往後看就撐起身體越過椅背；還是擋住才用透視
-func _lean_to(d: Vector3, gun: bool, real: float) -> void:
+func _pilot_ahead() -> bool:
+	return _sight_dir.z < -0.75
+
+
+## 現在該看哪裡（機體座標的方向）
+func _want_look(c: SeatOps, p: Vector3, body: Basis, a: float) -> Vector3:
+	var inv := body.inverse()
+	var base := Vector3(0, -0.03, -1)
+	var at: Object = null
+	if not sim.qte.is_empty():        # 慢動作：直接看向威脅
+		at = sim.qte.who
+	elif c.climbing:                  # 拉升：低頭看整片目標
+		var list := sim.op.targets() if sim.op else []
+		if not list.is_empty():
+			base = inv * p.direction_to(list[0].pos)
+		elif not c.climb.is_empty():
+			base = inv * p.direction_to(c.climb[0].pos)
+	elif _glance_t > 0.0:
+		base = inv * _glance
+	elif c.focus:
+		at = c.focus
+	elif c.arm == SeatOps.Arm.GUN:
+		base = Vector3(0, 0.04, 1)
+	if at:
+		var q: Vector3 = view.pose(at, a) if at is Fighter else (view.missile_pos(at, a) if at is Missile else at.pos)
+		base = inv * p.direction_to(q)
+		if c.arm == SeatOps.Arm.GUN and at is Fighter and sim.qte.is_empty():      # 尾砲：視線停在提前量上，扣扳機就打得到
+			base = inv * c.lead_for(at)
+	base = base.normalized()
+	if _off == Vector2.ZERO:
+		return base
+	var side := base.cross(Vector3.UP)
+	side = Vector3.RIGHT if side.length() < 0.05 else side.normalized()
+	return base.rotated(side, _off.y).rotated(Vector3.UP, _off.x).normalized()
+
+
+## 導引彈的準星黏在地面那一點，飛機動它也不動
+func _pod_aim(c: SeatOps) -> void:
+	if _hold_point != Vector3.ZERO and _idle_t > 0.02:
+		_set_aim(c.eye.direction_to(c.focus.pos if c.focus is Ground and c.focus.alive() and _idle_t > 0.6 else _hold_point))
+	elif _hold_point == Vector3.ZERO and c.focus is Ground:
+		_set_aim(c.eye.direction_to(c.focus.pos))
+	c.aim = _dir_of(_aim_yaw, _aim_pitch)
+	_hold_point = sim.laser_at if _idle_t > 0.25 and sim.laser_at != Vector3.ZERO else c.eye + c.aim * maxf(c.eye.distance_to(sim.laser_at), 300.0)
+
+
+## 第三人稱：沒盯人時跟在機尾；盯住目標時自己的飛機在前景、目標在畫面中央
+func _third_shot(p: Vector3, body: Basis, real: float) -> void:
+	var dir := body * _sight_dir
+	_chase_dir = _chase_dir.slerp(dir, 1.0 - exp(-9.0 * real)).normalized() if _chase_dir.dot(dir) > -0.98 else dir
+	var up := Vector3.UP.lerp(body.y, 0.55).normalized()
+	if absf(up.dot(_chase_dir)) > 0.96:
+		up = body.z
+	var at := p - _chase_dir * 40.0 + up * 11.0
+	at.y = maxf(at.y, Terrain.height(at) + 12.0)
+	cam.global_position = at
+	cam.global_basis = Basis.looking_at(_chase_dir, up)
+
+
+## 身體跟著視線動：往側下方看就探出艙外，往後看就撐起身體越過椅背
+func _lean_to(d: Vector3, real: float) -> void:
 	if _eye == Vector3.ZERO:
 		_eye = _back_eye()
 	var side := absf(d.x)
@@ -219,20 +278,15 @@ func _lean_to(d: Vector3, gun: bool, real: float) -> void:
 	elif d.y < -0.16 and side > 0.3:
 		_side_to = signf(d.x)
 	var back := smoothstep(0.1, 0.5, d.z)
-	var want := _back_eye()
-	want += Vector3(_side_to * 0.64, 0.16, -0.1) * (1.0 - back)
+	var want := _back_eye() + Vector3(_side_to * 0.64, 0.16 * absf(_side_to), -0.1 * absf(_side_to)) * (1.0 - back)
 	want += Vector3(signf(d.x) * 0.42 * smoothstep(0.25, 0.6, side), 0.62, 0.1) * back
 	_eye = _eye.lerp(want, 1.0 - exp(-7.0 * real))
-	var out := clampf(absf(_eye.x) / 0.6, 0.0, 1.0)
-	var front := smoothstep(0.1, 0.24, -d.y) * (1.0 - out) + smoothstep(0.62, 0.78, -d.y) * out
-	var rear := smoothstep(-0.05, 0.08, -d.y)
-	ghost = lerpf(front, rear, back)
 
 
 ## 機外短鏡頭：擊落王牌、硬把飛機拉回來的瞬間。玩家手上有事或有飛彈來就不演
 func hero(secs: float) -> void:
 	var m := sim.incoming(subject)
-	if not back_seat or _hero_cd > 0.0 or _idle_t < 1.5 or sim.crew.trigger or sim.crew.arm == SeatOps.Arm.LASER or m and sim._time_to_hit(m) < secs + 1.5:
+	if not back_seat or third or sim.rush != BattleSim.Rush.NONE or _hero_cd > 0.0 or _idle_t < 1.5 or sim.crew.trigger or sim.crew.arm == SeatOps.Arm.LASER or m and sim._time_to_hit(m) < secs + 1.5:
 		return
 	_hero_t = secs
 	_hero_cd = 28.0
@@ -246,29 +300,12 @@ func _hero_shot(p: Vector3, real: float) -> void:
 	cam.global_position = from
 	cam.global_basis = Basis.looking_at(from.direction_to(p + flat * 8.0), Vector3.UP)
 	cam.fov = 58.0
-	ghost = 0.0
 	_apply_shake(real)
 
 
 ## 正在演出或正在湊近螢幕，這時不畫準星
 func busy() -> bool:
 	return back_seat and (shot == Shot.HERO or shot == Shot.COCKPIT and _dive > 0.15)
-
-
-func _magnet(c: SeatOps) -> Vector3:
-	var best := 0.11 if c.arm == SeatOps.Arm.GUN else 0.07
-	var out := Vector3.ZERO
-	if c.arm == SeatOps.Arm.GUN:
-		var m := c.gun_mark()
-		if m:
-			return c.lead(m).normalized()
-	for f in sim.fighters:
-		if f.team == 1 and f.flying() and f.pos.distance_to(subject.pos) < 4000.0:
-			var d := c.lead(f).normalized() if c.arm == SeatOps.Arm.GUN else subject.pos.direction_to(f.pos)
-			if c.aim.angle_to(d) < best:
-				best = c.aim.angle_to(d)
-				out = d
-	return out
 
 
 func handle(e: Dictionary) -> void:
@@ -278,8 +315,6 @@ func handle(e: Dictionary) -> void:
 			hero(1.8)
 		elif e.type in ["kill", "kill_multi"] and e.who == subject and e.get("target") and BattleSim.is_ace(e.target):
 			hero(1.7)
-		elif e.type == "stunt" and e.who == subject:
-			hero(1.9)
 		return
 	match e.type:
 		"down":
@@ -434,7 +469,7 @@ func update(dt: float, real: float, a: float) -> void:
 	if _drag_idle > 2.0:
 		_drag = _drag.lerp(Vector2.ZERO, 1.0 - exp(-3.0 * real))
 	if back_seat and subject.flying():
-		shot = Shot.POD if sim.crew.arm == SeatOps.Arm.LASER and _dive >= 1.0 else Shot.HERO if _hero_t > 0.0 else Shot.COCKPIT
+		shot = Shot.POD if sim.crew.arm == SeatOps.Arm.LASER and not sim.crew.climbing and _dive >= 1.0 else Shot.HERO if _hero_t > 0.0 else Shot.COCKPIT
 	elif _should_cut() and not back_seat:
 		_next_cut()
 	var p := view.pose(subject, a)
@@ -519,7 +554,7 @@ func _stunt_shot(p: Vector3, dt: float, real: float, a: float) -> void:
 ## 特技鏡頭前兩秒放慢，讓人看清楚來龍去脈；王牌時刻時間幾乎停住
 func pace() -> float:
 	if back_seat:
-		return 0.5 if sim.rage_t > 0.0 or slow_t > 0.0 else 1.0
+		return 0.16 if not sim.qte.is_empty() else 0.6 if sim.rush == BattleSim.Rush.CLIMB else 0.5 if slow_t > 0.0 else 1.0
 	if shot != Shot.STUNT or mode != Mode.DIRECTOR:
 		return 1.0
 	return lerpf(0.4, 1.0, smoothstep(1.0, 2.2, _shot_t))

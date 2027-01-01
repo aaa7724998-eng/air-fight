@@ -12,6 +12,10 @@ var over := false
 var t := 0.0                          ## 目前這一項進行了幾秒
 var rest := 0.0                       ## 兩項之間的喘息
 var main_t := 0.0                     ## 輪到主要目標後經過的秒數
+var superior := false                 ## 這一項的空優拿到了沒有：拿到才輪到對地
+var holding := false                  ## 守備機已經起飛，正在爭奪空優
+var _hold_t := 0.0
+var _clear_t := 0.0
 var _late := 0.0
 
 
@@ -22,6 +26,48 @@ func _init(battle: BattleSim) -> void:
 
 func stage() -> Dictionary:
 	return list[at] if at >= 0 and at < list.size() else {}
+
+
+## 這一項有沒有需要後座打的地面目標
+func ground_stage() -> bool:
+	var s := stage()
+	return not s.is_empty() and s.kind != "air" and not (s.kind == "main" and sim.mission.kind in [Theater.Kind.EVAC, Theater.Kind.DRONES])
+
+
+## 空優到手，可以對地了
+func ground_time() -> bool:
+	return superior and not over and ground_stage() and not stage().done
+
+
+## 還在跟我們搶這片天空的敵機
+func rivals() -> Array:
+	var s := stage()
+	if s.is_empty():
+		return []
+	return sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.flying() and f.state != Fighter.State.RETREAT and (f.hunter or f.squad in s.squads or f.pos.distance_to(sim.seat.pos) < (2600.0 if f.npc else 4200.0)))
+
+
+## 據點上空先有一場空戰：到了附近守備機升空，清乾淨才算拿到空優
+func _contest(dt: float) -> void:
+	if superior or not ground_stage() or sim.seat == null or not sim.seat.flying():
+		return
+	var s := stage()
+	if not holding:
+		if Vector2(s.pos.x - sim.seat.pos.x, s.pos.z - sim.seat.pos.z).length() < 6500.0 or t > 45.0:
+			holding = true
+			_hold_t = 0.0
+			_clear_t = 0.0
+			sim._scramble(3 + int(at >= 3), true)
+		return
+	_hold_t += dt
+	_clear_t = _clear_t + dt if rivals().is_empty() else 0.0
+	if _hold_t > 75.0:                # 拖太久：殘餘的敵機油料用盡，自己脫離
+		for f: Fighter in rivals():
+			f.state = Fighter.State.RETREAT
+	if _clear_t > 1.0 or _hold_t > 80.0:
+		superior = true
+		holding = true
+		sim._emit("superior", sim.seat, {"pos": s.pos, "title": s.title})
 
 
 func total() -> int:
@@ -54,7 +100,7 @@ func _build() -> void:
 				f.hp = f.max_hp
 	for g in sim.grounds:
 		if g.team == 1:
-			g.hp *= 1.5 if g.kind == "EYE" else 3.6 if g.asset else (2.2 if g.key else (2.0 if g.weapon != "" else 1.0))
+			g.hp *= 1.5 if g.kind == "EYE" else 4.6 if g.asset else (2.2 if g.key else (2.0 if g.weapon != "" else 1.0))
 			g.full = g.hp
 		elif g.kind in ["TANK", "TRUCK"]:
 			g.hp *= 2.0
@@ -133,6 +179,8 @@ func _next() -> void:
 	at += 1
 	t = 0.0
 	_late = 0.0
+	superior = false
+	holding = false
 	if at >= list.size():
 		over = true
 		sim._emit("op_over", null)
@@ -189,6 +237,7 @@ func update(dt: float) -> void:
 		if rest <= 0.0:
 			_next()
 		return
+	_contest(dt)
 	# 據點的位置跟著會動的目標走
 	if s.kind in ["site", "line"] or s.kind == "main" and sim.mission.kind in [Theater.Kind.CONVOY, Theater.Kind.ARMOR, Theater.Kind.LANDING, Theater.Kind.DRONES]:
 		var alive: Array = s.units.filter(func(g: Ground) -> bool: return g.alive())
@@ -204,7 +253,7 @@ func update(dt: float) -> void:
 		s.done = true
 		rest = 5.0
 		if sim.seat and sim.seat.flying():      # 轉場時整備：補血、補彈
-			sim.seat.hp = minf(sim.seat.max_hp, sim.seat.hp + 40.0)
+			sim.seat.hp = minf(sim.seat.max_hp, sim.seat.hp + 30.0)
 			sim.seat.missiles = maxi(sim.seat.missiles, 8)
 		sim._emit("op_done", null, {"pos": s.pos, "title": s.title, "index": at, "total": list.size()})
 

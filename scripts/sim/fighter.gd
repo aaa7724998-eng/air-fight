@@ -38,6 +38,8 @@ var move_cd := 0.0
 var move_side := 1.0
 var move_ref := Vector3.FORWARD   ## 開始時的航向
 var move_power := 1.0    ## 做得多到位，影響轉彎率
+var special := 0         ## 王牌的特殊飛彈種類（Missile.Kind），0 = 沒有
+var special_cd := 8.0
 var boss := 0            ## 各國王牌：1 日晷、2 鐵冬、3 白后、4 信風、5 獨眼鯊；0 = 不是
 var npc := false         ## 正規空軍：不歸玩家指揮，不算進勝負，數量多、技術差
 var wind := false        ## ACE 隊：轉得更緊、更會閃，但一樣有慣性、會被擊落；飛行員一定生還

@@ -19,5 +19,9 @@ var lased := 0.0        ## 後座雷射導引累積的秒數
 var blind := 0.0        ## 和目標之間被地形擋住多久
 var flown := 0.0        ## 已飛行秒數
 var dead := false
+## 王牌的特殊飛彈：長程主動雷達、多目標、高機動、空爆
+enum Kind { IR, LANCE, MULTI, AGILE, BURST }
+const KIND_NAMES := ["", "長程飛彈", "多目標飛彈", "高機動飛彈", "空爆飛彈"]
+var kind := Kind.IR
 var salvo := false        ## 空中支援的齊射
 var checked := false      ## 對地飛彈是否已判定過被防空攔截
