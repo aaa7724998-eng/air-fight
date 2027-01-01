@@ -8,10 +8,89 @@ var bad := 0
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	var only := a[0] if a.size() > 0 else ""
-	for t: Array in [["evac", _evac], ["boss", _boss], ["sky", _sky], ["link", _link], ["slaughter", _slaughter]]:
+	for t: Array in [["evac", _evac], ["boss", _boss], ["sky", _sky], ["link", _link], ["slaughter", _slaughter], ["mask", _mask]]:
 		if only in ["", t[0]]:
 			t[1].call()
 	quit(1 if bad else 0)
+
+
+## 山後面的目標：不能鎖定、不能打，飛彈會跟丟或撞山；移到看得到的地方就恢復
+func _mask() -> void:
+	var m := Mission.new()
+	m.place = 7
+	m.style = "mountain"
+	m.stage = 1
+	m.cap = 2
+	m.reserve = 1
+	m.allies = 8
+	m.foes = 8
+	m.entry = Vector2.UP
+	Terrain.prepare(7, "mountain", 1)
+	var sim := BattleSim.new(1, m, [6, 0, 0, 6, 0, 0])
+	sim.board()
+	var top := 0.0
+	var me := sim.seat
+	var foe: Fighter = sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1)[0]
+	# 找一道夠高的山脊，兩架飛機各在一邊
+	var ends := []
+	for i in 6000:
+		var a := Terrain.BASE + Vector3(sim.rng.randf_range(-8000, 8000), 0, sim.rng.randf_range(-8000, 8000))
+		var b := a + Vector3.FORWARD.rotated(Vector3.UP, sim.rng.randf() * TAU) * 3400.0
+		a.y = maxf(Terrain.height(a), Terrain.height(b)) + 150.0
+		b.y = a.y
+		top = 0.0
+		for k in 35:
+			top = maxf(top, Terrain.height(a.lerp(b, k / 34.0)))
+		if top > a.y + 200.0:
+			ends = [a, b]
+			break
+	var others := sim.fighters.filter(func(f: Fighter) -> bool: return f != me and f != foe)
+	for f: Fighter in others:
+		f.pos = Vector3(0, 9000, 40000)
+	for g in sim.grounds:
+		g.pos = Vector3(0, 0, 60000)
+	me.pos = ends[0]
+	me.speed = 0.0              # 靶機停在原地，飛彈才不會因為提前量打偏
+	foe.pos = ends[1]
+	sim.crew.arm = SeatOps.Arm.SWARM
+	var count := func() -> int:
+		sim._views.clear()
+		sim.crew.locks.clear()
+		sim.crew.aim = me.pos.direction_to(foe.pos)
+		for i in 60:
+			sim.crew._sweep(1.0 / 60.0)
+		return sim.crew.locks.size()
+	var hid: int = count.call()
+	var said: bool = sim.crew.masked and sim.crew.fire() == "masked"
+	var fly := func() -> Missile:
+		sim._views.clear()
+		var k := Missile.new()
+		k.owner = foe
+		k.team = 1
+		k.target = me
+		k.pos = foe.pos
+		k.prev_pos = k.pos
+		k.dir = foe.pos.direction_to(me.pos)
+		for i in 360:
+			sim.time += 1.0 / 60.0
+			sim._tick += 1
+			if k.target and not k.dead:
+				sim._update_missile(k, 1.0 / 60.0)
+		return k
+	var lost: Missile = fly.call()
+	var hp := me.hp
+	var safe := me.hp == hp and (lost.target == null or lost.dead)
+	me.pos.y = top + 900.0
+	foe.pos.y = top + 900.0
+	var open: int = count.call()
+	_check(hid == 0 and said and open > 0, "山擋住就鎖不到（山高 %d，鎖定 %d → 飛高後 %d），而且會提示原因" % [top, hid, open])
+	var hit: Missile = fly.call()
+	_check(ends.size() == 2 and safe and hit.dead and me.hp < hp, "飛彈追不到山後面的目標，同樣距離沒有山就打得中")
+	var t := Time.get_ticks_usec()
+	for i in 400:
+		Terrain.clear(ends[0] + Vector3(i, 0, 0), ends[1])
+	print("一次視線計算 %.0f 微秒" % ((Time.get_ticks_usec() - t) / 400.0))
+	sim.dispose()
 
 
 func _check(ok: bool, what: String) -> void:

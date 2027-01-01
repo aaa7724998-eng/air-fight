@@ -16,6 +16,7 @@ var mine := false       ## 後座玩家發射的
 var swarm := false      ## 蜂群小飛彈
 var hull := 7           ## 被尾砲打中幾發會爆
 var lased := 0.0        ## 後座雷射導引累積的秒數
+var blind := 0.0        ## 和目標之間被地形擋住多久
 var flown := 0.0        ## 已飛行秒數
 var dead := false
 var salvo := false        ## 空中支援的齊射

@@ -222,6 +222,27 @@ static func height(p: Vector3) -> float:
 	return h
 
 
+## 兩點之間有沒有被山擋住。兩端各留一小段不算，地面單位才不會被自己腳下的地面擋住
+static func clear(a: Vector3, b: Vector3) -> bool:
+	var peak := 0.0
+	for d: Array in ISLANDS:
+		peak = maxf(peak, d[2] * 1.9)
+	if minf(a.y, b.y) > peak:
+		return true
+	var d := b - a
+	var length := d.length()
+	var t := 120.0
+	while t < length - 120.0:
+		var p := a + d * (t / length)
+		var gap := 400.0
+		if p.y < peak:
+			gap = p.y + 12.0 - height(p)
+			if gap < 0.0:
+				return false
+		t += clampf(gap * 0.6, 90.0, 400.0)      # 離地越高，下一步跨越大
+	return true
+
+
 ## 海岸線多邊形（世界 xz），給小地圖用
 static func coasts() -> Array[PackedVector2Array]:
 	if _coast.is_empty():

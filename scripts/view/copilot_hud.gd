@@ -304,7 +304,7 @@ func _shoot() -> void:
 	if st == "ok":
 		_fire_t = 0.25
 	elif st != "":
-		show_toast({"hot": "尾砲過熱", "arc": "尾砲打不到前面，按「回頭」", "no_lock": "先用準星掃過敵機", "no_spot": "準星要對著地面目標", "empty": "導引彈補充中"}[st])
+		show_toast({"hot": "尾砲過熱", "arc": "尾砲打不到前面，按「回頭」", "no_lock": "先用準星掃過敵機", "no_spot": "準星要對著地面目標", "masked": "被山擋住了，等燕子繞過去", "empty": "導引彈補充中"}[st])
 
 
 # ---------------------------------------------------------------- 畫面
@@ -521,6 +521,8 @@ func _draw_sight() -> void:
 				var t := m.pos.distance_to(m.ground.pos) / maxf(m.speed, 1.0)
 				draw_arc(mid, 62.0, -PI * 0.5, -PI * 0.5 + TAU * sim._laser(m), 48, ALLY, 8.0)
 				_text(mid + Vector2(-200, -84), "%.1f 秒後命中　%s" % [t, "壓住！" if c.spot == m.ground else "準星拉回目標！"], 24, ALLY if c.spot == m.ground else FOE, HORIZONTAL_ALIGNMENT_CENTER, 400)
+	if c.masked and (c.locks.is_empty() if c.arm == SeatOps.Arm.SWARM else c.spot == null) and c.arm != SeatOps.Arm.GUN:
+		_text(mid + Vector2(-200, 112), "被地形擋住", 22, Color(1, 1, 1, 0.8), HORIZONTAL_ALIGNMENT_CENTER, 400)
 	if _hit_t > 0.0:                  # 命中：準星外跳出四條斜線
 		for k in 4:
 			var d := Vector2.from_angle(PI * 0.25 + k * PI * 0.5)

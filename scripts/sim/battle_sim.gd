@@ -176,6 +176,7 @@ var salvo_marks: Array = []      ## 飛彈齊射鎖定的敵機，給介面標�
 var salvo_hits := 0
 var _salvo_left := 0
 var _tick := 0
+var _views := {}               ## 視線快取：兩個單位的組合 -> [到期時間, 看不看得到]
 var _inbound: Array[Dictionary] = []   ## 正在路上的支援
 var phase := 0                 ## 0 摧毀目標、1 部隊進佔、2 達成
 var _sight := 1.0
@@ -1318,6 +1319,19 @@ func _driven_off(f: Fighter) -> void:
 	_emit("driven_off", f)
 
 
+## 兩個單位之間沒有山擋著。鎖定、發射和導引都要先通過這一關；結果短暫快取，手機才跑得動
+func sees(a: Object, b: Object) -> bool:
+	var key := [mini(a.get_instance_id(), b.get_instance_id()), maxi(a.get_instance_id(), b.get_instance_id())]
+	var old: Array = _views.get(key, [])
+	if old and old[0] > time:
+		return old[1]
+	if _views.size() > 1500:
+		_views.clear()
+	var ok := Terrain.clear(a.pos, b.pos)
+	_views[key] = [time + 0.3 + 0.02 * (_views.size() % 8), ok]      # 錯開到期時間，不會擠在同一幀重算
+	return ok
+
+
 func _flak(g: Ground, dt: float) -> void:
 	g.cd -= dt
 	if g.cd > 0.0:
@@ -1328,13 +1342,13 @@ func _flak(g: Ground, dt: float) -> void:
 	for f in fighters:
 		if f.team == 0 and f.flying():
 			var d := f.pos.distance_to(g.pos)
-			if d < best_d and f.pos.y > g.pos.y + 100.0 and (f.hidden_t <= 0.0 or d < reach * 0.35):
+			if d < best_d and f.pos.y > g.pos.y + 100.0 and (f.hidden_t <= 0.0 or d < reach * 0.35) and sees(g, f):
 				best_d = d
 				best = f
 	var bomber: Ground                # 轟炸機又大又慢，防空飛彈優先打它
 	if g.weapon == "SAM":
 		for o in grounds:
-			if o.kind == "BOMBER" and o.alive() and o.pos.distance_to(g.pos) < reach:
+			if o.kind == "BOMBER" and o.alive() and o.pos.distance_to(g.pos) < reach and sees(g, o):
 				bomber = o
 				break
 	if bomber:
@@ -3151,7 +3165,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 			reach *= 1.2 if has_asset("EYE") else _sight
 		if t.hidden_t > 0.0:              # 躲在雲裡，很難鎖定
 			reach *= 0.35
-		if d < reach and d > 600.0 and ang < 0.45:
+		if d < reach and d > 600.0 and ang < 0.45 and sees(f, t):
 			f.lock += dt * (2.6 if f.prime else (1.6 if f.wind else 1.0)) * (0.4 + f.skill) * ordered * (1.35 if f.team == 1 and has_asset("COMMAND") else 1.0) * (1.0 + 0.2 * mission.awacs if f.team == 0 else 1.0) * (2.2 if t.npc and is_ace(f) else 1.0)
 			if f.lock > 1.8 and f.missiles > 0 and f.missile_cd <= 0.0:
 				_launch(f, t)
@@ -3197,7 +3211,7 @@ func _strike_weapons(f: Fighter) -> void:
 	if d < 1300.0:                    # 掃射要瞄移動目標的前方
 		to += f.goal.vel() * d / (MUZZLE_SPEED + f.speed)
 	var ang := f.fwd().angle_to(to)
-	if f.agm > 0 and not f.manned and d < AGM_RANGE and ang < 0.2 and f.missile_cd <= 0.0 and _agm_on(f.goal) * AGM_DAMAGE < f.goal.hp:
+	if f.agm > 0 and not f.manned and d < AGM_RANGE and ang < 0.2 and f.missile_cd <= 0.0 and _agm_on(f.goal) * AGM_DAMAGE < f.goal.hp and sees(f, f.goal):
 		f.agm -= 1
 		f.missile_cd = 0.8 if (f.flight == HEAVY_SQUAD or f.flight == NAVAL_SQUAD and f.goal.place == "sea") and f.team == 0 else 2.2      # 打擊機一趟就能連射好幾發
 		var m := Missile.new()
@@ -3374,6 +3388,13 @@ func _update_missile(m: Missile, dt: float) -> void:
 		return
 	if m.target and not m.target.flying():
 		m.target = null
+	if m.target and m.owner != m.target:
+		m.blind = 0.0 if sees(m, m.target) else m.blind + dt
+		if m.blind > 0.5:             # 目標躲到山後面，導引頭看不到了
+			if m.target.manned:
+				score.dodges += 1
+			_emit("evaded", m.target)
+			m.target = null
 	if m.target:
 		var to := m.target.pos - m.pos
 		# 導引頭看到的目標速度有延遲：平穩飛行沒差，突然變向就會瞄錯地方
@@ -3389,6 +3410,10 @@ func _update_missile(m: Missile, dt: float) -> void:
 		elif ang > 0.0005:
 			m.dir = m.dir.rotated(m.dir.cross(lead).normalized(), minf(ang, nimble * clampf(to.length() / MISSILE_CLOSE, 0.1, 1.0) * dt)).normalized()
 	m.pos += m.dir * m.speed * dt
+	if m.pos.y < 2500.0 and (_tick + m.id) % 4 == 0 and m.pos.y < Terrain.height(m.pos):      # 撞山
+		m.dead = true
+		_emit("boom", null, {"pos": m.pos})
+		return
 	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 14.0:
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})

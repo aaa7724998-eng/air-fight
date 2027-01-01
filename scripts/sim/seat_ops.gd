@@ -32,6 +32,7 @@ var steady_t := 0.0
 var gesture := {}                 ## 燕子的請求 {"kind", "who", "t", "full"}
 var hint := -1                    ## 建議改用哪一種武器，-1 = 沒有
 var last_hit := 0.0
+var masked := false               ## 準星對著的目標被山擋住
 var belly := false                ## 正在用機腹的砲位（往下打）
 var _cd := 0.0
 var _lock_t := 0.0
@@ -154,8 +155,9 @@ func _gun(_dt: float) -> void:
 
 func _sweep(dt: float) -> void:
 	for l: Dictionary in locks:
-		l.t -= dt
+		l.t -= dt if sim.sees(me, l.who) else dt * 6.0      # 躲到山後面，鎖定很快就掉
 	locks = locks.filter(func(l: Dictionary) -> bool: return l.t > 0.0 and (l.who.flying() if l.who is Fighter else l.who.alive()) and l.who.pos.distance_to(me.pos) < SWARM_RANGE * 1.3)
+	masked = false
 	_lock_t -= dt
 	if _lock_t > 0.0 or locks.size() >= int(swarm):
 		return
@@ -165,12 +167,18 @@ func _sweep(dt: float) -> void:
 		if f.team == 1 and f.flying():
 			var to := f.pos - me.pos
 			if to.length() < SWARM_RANGE and aim.angle_to(to) < best_a and _count(f) < (1 if f.npc else 2):
+				if not sim.sees(me, f):
+					masked = true
+					continue
 				best_a = aim.angle_to(to)
 				best = f
 	for g in sim.grounds:
 		if g.team == 1 and g.place == "air" and g.alive():
 			var to := g.pos - me.pos
 			if to.length() < SWARM_RANGE and aim.angle_to(to) < best_a and _count(g) < (4 if g.asset else 1):
+				if not sim.sees(me, g):
+					masked = true
+					continue
 				best_a = aim.angle_to(to)
 				best = g
 	if best:
@@ -185,7 +193,7 @@ func _count(o: Object) -> int:
 
 func _launch_swarm() -> String:
 	if locks.is_empty():
-		return "no_lock"
+		return "masked" if masked else "no_lock"
 	var i := 0
 	for l: Dictionary in locks:
 		if swarm < 1.0:
@@ -221,11 +229,15 @@ func _launch_swarm() -> String:
 ## 準星射線打到哪裡；附近有單位就吸過去
 func _laser(dt: float) -> void:
 	spot = null
+	masked = false
 	var best := 0.05
 	for g in sim.grounds:
 		if g.team == 1 and g.alive() and g.pos.distance_to(eye) < LASER_RANGE:
 			var a := aim.angle_to(g.pos - eye) - g.radius / maxf(g.pos.distance_to(eye), 1.0) * 0.5
 			if a < best:
+				if not sim.sees(me, g):
+					masked = true
+					continue
 				best = a
 				spot = g
 	if spot:
@@ -247,7 +259,7 @@ func _launch_bomb() -> String:
 	if bombs < 1.0:
 		return "empty"
 	if spot == null:
-		return "no_spot"
+		return "masked" if masked else "no_spot"
 	bombs -= 1.0
 	_cd = 0.35
 	var m := Missile.new()
@@ -389,7 +401,7 @@ func _suggest() -> void:
 		hint = Arm.GUN
 	if hint < 0 and sim.op:
 		var s := sim.op.stage()
-		if not s.is_empty() and s.kind != "air" and not sim.op.targets().is_empty() and sim.op.targets()[0].pos.distance_to(me.pos) < LASER_RANGE:
+		if not s.is_empty() and s.kind != "air" and not sim.op.targets().is_empty() and sim.op.targets()[0].pos.distance_to(me.pos) < LASER_RANGE and sim.sees(me, sim.op.targets()[0]):
 			hint = Arm.LASER if sim.op.targets()[0].place != "air" else Arm.SWARM
 		elif swarm >= 3.0:
 			hint = Arm.SWARM
