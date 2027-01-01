@@ -32,6 +32,7 @@ var steady_t := 0.0
 var gesture := {}                 ## 燕子的請求 {"kind", "who", "t", "full"}
 var hint := -1                    ## 建議改用哪一種武器，-1 = 沒有
 var last_hit := 0.0
+var belly := false                ## 正在用機腹的砲位（往下打）
 var _cd := 0.0
 var _lock_t := 0.0
 var _gest_t := 14.0
@@ -139,7 +140,7 @@ func _gun(_dt: float) -> void:
 	b.team = 0
 	b.owner = me
 	b.mine = true
-	b.pos = me.pos + me.basis * TURRET
+	b.pos = me.pos + me.basis * (Vector3(0.0, -3.0, TURRET.z) if belly else TURRET)
 	b.prev_pos = b.pos
 	var s := 0.0045
 	b.vel = (dir + Vector3(sim.rng.randfn(0, s), sim.rng.randfn(0, s), sim.rng.randfn(0, s))).normalized() * 1250.0 + me.vel()

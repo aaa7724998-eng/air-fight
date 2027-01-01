@@ -21,6 +21,7 @@ var head := Quaternion.IDENTITY ## 飛行員頭部相對機身的朝向
 var gazing_at := "前方"
 var slow_t := 0.0               ## 新手教學時放慢的剩餘秒數
 var back_seat := false          ## 玩家是副駕：從後座看，視線跟著標定的目標
+var outside := false            ## 後座鏡頭移到機身外：尾砲，或往下看會被座艙擋住時
 var _aim_yaw := 0.0             ## 準星的世界方位
 var _aim_pitch := 0.0
 var _last_heading := 0.0
@@ -68,7 +69,7 @@ func _init(battle: BattleSim, camera: Camera3D, v: BattleView) -> void:
 
 
 func in_cockpit() -> bool:
-	return shot == Shot.COCKPIT and subject != null and subject.flying()
+	return shot == Shot.COCKPIT and not outside and subject != null and subject.flying()
 
 
 func set_mode(m: Mode) -> void:
@@ -138,10 +139,19 @@ func _seat_shot(p: Vector3, dt: float, real: float, a: float) -> void:
 	var heading := atan2(-subject.track.x, -subject.track.z)
 	if c.arm == SeatOps.Arm.LASER:
 		c.eye = p - body.y * 7.0
+		outside = true
 		if _hold_point != Vector3.ZERO and _idle_t > 0.02 and _glide_t <= 0.0:
 			_set_aim(c.eye.direction_to(_hold_point))
 	else:
-		c.eye = p + body * (_back_eye() * BattleView.PLANE_SCALE)
+		var low := (body.inverse() * c.aim).y
+		outside = c.arm == SeatOps.Arm.GUN or low < (-0.12 if outside else -0.2) or (body.inverse() * c.aim).z > 0.35      # 往下或往後看：像透視頭盔，不讓座艙擋住
+		c.belly = low < (0.06 if c.belly else -0.04)
+		if c.arm == SeatOps.Arm.GUN:      # 背上的砲塔看得到雙垂尾；往下打時換到機腹的砲位，不會被自己的機身擋住
+			c.eye = p + body * (Vector3(0.0, -4.5, 9.0) if c.belly else Vector3(0.0, 5.2, 7.5))
+		elif outside:
+			c.eye = p + body * Vector3(0.0, -5.5 if low < 0.0 else 5.0, 0.0)
+		else:
+			c.eye = p + body * (_back_eye() * BattleView.PLANE_SCALE)
 		_aim_yaw += wrapf(heading - _last_heading, -PI, PI) * 0.9
 		# 準星旁邊的敵機會把準星輕輕帶著走，手機上才跟得住
 		var near := _magnet(c)
