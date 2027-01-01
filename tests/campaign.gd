@@ -22,6 +22,14 @@ func _init() -> void:
 		m.allies = 8
 		m.foes = 8
 		m.weather = ["clear", "clear", "cloud", "rain", "storm", "fog"][rng.randi() % 6]
+		m.place = rng.randi() % 30       # 各種地形、任務與重點目標都要涵蓋
+		m.stage = rng.randi() % 4
+		var field := Theater.stage(m.place, m.stage, 4)
+		m.style = field[0]
+		m.kind = field[1] if not m.defend else Theater.defence(m.place, 20)
+		if m.defend and m.kind == Theater.Kind.AIR_RAID:
+			m.sam = 0
+		Terrain.prepare(m.place, m.style, m.stage)
 		var roles := []
 		if a.size() > 2:
 			roles = Array(a[2].split(",")).map(func(x: String) -> int: return int(x))

@@ -158,7 +158,7 @@ func shadow_text() -> String:
 
 
 func ground_power() -> float:
-	return sam * 60.0 + aaa * 25.0
+	return sam * 60.0 + aaa * 25.0 + Theater.assets(self).size() * 90.0
 
 
 func squad_power(index: int) -> float:
@@ -175,11 +175,7 @@ func predict(raw: Array) -> float:
 	var roles := resolve(raw)
 	if defend:
 		var hold := clampf(_logit(HOLD, features(roles).slice(0, 1)), 0.02, 0.98)
-		if with_aces(roles):      # ACE 隊不會輸，只怕人手太少、顧不到整條防線
-			hold = maxf(hold, clampf(1.5 - 0.32 * cap / aces, 0.1, 0.98) if cap > aces * 2 else 0.95)
 		return hold
-	if with_aces(roles):
-		return 0.98
 	if Squad.Order.STRIKE not in roles:
 		return 0.02           # 沒人帶對地飛彈，只能靠機砲掃射
 	return clampf(_logit(FIT, features(roles)), 0.02, 0.98)
@@ -188,7 +184,7 @@ func predict(raw: Array) -> float:
 ## 預估損失幾架（被擊落，含跳傘獲救）
 func predict_loss(raw: Array) -> float:
 	var roles := resolve(raw)
-	var going := range(roles.size()).filter(func(i: int) -> bool: return i != BattleSim.ACE_SQUAD and roles[i] != Squad.Order.NONE).size()      # ACE 隊不會有損失
+	var going := range(roles.size()).filter(func(i: int) -> bool: return roles[i] != Squad.Order.NONE).size()
 	if defend:
 		return _logit(HOLD_LOSS, features(roles).slice(0, 1)) * going * 4.0
 	return _logit(LOSS, features(roles)) * going * 4.0
@@ -224,8 +220,8 @@ static func _logit(w: Array, x: Array[float]) -> float:
 ## 防衛戰只看軍力比
 const HOLD := [0.21, 5.82]
 const HOLD_LOSS := [0.27, -4.88]
-const FIT := [-1.37, 3.86, -0.21, 1.25, 0.24, 0.57]
-const LOSS := [0.89, -3.03, 0.13, -0.43, 0.05, -0.82]
+const FIT := [-1.84, 3.19, -0.27, 1.35, 0.83, -1.0]
+const LOSS := [-0.34, -1.54, -0.05, 0.15, 0.33, 0.1]
 
 
 ## [ln(我方總空戰力 / 敵方總戰力), 對地小隊數, 牽制小隊數, 護航小隊數, 牽制與護航是否都有]

@@ -12,7 +12,7 @@ const REQUEST_TIME := 55.0
 const SIGHT := {"clear": 1.0, "cloud": 1.0, "rain": 0.8, "storm": 0.62, "fog": 0.5, "snow": 0.7}
 const REARM_LINE := 10500.0       ## 飛回這條線以南就能補彈
 const AFTER_TIME := 300.0        ## 目標達成後最多再打幾秒
-const FRONT_DAMAGE := 0.22       ## 每架沒被纏住的敵機每秒對防線的傷害
+const FRONT_DAMAGE := 0.12       ## 每架沒被纏住的敵機每秒對防線的傷害
 
 # 飛行模型（公尺、秒）。改這幾個數字就能調整能量感
 const GRAVITY := 17.0          ## 位能與動能互換的比例，比現實的 9.8 誇張
@@ -500,7 +500,7 @@ func _spawn(sq: Squad, slot: int, lane: int, lanes: int) -> Fighter:
 	f.callsign = "%s%d" % [sq.name, slot + 1]
 	var mine := sq.team == 0
 	f.pos = Vector3((slot - 1.5) * 260.0 + (lane - (lanes - 1) * 0.5) * 2600.0,
-		2800.0 + (lane % 3) * 1100.0 + rng.randf_range(-250, 250), (12000.0 if mine else -3200.0) + absf(slot - 1.5) * (120.0 if mine else -120.0))
+		2800.0 + (lane % 3) * 1100.0 + rng.randf_range(-250, 250), ((5500.0 if mission.defend else 12000.0) if mine else -3200.0) + absf(slot - 1.5) * (120.0 if mine else -120.0))
 	f.basis = Basis.looking_at(Vector3(0, 0, -1.0 if mine else 1.0))
 	f.prev_pos = f.pos
 	f.prev_basis = f.basis
@@ -1218,7 +1218,7 @@ func _railgun(g: Ground, dt: float) -> void:
 	g.charge = 3.0
 	_rail_target = pool[rng.randi() % pool.size()]
 	rail_aim = _rail_target.pos
-	_emit("rail_charge", _rail_target, {"pos": g.pos})
+	_emit("rail_charge", _rail_target, {"pos": g.pos, "to": rail_aim})
 
 
 ## 敵方預警機：在後方高空繞大圈
@@ -3116,7 +3116,7 @@ func _check_end() -> void:
 		var loose := 0
 		for e in team_flying(1):      # 有人盯著、而且靠得夠近，才算纏住
 			if not fighters.any(func(a: Fighter) -> bool:
-					return a.team == 0 and a.flying() and a.target == e and a.pos.distance_to(e.pos) < 2600.0):
+					return a.team == 0 and a.flying() and a.target == e and a.pos.distance_to(e.pos) < 3600.0):
 				loose += 1
 		if time > 20.0:
 			front = maxf(0.0, front - loose * FRONT_DAMAGE / 60.0 / (1.0 + 0.25 * mission.fortify))
