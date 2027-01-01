@@ -563,15 +563,6 @@ func handle(e: Dictionary) -> void:
 			_loose.append(beam)
 		"rail_own":
 			_rail_shot(e.who, e.pos, e.to)
-		"shield":                     # 雨傘擋掉飛彈
-			_add_ring(e.pos, cam.global_basis, Vector3.ZERO, SIDE[0], 90.0, 0.6, 0.9)
-			_add_ball(e.pos, Vector3.ZERO, Color(0.6, 0.85, 1.0), 30.0, 0.4, 2.2, true)
-			sfx.play_at("boom", e.pos, cam.global_position, -4.0)
-		"snipe":
-			sfx.play_at("launch", e.who.pos, cam.global_position, 2.0)
-		"charge":
-			_add_ring(e.who.pos - e.who.fwd() * 12.0, Basis.looking_at(e.who.fwd()), e.who.vel() * 0.6, SIDE[0], 110.0, 0.8, 0.9)
-			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
 		"special":                    # 王牌的特殊飛彈：離架時一圈震波，遠遠就看得出不一樣
 			sfx.play_at("launch", e.who.pos, cam.global_position, 5.0)
 			_add_ring(e.who.pos + e.who.fwd() * 15.0, Basis.looking_at(e.who.fwd()), e.who.vel(), SIDE[e.who.team], 120.0, 0.7, 0.9)
@@ -607,7 +598,7 @@ func handle(e: Dictionary) -> void:
 				_add_ball(f.pos - f.basis.y * 4.0 - f.fwd() * i * 6.0, f.vel() * 0.8 - f.fwd() * 40.0, Color(0.9, 0.93, 0.95), 20.0, 1.3, 1.0, false)
 		"charge":                     # 節拍衝進敵群：噴焰暴長，身後留下一串音爆環
 			var f: Fighter = e.who
-			_boost[f] = 4.0
+			_boost[f] = 8.0
 			sfx.play_at("boom", f.pos, cam.global_position, 2.0)
 			for i in 4:
 				_add_ring(f.pos - f.fwd() * (10.0 + i * 34.0), Basis.looking_at(f.fwd()), f.vel() * 0.35, SIDE[0], 60.0 + i * 26.0, 0.7 + i * 0.16, 1.0)
