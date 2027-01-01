@@ -677,7 +677,7 @@ func _draw_caption() -> void:
 	if big_map() or rig.shot != CameraRig.Shot.STUNT or rig.why == "":
 		return
 	var a := clampf(rig._shot_t * 4.0, 0.0, 1.0)
-	var y := size.y * 0.6
+	var y := size.y * 0.53
 	_text(Vector2(size.x * 0.5 - 400, y), rig.subject.nick, 26, Color(ALLY if rig.subject.team == 0 else FOE, a), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	_text(Vector2(size.x * 0.5 - 400, y + 38), rig.why if rig.outcome == "" else rig.outcome, 32, Color(1, 1, 1, a), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	var from: Vector3 = view.pose(rig.subject, alpha)
