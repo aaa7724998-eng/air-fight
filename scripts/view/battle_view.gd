@@ -48,6 +48,13 @@ var _warm_left := 6
 var _flak_heard := 0.0
 var _barrage_t := 0.0
 var _burst := {}               ## 已經炸開過的高射砲彈
+var _rush := ColorRect.new()
+var _rush_k := 0.0
+var _rush_flash := 0.0
+var _alarm_t := 0.0            ## 警示燈與心跳的相位
+var _alarm := 0.0
+var _blaze := Vector3.ZERO     ## 照進座艙的光
+var _volley := 0               ## 剛齊射的飛彈，還有幾枚要畫成藍白粗尾
 var _awacs: Node3D             ## 預警機，在我方後方高空繞圈，純佈景
 
 
@@ -147,7 +154,7 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		muzzle.hide()
 		mi.add_child(muzzle)
 		var canopy := MeshInstance3D.new()
-		canopy.mesh = _canopy
+		canopy.mesh = BackSeat.canopy() if f.prime and not enemy else _canopy
 		canopy.name = "Canopy"
 		mi.add_child(canopy)
 		if not enemy or sim.is_duel:
@@ -156,6 +163,10 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 			inside.name = "Cockpit"
 			inside.hide()
 			mi.add_child(inside)
+		if f.prime and not enemy:
+			var back := BackSeat.new()
+			back.hide()
+			mi.add_child(back)
 		var pivot := Node3D.new()
 		pivot.add_child(mi)
 		add_child(pivot)
@@ -196,6 +207,16 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		_awacs.get_node("DISH").position = Vector3(0, 9.4, 7)
 		add_child(_awacs)
 	rig = CameraRig.new(sim, cam, self)
+	var layer := CanvasLayer.new()      # 王牌時刻的藍邊，在介面底下
+	layer.layer = 0
+	_rush.material = ShaderMaterial.new()
+	_rush.material.shader = load("res://shaders/rush.gdshader")
+	_rush.material.set_shader_parameter("noise", World.ground_noise())
+	_rush.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rush.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_rush.hide()
+	layer.add_child(_rush)
+	add_child(layer)
 	_warm_up()
 
 
@@ -516,6 +537,31 @@ func handle(e: Dictionary) -> void:
 				_fx.append({"kind": "debris", "pos": f.pos, "vel": v, "t": 0.0, "life": 2.2,
 					"trail": _ribbon(1.6, Color(0.95, 0.95, 0.95, 0.5), 1.3, 6.0)})
 			sfx.play_at("launch", f.pos, cam.global_position, -10.0)
+			if f == sim.seat:      # 就在自己旁邊：兩側噴出，照亮整個座艙
+				_blaze = Vector3(3.6, 2.3, 1.1)
+				for s: float in [-1.0, 1.0]:
+					for i in 5:
+						_add_ball(f.pos + f.basis * Vector3(s * 7.0, -2.0, 4.0 + i * 4.0), f.vel() + f.basis * Vector3(s * (62.0 + i * 16.0), 20.0 - i * 9.0, 26.0 + i * 14.0), Color(1.0, 0.88, 0.66), 7.0, 1.5, 2.2, true)
+				rig.shake(0.35)
+		"evaded":
+			if e.who == sim.seat and e.who != null:
+				_near_miss(e.who)
+		"called":
+			rig.shake(0.5)
+		"unleash":
+			_rush_flash = 0.55
+		"released":
+			_volley = maxi(int(e.get("count", 1)) * 2, 1)
+			_rush_flash = 1.0
+			_blaze = Vector3(1.6, 2.4, 4.2)
+			rig.shake(1.3)
+			var f: Fighter = e.who
+			sfx.play_at("launch", f.pos, cam.global_position, 6.0)
+			for i in 3:
+				_add_ring(f.pos + f.fwd() * (20.0 + i * 50.0), Basis.looking_at(f.fwd()), f.vel() * (1.0 + i * 0.1), SIDE[0], 70.0 + i * 55.0, 0.7 + i * 0.2, 0.9)
+			for i in 14:
+				var out := f.basis.x * randf_range(-1, 1) + f.basis.y * randf_range(-0.9, 0.2)
+				_add_ball(f.pos + out * 9.0, f.vel() * 0.72 + out * 60.0, Color(0.86, 0.9, 0.96), randf_range(18, 34), randf_range(0.8, 1.6), 1.0, false)
 		"down":
 			var f: Fighter = e.who
 			var killer: Fighter = e.get("target")
@@ -784,7 +830,12 @@ func render(dt: float, real: float, a: float) -> void:
 		muzzle.scale = Vector3.ONE * randf_range(1.8, 3.0)
 		if body.has_node("Cockpit"):
 			var inside := rig.in_cockpit() and f == rig.subject
-			body.get_node("Cockpit").visible = inside
+			var rear := inside and f == sim.seat
+			body.get_node("Cockpit").visible = inside and not rear
+			if body.has_node("Back"):
+				body.get_node("Back").visible = rear
+				if rear:
+					_crew(f, body.get_node("Back"), a, dt)
 			body.get_node("Canopy").visible = not inside
 		for jet: MeshInstance3D in body.get_node("Burner").get_children():
 			var length := clampf(f.throttle * 1.3, 0.25, 1.4) * randf_range(0.94, 1.06)
@@ -811,6 +862,7 @@ func render(dt: float, real: float, a: float) -> void:
 		if f.wind or f.drift:
 			_slip_air(f, node.transform, dt, eye)
 		_wounds(f, node, dt, eye)
+	_seat_feel(dt, real, eye)
 	_move_sites(dt)
 	_barrage(dt)
 	if _awacs:
@@ -836,6 +888,63 @@ func render(dt: float, real: float, a: float) -> void:
 	_update_fx(dt, eye)
 	_update_tracers(dt, a, eye)
 	_update_streaks(dt, eye)
+
+
+## 前座的燕子：看向正在處理的東西，身體隨過載晃動
+func _crew(f: Fighter, back: BackSeat, a: float, dt: float) -> void:
+	var at := Vector3.ZERO
+	var m := sim.incoming(f)
+	var foe: Fighter = f.threat if f.threat and f.threat.flying() else (f.target if f.target and f.target.flying() else null)
+	if m:
+		at = missile_pos(m, a)
+	elif foe:
+		at = pose(foe, a)
+	elif f.goal and f.goal.alive():
+		at = f.goal.pos
+	var look := f.basis.inverse() * (at - f.pos) if at != Vector3.ZERO else Vector3.ZERO
+	var pull := f.basis.inverse() * f.turn_accel * (8.0 / maxf(f.speed * BattleSim.TURN_RATE, 1.0))
+	back.animate(look, pull + Vector3.UP, dt)
+
+
+## 坐在後座的身體感：飛彈逼近時紅燈越閃越快、機身跟著震；熱焰彈和齊射的光照進艙內；王牌時刻的藍邊
+func _seat_feel(dt: float, real: float, eye: Vector3) -> void:
+	var f := sim.seat
+	var near := 1.0e9
+	if f and f.flying():
+		for m in sim.missiles:
+			if m.target == f and not m.dead:
+				near = minf(near, m.pos.distance_to(f.pos))
+	var hot := near < 9000.0
+	var urge := 1.0 - clampf(near / 3200.0, 0.0, 1.0)
+	_alarm_t += real * lerpf(1.7, 5.5, urge)
+	var beat := pow(maxf(sin(_alarm_t * TAU), 0.0), 0.6)
+	_alarm = move_toward(_alarm, beat * lerpf(0.55, 1.0, urge) if hot else 0.0, real * 14.0)
+	_blaze *= exp(-3.2 * real)
+	if hot and rig.in_cockpit() and rig.subject == f:
+		rig.shake(0.1 + 0.34 * urge * beat)
+	var mat := BackSeat.material()
+	mat.set_shader_parameter("alarm", _alarm)
+	mat.set_shader_parameter("blaze", _blaze)
+	_rush_k = move_toward(_rush_k, 1.0 if sim.rage_t > 0.0 else 0.0, real * (4.0 if sim.rage_t > 0.0 else 1.6))
+	_rush_flash = move_toward(_rush_flash, 0.0, real * 2.4)
+	_rush.visible = (_rush_k > 0.001 or _rush_flash > 0.001) and rig.subject == f
+	if _rush.visible:
+		_rush.material.set_shader_parameter("strength", _rush_k)
+		_rush.material.set_shader_parameter("flash", _rush_flash * _rush_flash)
+
+
+## 甩掉的飛彈從座艙罩旁邊擦過去，拖著一道煙衝到前方
+func _near_miss(f: Fighter) -> void:
+	var s := 1.0 if randf() < 0.5 else -1.0
+	var mi := MeshInstance3D.new()
+	mi.mesh = _rocket
+	mi.basis = Basis.looking_at(f.fwd()).scaled(Vector3.ONE * 1.6)
+	add_child(mi)
+	var from := f.pos + f.basis * Vector3(s * 24.0, 11.0, 210.0)
+	_fx.append({"kind": "flyby", "node": mi, "pos": from, "vel": f.vel() + f.basis * Vector3(-s * 7.0, 4.0, -430.0), "t": 0.0, "life": 2.6,
+		"trail": _ribbon(2.4, Color(SIDE[1].lerp(Color.WHITE, 0.5), 0.9), 2.6, 9.0)})
+	sfx.play_at("launch", f.pos, cam.global_position, 4.0)
+	rig.shake(0.9)
 
 
 ## 不看數字也知道傷得多重：七成以下一縷薄煙，三成五以下濃煙帶火，快墜毀時開始掉碎片
@@ -1072,6 +1181,15 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 			var tr := _ribbon(2.6, Color(SIDE[m.team].lerp(Color.WHITE, 0.45), 0.85), 2.8, 8.0)
 			tr.max_points = 110
 			tr.spacing = 22.0
+			if _volley > 0 and m.owner and m.owner == sim.seat:      # 王牌時刻：一排藍白光尾同時散開
+				_volley -= 1
+				holder.scale = Vector3.ONE * 1.5
+				tr.width = 4.2
+				tr.grow = 15.0
+				tr.fade_time = 6.0
+				tr.color = Color(0.62, 0.86, 1.0, 0.95)
+				tr.max_points = 160
+				_add_ball(m.pos, m.dir * m.speed * 0.8, Color(0.6, 0.85, 1.0), 42.0, 0.45, 2.6, true)
 			if m.salvo:      # 齊射：又粗又長的白煙，火焰也放大
 				holder.scale = Vector3.ONE * 2.2
 				tr.width = 8.0
