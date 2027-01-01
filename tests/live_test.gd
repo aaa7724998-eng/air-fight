@@ -33,7 +33,7 @@ func _wing() -> void:
 	var seen := {}
 	for i in 60 * 120:
 		sim.step(1.0 / 60.0)
-		if i == 60 * 50 and sim.op.at == 0:      # 推進到第一個據點，紙鶴才有防空可打
+		if i > 60 * 50 and not sim.op.stage().units.any(func(g: Ground) -> bool: return g.weapon != ""):      # 推進到有防空的據點，紙鶴才有東西打
 			sim.op.stage().done = true
 			sim.op.rest = 0.0
 		for e in sim.drain():
