@@ -4,6 +4,7 @@ render_mode depth_draw_never, shadows_disabled;
 
 uniform sampler2D depth_map : filter_linear, repeat_disable;     // 1 = 海平面，0 = 深水
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+uniform float tight = 1.0;      // 和地形網格相同的疏密
 varying vec3 at;
 
 void vertex() {
@@ -13,7 +14,11 @@ void vertex() {
 }
 
 void fragment() {
-	float d = texture(depth_map, UV).r;
+	vec2 g = UV * 2.0 - 1.0;
+	float b = max(1.0 - tight, 0.0001);
+	g = sign(g) * (-tight + sqrt(tight * tight + 4.0 * b * abs(g))) / (2.0 * b);
+	float size = float(textureSize(depth_map, 0).x);
+	float d = texture(depth_map, (g * 0.5 + 0.5) * (size - 1.0) / size + 0.5 / size).r;
 	float n = texture(noise, at.xz / 330.0 + TIME * 0.004).r;
 	float shallow = smoothstep(0.08, 0.95, d);
 	float wave = sin((1.0 - d) * 26.0 + TIME * 0.7 + n * 7.0);
