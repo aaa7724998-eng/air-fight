@@ -24,6 +24,7 @@ var level := -1                ## 測試時可指定敵情強度 0~2
 var mission: Mission
 var copilot := true             ## 玩家是燕子的副駕，指揮由 AI 接手；false = 舊的指揮官模式（測試用）
 var campaign: Campaign          ## null = 單場出擊
+var _pod: PodView             ## 導引莢艙的熱影像
 var _down_t := 0.0             ## 副駕跳傘後經過的秒數
 var target := -1               ## 正在進攻的省份
 var map: MapScreen
@@ -129,7 +130,13 @@ func _new_battle() -> void:
 	add_child(view)
 	view.setup(sim, sfx)
 	view.night = 1.0 if mission.night else 0.0
+	if copilot and _pod == null:
+		_pod = PodView.new()
+		_ui.add_child(_pod)
+		_ui.move_child(_pod, 0)
 	hud = CopilotHud.new() if copilot else Hud.new()
+	if copilot:
+		(hud as CopilotHud).teach = battle_seed < 0 and (campaign == null or campaign.log_seat.sorties < 2)
 	_ui.add_child(hud)
 	hud.setup(sim, view)
 	if copilot and _cam_mode == CameraRig.Mode.DIRECTOR:
@@ -207,6 +214,8 @@ func _process(real: float) -> void:
 	var a := clampf(_acc / STEP, 0.0, 1.0)
 	radio.update(real)
 	_weather.cockpit = view.rig.in_cockpit()
+	if _pod:
+		_pod.strength = move_toward(_pod.strength, 1.0 if view.rig.shot == CameraRig.Shot.POD else 0.0, real * 6.0)
 	view.render(dt, real, a)
 	hud.tick(real, a)
 
@@ -227,6 +236,8 @@ func _notification(what: int) -> void:
 # ---------------------------------------------------------------- 選單
 
 func _open_panel(shade: float) -> VBoxContainer:
+	if _pod:
+		_pod.strength = 0.0
 	for card in get_tree().get_nodes_in_group("boss_card"):      # 離開戰場時，王牌名牌不要留在別的畫面上
 		card.queue_free()
 	_close_panel()

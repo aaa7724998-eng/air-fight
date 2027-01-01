@@ -238,6 +238,10 @@ func _war(type: String, e: Dictionary) -> void:
 		"shielded":
 			if e.told:
 				_push(TOWER, "", "tower", "飛彈被攔截！先拆掉反飛彈的，不然打不進去！", 7, 8.0, 0.0)
+		"marked":                     # 後座標了目標，燕子偶爾會應一聲
+			if clock - _last_said.get("marked", -99.0) > 11.0 and randf() < 0.6:
+				_last_said["marked"] = clock
+				_push(e.who.callsign, e.who.nick, e.who.persona, "是。", 5, 2.5, 0.15)
 		"rearm", "rearmed":
 			if e.who and not e.who.quiet:
 				_push(e.who.callsign, e.who.nick, e.who.persona, _fresh(WarLines.REARM if type == "rearm" else WarLines.REARMED), 4, 6.0, 0.0)

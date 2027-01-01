@@ -49,7 +49,7 @@ func _lines() -> int:
 			bad += 1
 			print("缺字: ", src_enemy[i])
 	for path: String in ["res://scripts/view/hud.gd", "res://scripts/main.gd", "res://scripts/view/brief_screen.gd", "res://scripts/campaign/diplomacy.gd",
-			"res://scripts/campaign/news_desk.gd", "res://scripts/campaign/general_staff.gd", "res://scripts/campaign/campaign.gd", "res://scripts/radio/radio_director.gd"]:
+			"res://scripts/campaign/news_desk.gd", "res://scripts/campaign/general_staff.gd", "res://scripts/campaign/campaign.gd", "res://scripts/radio/radio_director.gd", "res://scripts/view/copilot_hud.gd", "res://scripts/campaign/high_command.gd", "res://scripts/campaign/map_screen.gd", "res://scripts/radio/war_lines.gd"]:
 		var src := FileAccess.get_file_as_string(path)
 		for i in src.length():
 			if src.unicode_at(i) > 127 and not font.has_char(src.unicode_at(i)):

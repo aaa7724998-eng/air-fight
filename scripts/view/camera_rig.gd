@@ -20,6 +20,7 @@ var subject: Fighter
 var follow: Fighter             ## 玩家指定的人；null = 自動挑
 var head := Quaternion.IDENTITY ## 飛行員頭部相對機身的朝向
 var gazing_at := "前方"
+var slow_t := 0.0               ## 新手教學時放慢的剩餘秒數
 var back_seat := false          ## 玩家是副駕：從後座看，視線跟著標定的目標
 var pod_error := 9.0            ## 莢艙準星偏離目標幾度
 var _pod := Vector2.ZERO        ## 莢艙準星的偏移（度）
@@ -278,6 +279,7 @@ func _should_cut() -> bool:
 func update(dt: float, real: float, a: float) -> void:
 	_dt = dt
 	_shot_t += dt
+	slow_t -= real
 	_drag_idle += real
 	if _drag_idle > 2.0:
 		_drag = _drag.lerp(Vector2.ZERO, 1.0 - exp(-3.0 * real))
@@ -374,7 +376,7 @@ func _stunt_shot(p: Vector3, dt: float, real: float, a: float) -> void:
 ## 特技鏡頭前兩秒放慢，讓人看清楚來龍去脈；王牌時刻時間幾乎停住
 func pace() -> float:
 	if back_seat:
-		return 0.32 if sim.rage_t > 0.0 else 1.0
+		return 0.32 if sim.rage_t > 0.0 or slow_t > 0.0 else 1.0
 	if shot != Shot.STUNT or mode != Mode.DIRECTOR:
 		return 1.0
 	return lerpf(0.4, 1.0, smoothstep(1.0, 2.2, _shot_t))
@@ -461,7 +463,8 @@ func _cockpit(p: Vector3, dt: float, real: float, a: float) -> void:
 		yaw = atan2(-dir.x, -dir.z)
 		if absf(yaw) > 2.0 and signf(yaw) != signf(_yaw) and absf(_yaw) > 0.8:
 			yaw = HEAD_YAW * signf(_yaw)          # 正後方：留在原來那一側，不要繞過去
-	yaw = clampf(yaw + _drag.x, -HEAD_YAW, HEAD_YAW)
+	var reach := 2.05 if back_seat else HEAD_YAW
+	yaw = clampf(yaw + _drag.x, -reach, reach)
 	var pitch := clampf(asin(clampf(dir.y, -1.0, 1.0)) + _drag.y, -0.45, 1.25)
 	# 臨界阻尼彈簧：起步和停下都平順
 	var w := float(HEAD_SPEED.get(subject.persona, 5.0)) * 1.7

@@ -119,7 +119,7 @@ func _initialize() -> void:
 				await process_frame
 			d.index = 0
 			d.position = root.get_final_transform() * (root.get_visible_rect().size * 0.5)
-			d.relative = off * 40.0
+			d.relative = root.get_final_transform().basis_xform(off * 40.0)
 			Input.parse_input_event(d)
 			await process_frame
 		_touch(0, root.get_visible_rect().size * 0.5, false)

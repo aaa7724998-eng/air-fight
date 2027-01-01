@@ -1,7 +1,17 @@
 # 空戰指揮官（air-fight）
 
-你是「高塔」：在架空世界裡選一個國家，看敵情決定打哪裡、派哪一隊做什麼。
-每個省份要攻破好幾個階段才拿得下來，其他國家也會互相攻伐、來搶你的地。飛行和戰鬥都由小隊自己處理。
+你是「燕子」的副駕：世界第一的王牌負責飛，你坐在後座，決定打誰、什麼時候發射、什麼時候閃。他幾乎不說話，只會回答「是」或「不是」。
+戰爭由總部的 AI 指揮（`high_command.gd` 管戰役、`BattleSim._command_ally` 管戰場），輪到 ACE 隊時會通知你登機。
+
+- **標定**：點敵機或設施，燕子就飛過去；不點他會自己判斷。
+- **發射**：空對空要等鎖定；對地飛彈離架後切到導引莢艙，拖曳畫面把目標留在圈裡，壓得越穩威力越大、越不會被攔截。
+- **閃避**：紅圈縮到左側盤緣（命中前 0.5~1.9 秒）時喊方向，幾乎一定甩掉；太早沒用。干擾讓遠處的飛彈變鈍但會過熱，熱焰彈用來補救。
+- **默契**：命中、閃過會累積，被打中會掉。滿了可以「交給你了」：時間變慢，點最多六個目標一次齊射。
+- **功勳**：每場換功勳，升級雷達、熱焰彈、干擾器、導引莢艙。
+- 被擊落會一起跳傘，剩下的戰鬥快轉帶過。
+
+下面提到的部署、外交、派遣都由 AI 執行。舊的指揮官模式還在（`main.copilot = false`），目前只給測試用。
+
 自用專案，目標機型 POCO X8 Pro Max（Android、arm64），使用 Godot 4.7.2。
 
 **世界是即時的。** 地圖上的時鐘一直走（可暫停、慢、快、極快），所有國家的戰線同時在打：前線一點一點推進、部隊調動、日夜與天氣變化。
@@ -104,6 +114,9 @@ tests/run_campaign.sh 6 1,1,2                  # 固定分配（1 牽制 2 打�
 DEFEND=1 tests/run_campaign.sh 25                # 防衛戰的擬合
 godot --headless -s tests/world_test.gd -- 2   # 世界推演（機器人指揮官；加 idle = 玩家完全不動）
 godot --headless -s tests/play_test.gd -- 1 5  # 用真正的主程式連打 5 場，走完戰役與戰鬥的每個環節
+godot --headless -s tests/seat_test.gd -- ok 6   # 副駕的影響力：none 不操作、ok 普通、pro 熟練；hq 只推演 AI 總部
+godot --headless --fixed-fps 20 -s tests/copilot_test.gd -- <輸出資料夾>  # 用觸控事件玩一場副駕；有畫面時會截圖
+godot --headless -s tests/end_test.gd -- 0 4   # 每場戰役都要能自己結束
 godot --headless -s tests/live_test.gd         # 撤退掩護、王牌、天氣與雲、增援、分兵、王牌屠殺（可指定單項）
 godot --headless -s tests/siege_test.gd -- 0 4  # 直衝主目標 vs 先拆重點目標的勝率與損失
 godot --fixed-fps 60 -s tests/stunt_shot.gd -- <輸出資料夾>  # 特技鏡頭同框率

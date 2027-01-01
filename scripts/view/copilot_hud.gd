@@ -20,6 +20,10 @@ var _verdict := ""
 var _verdict_t := 0.0
 var _fire_t := 0.0
 var _holding_jam := false
+var teach := false             ## 頭幾場：第一次遇到狀況時教一次怎麼做
+var _tip := ""
+var _tip_t := 0.0
+var _taught := {}
 
 
 func setup(battle: BattleSim, v: BattleView) -> void:
@@ -45,6 +49,9 @@ func tick(real: float, a: float) -> void:
 	_verdict_t -= real
 	_fire_t -= real
 	sim.set_jam(_holding_jam)
+	_tip_t -= real
+	if teach:
+		_teach()
 	super(real, a)
 
 
@@ -58,7 +65,37 @@ func _layout() -> void:
 	_jam = Vector2(size.x - m.y - 226.0, size.y - 226.0)
 	_next = Vector2(size.x - m.y - 76.0, size.y - 262.0)
 	_radar = Vector2(m.x + RADAR_R - 10.0, RADAR_R + 8.0)
-	_rage = Rect2(size.x * 0.5 - 150.0, size.y - 176.0, 300, 62)
+	_rage = Rect2(size.x * 0.5 - 150.0, size.y - 262.0, 300, 62)
+
+
+## 一次只教一件事，而且在真正需要的那一刻才教
+func _teach() -> void:
+	if _tip_t > 0.0 or not sim.seat.flying():
+		return
+	var soon := INF
+	for m in sim.missiles:
+		if m.target == sim.seat:
+			soon = minf(soon, sim._time_to_hit(m))
+	var say_ := func(key: String, text: String, slow := 0.0) -> bool:
+		if _taught.has(key):
+			return false
+		_taught[key] = true
+		_tip = text
+		_tip_t = 5.5
+		view.rig.slow_t = slow
+		return true
+	if soon < 2.3 and say_.call("dodge", "飛彈來了！紅圈縮到左邊的盤子時，按任何一個方向喊閃避", 3.5):
+		return
+	if soon > 2.5 and soon < 6.0 and _taught.has("dodge") and say_.call("jam", "飛彈還遠時，按住「干擾」讓它變鈍；貼近時用「熱焰彈」補救"):
+		return
+	if sim.time > 3.0 and say_.call("mark", "燕子負責飛，你負責打。點畫面上的紅色目標，或按「換目標」，他就會飛過去"):
+		return
+	if sim.shot_state() == "ok" and say_.call("fire", "目標框閃動時就能發射，按右下的「發射」"):
+		return
+	if view.rig.shot == CameraRig.Shot.POD and say_.call("pod", "拖曳畫面，把目標留在圈裡。壓得越穩，飛彈越痛，也越不會被攔截"):
+		return
+	if sim.sync >= 100.0 and say_.call("rage", "默契滿了！按「燕子，交給你了」，點出最多六個目標，一次齊射"):
+		return
 
 
 # ---------------------------------------------------------------- 輸入
@@ -202,6 +239,12 @@ func _draw() -> void:
 	_draw_top()
 	if sim.seat.flying():
 		_draw_controls()
+	if _tip_t > 0.0:
+		var a := minf(1.0, _tip_t * 2.0)
+		var w := _font.get_string_size(_tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x + 50.0
+		var r := Rect2(size.x * 0.5 - w * 0.5, size.y * 0.3, w, 54)
+		_box(r, Color(0.02, 0.14, 0.3, 0.9 * a), Color(ALLY, a), 2.5)
+		_text(r.position + Vector2(0, 36), _tip, 25, Color(1, 1, 1, a), HORIZONTAL_ALIGNMENT_CENTER, w)
 	_draw_radio()
 
 
