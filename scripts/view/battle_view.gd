@@ -86,7 +86,7 @@ static func _role(f: Fighter) -> int:
 func setup(battle: BattleSim, sound: Sfx) -> void:
 	sim = battle
 	sfx = sound
-	cam.far = 26000.0
+	cam.far = 38000.0
 	cam.near = 0.2
 	add_child(cam)
 	cam.make_current()

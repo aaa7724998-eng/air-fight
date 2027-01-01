@@ -46,6 +46,7 @@ func _init(world: World) -> void:
 
 
 func _ready() -> void:
+	_deck_mat.render_priority = -1
 	_deck_mat.shader = load("res://shaders/overcast.gdshader")
 	_deck_mat.set_shader_parameter("noise", World.ground_noise())
 	var sheet := PlaneMesh.new()
@@ -144,7 +145,7 @@ func _apply(dt: float) -> void:
 	sky.sky_cover_modulate = Color(1, 1, 1, 1) * _night * (1.0 - grey)
 	var env := _world.env
 	env.fog_light_color = haze + Color(0.22, 0.25, 0.32) * lit
-	_world.fog = 0.00007 * float(_now[2])
+	_world.fog = 0.00005 * float(_now[2])
 	env.ambient_light_energy = lerpf(0.9, 2.3, _night) + lit * 1.6
 	var sun := _world.sun
 	sun.light_color = (look[7] as Color).lerp(Color(0.55, 0.68, 1.0), _night)      # 夜裡當作月光

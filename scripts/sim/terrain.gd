@@ -13,12 +13,18 @@ const BASE := Vector3(1300, 45, -6000)
 static var BASE_ISLAND := 2
 static var shape := "isles"
 
+static var place := -1
+## 主島上的河：dir 流向、side 垂直方向、off 離基地的偏移、amp / wave / ph 蜿蜒、from 源頭湖的位置、lake 湖半徑（座標相對 BASE）
+static var rivers: Array = []
+
 static var _noise: Array[FastNoiseLite] = []
 static var _coast: Array[PackedVector2Array] = []
 
 
 ## 依世界地圖上的地點產生戰場；戰場中心固定在 BASE，周圍地形依省份的樣式變化
-static func prepare(place: int, style := "", stage := 0) -> void:
+static func prepare(where: int, style := "", stage := 0) -> void:
+	place = where
+	rivers = []
 	_noise = []
 	_coast = []
 	ISLANDS = DEFAULT
@@ -56,6 +62,45 @@ static func prepare(place: int, style := "", stage := 0) -> void:
 				list.append([p, radius, r.randf_range(450.0, 1100.0), r.randi() % 1000])
 				break
 	ISLANDS = list
+	_dig(stage)
+
+
+## 決定河道。離基地至少 1.2 公里，不切過戰車和車隊走的南北、東西中線
+static func _dig(stage: int) -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([place, stage, 77])
+	var plan: Array = {"plain": [-1900.0, 320.0, -5600.0, 620.0], "mountain": [-2300.0, 380.0, -5200.0, 560.0], "mesa": [-2100.0, 420.0, -7200.0, 480.0],
+		"valley": [-1350.0, 130.0, -6200.0, 420.0], "bay": [-2300.0, 300.0, -3000.0, 460.0], "isles": [-1750.0, 170.0, -1300.0, 300.0]}.get(shape, [])
+	if plan.is_empty():
+		return
+	var flip := 1.0 if r.randf() < 0.5 else -1.0
+	var dir := Vector2(flip, 0).rotated(r.randf_range(-0.1, 0.1))
+	rivers.append({"dir": dir, "side": Vector2(0, 1), "off": plan[0], "amp": plan[1], "wave": r.randf_range(0.0016, 0.0021), "ph": r.randf() * TAU, "from": plan[2], "lake": plan[3]})
+	if shape in ["plain", "mountain"]:      # 遠處的第二條，南北向
+		rivers.append({"dir": Vector2(0, 1), "side": Vector2(1, 0), "off": 5600.0 * flip, "amp": 420.0, "wave": 0.0013, "ph": r.randf() * TAU, "from": -3600.0, "lake": 380.0})
+
+
+## 離河岸或湖岸多遠（公尺，相對 BASE 的座標）；負值在水裡，沒有河時是很大的數
+static func river_dist(x: float, z: float) -> float:
+	var best := 1.0e9
+	var p := Vector2(x, z)
+	for v: Dictionary in rivers:
+		var u := p.dot(v.dir)
+		var from: float = v.from
+		var k := maxf(u, from)
+		var mid: float = v.off + v.amp * (sin(k * v.wave + v.ph) + 0.32 * sin(k * v.wave * 2.7 + v.ph * 2.0))
+		var off := p.dot(v.side) - mid
+		var width := 46.0 + clampf((k - from) * 0.004, 0.0, 44.0)
+		best = minf(best, (absf(off) if u >= from else Vector2(from - u, off).length()) * 0.88 - width)
+		var pond := Vector2(u - from, off)
+		if pond.length_squared() < 9.0e6:
+			best = minf(best, pond.length() - v.lake * (1.0 + 0.16 * sin(pond.angle() * 3.0 + v.ph) + 0.08 * sin(pond.angle() * 5.0)))
+	return best
+
+
+## 世界座標的這一點是不是水面（海、河、湖）
+static func is_water(p: Vector3) -> bool:
+	return height(p) <= 0.5
 
 
 ## 雲：[中心, 半徑]。模擬和畫面共用；躲進雲裡不容易被鎖定
@@ -108,8 +153,19 @@ static func _setup() -> void:
 		_noise.append(n)
 
 
-## 第 i 座島在局部座標的高度，海平面以下為負
+## 第 i 座島在局部座標的高度，海平面以下為負。主島會再切出河谷和湖盆
 static func island_height(i: int, x: float, z: float) -> float:
+	var h := _land_height(i, x, z)
+	if i != BASE_ISLAND or rivers.is_empty() or h < -8.0 or x * x + z * z < 640000.0:
+		return h
+	var d := river_dist(x, z)
+	if d > 2600.0:
+		return h
+	var slope := maxf(d - 260.0, 0.0)      # 兩岸先是平緩的河階，再往上接山坡
+	return minf(h, -9.0 + minf(d, 0.0) * 0.05 + 24.0 * smoothstep(0.0, 70.0, d) + maxf(d, 0.0) * 0.05 + slope * slope * 0.0005)
+
+
+static func _land_height(i: int, x: float, z: float) -> float:
 	if _noise.is_empty():
 		_setup()
 	var radius: float = ISLANDS[i][1]
@@ -141,7 +197,7 @@ static func island_height(i: int, x: float, z: float) -> float:
 			return lerpf(BASE.y, lake, smoothstep(900.0, 1150.0, d))
 		"bay":                           # 往 +z 開口的海灣，港口在灣底
 			h = lerpf(BASE.y, h, smoothstep(900.0, 1600.0, d))
-			var cut := smoothstep(620.0, 760.0, z) * (1.0 - smoothstep(1000.0, 1500.0, absf(x)))
+			var cut := smoothstep(620.0, 760.0, z) * (1.0 - smoothstep(1000.0, 1500.0, absf(x) + (sin(z * 0.0021) * 210.0 + sin(z * 0.0049 + signf(x)) * 130.0 - 340.0) * smoothstep(1100.0, 2000.0, z)))
 			return lerpf(h, -18.0, cut)
 	return lerpf(BASE.y, h, smoothstep(0.32, 0.5, len))
 
