@@ -201,7 +201,13 @@ func _initialize() -> void:
 		sim._quiet_t = maxf(sim._quiet_t, 10.0)
 		return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying() and f.pos.distance_to(sim.seat.pos) < 2200.0), 25.0)
 	_check(_all_seen(sim), "每一架在飛的敵機都看得到模型")
-	var fired := await _until(func() -> bool: return sim.turret_hot > 0.0, 25.0)
+	var fired := await _until(func() -> bool:
+		for f in sim.fighters:        # 放一架到正後方，不靠運氣等追兵
+			if f.team == 1 and f.flying():
+				f.pos = sim.seat.pos - sim.seat.fwd() * 900.0
+				f.prev_pos = f.pos
+				break
+		return sim.turret_hot > 0.0, 6.0)
 	_check(fired, "有人咬上來，尾砲塔自己開火")
 	await _shot("c_gun")
 	# 對地要先有空優
