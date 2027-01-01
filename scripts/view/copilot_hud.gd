@@ -411,6 +411,8 @@ func _draw_orders() -> void:
 
 ## 只標真正要打的：這一項命令的目標、鎖住的、燕子指的
 func _draw_targets() -> void:
+	if view.rig._dive > 0.3 and view.rig.in_cockpit():      # 正低頭看螢幕
+		return
 	var op := sim.op
 	var laser := sim.crew.arm == SeatOps.Arm.LASER
 	var g_who: Object = sim.crew.gesture.get("who")
@@ -472,6 +474,8 @@ func _frame(at: Vector3, s: float, c: Color, label: String, w := 2.0, hp := -1.0
 
 ## 準星：每種武器長得完全不同，一眼就知道手上拿什麼
 func _draw_sight() -> void:
+	if view.rig.busy():
+		return
 	var c := sim.crew
 	var mid := size * 0.5
 	match c.arm:

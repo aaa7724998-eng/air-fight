@@ -18,6 +18,7 @@ var rig: CameraRig
 
 var _planes := {}              ## Fighter -> Node3D
 var _trails := {}              ## Fighter -> Array[Ribbon]
+var _ghost: Ghost              ## 玩家座機的透視效果
 var _hulls := {}               ## 機體網格快取
 var _smoke := {}               ## Fighter -> Ribbon
 var _missiles := {}            ## Missile -> {node, trail}
@@ -236,6 +237,8 @@ func _enlist(f: Fighter) -> void:
 	pivot.add_child(mi)
 	add_child(pivot)
 	_planes[f] = pivot
+	if f == sim.seat:
+		_ghost = Ghost.new(mi)
 	for jet: MeshInstance3D in burner.get_children():
 		jet.set_instance_shader_parameter("foe", float(f.team))
 	mi.set_meta("full", Vector2i(maxi(f.missiles, 1), maxi(f.agm, 1)))
@@ -925,6 +928,8 @@ func render(dt: float, real: float, a: float) -> void:
 			_slip_air(f, node.transform, dt, eye)
 		_wounds(f, node, dt, eye)
 	_seat_feel(dt, real, eye)
+	if _ghost:
+		_ghost.update(rig.ghost if rig.in_cockpit() else 0.0, real)
 	_update_beacon(dt)
 	_move_sites(dt)
 	_barrage(dt)

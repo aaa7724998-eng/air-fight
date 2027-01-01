@@ -111,6 +111,36 @@ func _initialize() -> void:
 	_touch(0, mid, false)
 	await process_frame
 	_check(was.angle_to(sim.crew.aim) > 0.08, "拖曳會移動準星")
+	# 鏡頭：不管往哪裡看，自己的飛機都還在；擋住準星時探頭或透視
+	var seen := []
+	for d: Vector3 in [Vector3(0.8, -0.5, -0.6), Vector3(-0.8, -0.5, -0.6), Vector3(0.0, -0.6, -0.8), Vector3(0.0, 0.1, -1.0), Vector3(0.1, -0.4, 1.0)]:
+		for k in 16:
+			rig._set_aim((main.view.plane_basis(sim.seat, 1.0) * d).normalized())
+			rig._glide_t = 0.0
+			await process_frame
+		seen.append([rig._eye.x, rig.ghost, rig.in_cockpit() and main.view._planes[sim.seat].get_child(0).get_node("Back").visible])
+	_check(seen.all(func(v: Array) -> bool: return v[2]), "往任何方向看都不會把飛機藏起來")
+	_check(seen[0][0] > 0.4 and seen[1][0] < -0.4 and absf(seen[3][0]) < 0.1, "往側下方看會往那一側探頭")
+	_check(seen[2][1] > 0.8 and seen[4][1] > 0.8 and seen[3][1] < 0.1 and main.view._ghost._mats.size() >= 2, "機身擋住準星時變透視，平視時是實體")
+	rig._idle_t = 9.0
+	rig._hero_cd = 0.0
+	sim.missiles.clear()
+	rig.hero(0.8)
+	await process_frame
+	var out_side: bool = rig.shot == CameraRig.Shot.HERO
+	await _until(func() -> bool: return false, 1.2)
+	_check(out_side and rig.shot == CameraRig.Shot.COCKPIT, "機外短鏡頭會自己回到座艙")
+	rig._hero_cd = 0.0
+	sim.missiles.clear()
+	rig._idle_t = 9.0
+	rig.hero(3.0)
+	_touch(0, mid, true)
+	_drag(0, mid, Vector2(-30, 0))
+	await process_frame
+	await process_frame
+	_touch(0, mid, false)
+	_check(rig.shot == CameraRig.Shot.COCKPIT, "手一碰畫面，機外鏡頭馬上還給玩家")
+	rig._hero_cd = 999.0
 	# 蜂群：放一隊敵機在後方，轉過去掃，鎖住、一次射出
 	await _tap(0, hud._tabs[1])
 	_check(await _until(func() -> bool: return not sim.team_flying(1).is_empty() and sim.team_flying(1)[0].pos.distance_to(sim.seat.pos) < 4400.0, 60.0), "敵機進入蜂群射程")
@@ -152,6 +182,10 @@ func _initialize() -> void:
 	await _until(func() -> bool: return false, 1.0)
 	sim._quiet_t = 30.0
 	await _until(func() -> bool:
+		for f in sim.fighters:        # 附近有別的敵機時截擊機不會出場，先把它們移遠
+			if f.team == 1 and not f.hunter and f.flying() and f.pos.distance_to(sim.seat.pos) < 3500.0:
+				f.pos = sim.seat.pos + sim.seat.fwd() * 6000.0
+				f.prev_pos = f.pos
 		sim._quiet_t = maxf(sim._quiet_t, 10.0)
 		return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying()), 20.0)
 	await _until(func() -> bool: return false, 0.5)
@@ -173,6 +207,9 @@ func _initialize() -> void:
 	_check(site.kind == "site" and site.units.size() >= 3, "據點「%s」有 %d 個單位" % [site.title, site.units.size()])
 	var near := await _until(func() -> bool: return sim.seat.pos.distance_to(sim.op.stage().pos) < 4200.0, 90.0)
 	await _tap(0, hud._tabs[2])
+	await process_frame
+	await process_frame
+	_check(rig.shot == CameraRig.Shot.COCKPIT and rig._dive > 0.0, "導引彈先低頭看螢幕，再進熱影像")
 	await _until(func() -> bool: return false, 1.2)
 	if sim.crew.spot == null and not sim.op.targets().is_empty():
 		rig.look_to(sim.op.targets()[0].pos - sim.seat.pos)
