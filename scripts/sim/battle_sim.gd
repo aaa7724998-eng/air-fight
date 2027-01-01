@@ -199,6 +199,7 @@ var score := {"shots": 0, "hits": 0, "dodges": 0, "lase": 0.0, "lased": 0, "call
 var _ally_t := 6.0
 var _assets := {}              ## 還活著的重點目標種類
 var _shield_told := -99.0
+var _down_for := 0.0           ## 玩家座機被擊落後經過的秒數
 var saved_once := false        ## 燕子已經救過一次
 var _credit := false           ## 這次傷害是後座玩家造成的
 var front_call := {}           ## 另一條戰線求援 {"name", "t"}
@@ -1844,6 +1845,15 @@ func _update_seat(dt: float) -> void:
 	if op:
 		op.update(dt)
 	if not seat.flying():
+		_down_for += dt
+		if op and not op.over and _down_for > 75.0 and result == Result.ONGOING:      # 主攻倒了，別隊最多再撐一小段就分勝負，不讓玩家乾等
+			if op.progress() > 0.8:
+				op.over = true
+				_finish()
+			else:
+				failure = "燕子的座機被擊落，攻勢中止"
+				result = Result.LOSE
+				_emit("lose", _any_ally(null))
 		rage_t = 0.0
 		crew.trigger = false
 		laser_on = false

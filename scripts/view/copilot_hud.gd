@@ -22,6 +22,7 @@ var _pad_hit := -1            ## 剛喊的方向，閃一下
 var _pad_t := 0.0
 var _fire_t := 0.0
 var _hit_t := 0.0
+var _pick_t := 0.0            ## 剛自己選了武器，幾秒內不搶鏡頭
 var _kill := ""               ## 剛剛打掉的東西
 var _kill_t := 0.0
 var _card := {}               ## 總部剛下的命令，放大顯示幾秒
@@ -56,7 +57,7 @@ func handle(e: Dictionary) -> void:
 			_card = e
 			_card_t = 5.5
 			view.rig.slow_t = 1.2
-			if sim.seat.flying() and sim.incoming(sim.seat) == null:      # 轉頭看新目標在哪個方向
+			if sim.seat.flying() and sim.incoming(sim.seat) == null and _free():      # 轉頭看新目標在哪個方向
 				if sim.crew.arm == SeatOps.Arm.GUN or e.kind == "air":
 					sim.crew.choose(SeatOps.Arm.SWARM)
 				view.rig.look_to(sim.seat.pos.direction_to(e.pos))
@@ -77,17 +78,24 @@ func handle(e: Dictionary) -> void:
 		"hunters": show_toast("截擊機從後面上來了！")
 
 
+## 玩家手上沒在忙，才可以幫他轉鏡頭
+func _free() -> bool:
+	return _fingers.is_empty() and view.rig._idle_t > 1.6 and _pick_t <= 0.0 and sim.guiding() == null and not sim.crew.trigger
+
+
 func _on_gesture(e: Dictionary) -> void:
 	_gest_t = 3.2
 	_gest_c = ALLY
 	match e.kind:
 		"rear":
 			_gest = "燕子用拇指比了比後面：顧好後方"
-			sim.crew.choose(SeatOps.Arm.GUN)
-			view.rig.look_to(sim.seat.pos.direction_to(e.at))
+			if _free():
+				sim.crew.choose(SeatOps.Arm.GUN)
+				view.rig.look_to(sim.seat.pos.direction_to(e.at))
 		"point":
 			_gest = "燕子伸手指了一個目標：打那個"
-			view.rig.look_to(sim.seat.pos.direction_to(e.at))
+			if _free():
+				view.rig.look_to(sim.seat.pos.direction_to(e.at))
 		"flare": _gest = "燕子張開手掌：快放熱焰彈！"
 		"fist":
 			_gest = "燕子把拳頭伸到後面，跟你碰了一下"
@@ -102,6 +110,10 @@ func _on_gesture(e: Dictionary) -> void:
 
 ## 打掉一個之後，準星自動帶到下一個（手指正在拖的時候不搶）
 func _advance() -> void:
+	# 飛機自己做大動作把尾砲帶出射界時，幫玩家轉回後方
+	if sim.crew.arm == SeatOps.Arm.GUN and not sim.crew.in_arc() and view.rig._idle_t > 0.5 and view.rig._glide_t <= 0.0:
+		view.rig.look_to(-sim.seat.fwd())
+		return
 	if sim.crew.arm != SeatOps.Arm.LASER or sim.crew.spot or sim.guiding() or view.rig._idle_t < 0.7 or view.rig._glide_t > 0.0:
 		return
 	var t := _target()
@@ -112,6 +124,7 @@ func _advance() -> void:
 func tick(real: float, a: float) -> void:
 	_advance()
 	_pad_t -= real
+	_pick_t -= real
 	_fire_t -= real
 	_kill_t -= real
 	_card_t -= real
@@ -223,6 +236,8 @@ func _down(id: int, p: Vector2) -> void:
 		elif p.distance_to(_flip) < 44.0:
 			what = "flip"
 			view.rig.turn_around()
+			if sim.crew.arm == SeatOps.Arm.GUN and view.rig.seat_rear():      # 尾砲打不到前面，順手換成蜂群
+				sim.crew.choose(SeatOps.Arm.SWARM)
 		elif p.distance_to(_flare) < 60.0:
 			what = "flare"
 			if not sim.crew.flare():
@@ -254,13 +269,14 @@ func _up(id: int) -> void:
 func _pick_arm(i: int) -> void:
 	var c := sim.crew
 	c.choose(i as SeatOps.Arm)
+	_pick_t = 4.0
 	var to := Vector3.ZERO
 	match i:
 		SeatOps.Arm.GUN:
 			to = -sim.seat.fwd() + Vector3.UP * 0.05
 			var best := 2600.0
 			for f in sim.fighters:
-				if f.team == 1 and f.flying() and f.pos.distance_to(sim.seat.pos) < best and (-sim.seat.fwd()).angle_to(f.pos - sim.seat.pos) < 1.5:
+				if f.team == 1 and f.flying() and f.pos.distance_to(sim.seat.pos) < best and (-sim.seat.fwd()).angle_to(f.pos - sim.seat.pos) < 1.0:
 					best = f.pos.distance_to(sim.seat.pos)
 					to = f.pos - sim.seat.pos
 		SeatOps.Arm.SWARM:
