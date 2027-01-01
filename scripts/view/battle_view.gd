@@ -105,10 +105,7 @@ func _steer(f: Fighter, body: Node3D, eye: Vector3) -> void:
 
 ## ACE 隊員的專長，決定機體外形
 static func _job(f: Fighter) -> int:
-	if not f.wind or f.prime:
-		return 0
-	var j: Variant = f.get("job")
-	return clampi(j, 0, 3) if j is int else maxi(["雨傘", "節拍", "紙鶴"].find(f.nick) + 1, 0)
+	return f.job if f.wind and not f.prime else 0
 
 
 ## 有專屬機體的我方小隊
@@ -563,15 +560,6 @@ func handle(e: Dictionary) -> void:
 			_loose.append(beam)
 		"rail_own":
 			_rail_shot(e.who, e.pos, e.to)
-		"shield":                     # 雨傘擋掉飛彈
-			_add_ring(e.pos, cam.global_basis, Vector3.ZERO, SIDE[0], 90.0, 0.6, 0.9)
-			_add_ball(e.pos, Vector3.ZERO, Color(0.6, 0.85, 1.0), 30.0, 0.4, 2.2, true)
-			sfx.play_at("boom", e.pos, cam.global_position, -4.0)
-		"snipe":
-			sfx.play_at("launch", e.who.pos, cam.global_position, 2.0)
-		"charge":
-			_add_ring(e.who.pos - e.who.fwd() * 12.0, Basis.looking_at(e.who.fwd()), e.who.vel() * 0.6, SIDE[0], 110.0, 0.8, 0.9)
-			sfx.play_at("launch", e.who.pos, cam.global_position, 0.0)
 		"special":                    # 王牌的特殊飛彈：離架時一圈震波，遠遠就看得出不一樣
 			sfx.play_at("launch", e.who.pos, cam.global_position, 5.0)
 			_add_ring(e.who.pos + e.who.fwd() * 15.0, Basis.looking_at(e.who.fwd()), e.who.vel(), SIDE[e.who.team], 120.0, 0.7, 0.9)
@@ -607,7 +595,7 @@ func handle(e: Dictionary) -> void:
 				_add_ball(f.pos - f.basis.y * 4.0 - f.fwd() * i * 6.0, f.vel() * 0.8 - f.fwd() * 40.0, Color(0.9, 0.93, 0.95), 20.0, 1.3, 1.0, false)
 		"charge":                     # 節拍衝進敵群：噴焰暴長，身後留下一串音爆環
 			var f: Fighter = e.who
-			_boost[f] = 4.0
+			_boost[f] = f.charge_t
 			sfx.play_at("boom", f.pos, cam.global_position, 2.0)
 			for i in 4:
 				_add_ring(f.pos - f.fwd() * (10.0 + i * 34.0), Basis.looking_at(f.fwd()), f.vel() * 0.35, SIDE[0], 60.0 + i * 26.0, 0.7 + i * 0.16, 1.0)
@@ -952,7 +940,7 @@ func render(dt: float, real: float, a: float) -> void:
 			_warm_node = null
 	_muster()
 	for f: Fighter in _boost.keys():
-		_boost[f] -= dt
+		_boost[f] = f.charge_t if f.flying() else 0.0
 		if _trails.has(f) and _trails[f].size() > 1:
 			for k in 2:
 				_trails[f][k].width = 4.2 if _boost[f] > 0.0 else 2.3
