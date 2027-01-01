@@ -12,7 +12,9 @@ const AMBER := Color(0.95, 0.65, 0.15, 0.5)
 const SUIT := Color(0.2, 0.235, 0.2)
 const SHELL := Color(0.16, 0.19, 0.245)      ## 燕子頭盔的深夜藍灰
 const JADE := Color(0.25, 0.75, 0.6)
-const NECK := Vector3(0, 1.12, -3.27)
+const NECK := Vector3(0, 1.03, -3.27)
+
+const LOW := 0.09      ## 前座椅背壓低多少，讓後座看得過去
 
 static var _mat: ShaderMaterial
 static var _meshes := {}
@@ -208,17 +210,17 @@ static func _limbs(st: SurfaceTool) -> void:
 ## 前座：椅背、滑軌、頭枕、拉環，再過去是前座儀表的背影
 static func _front_cabin(st: SurfaceTool) -> void:
 	var lean := Basis(Vector3.RIGHT, 0.1)
-	_slab(st, Vector3(0, 0.84, -2.97), lean, Vector3(0.4, 0.54, 0.1), Color(0.17, 0.185, 0.16))
-	_slab(st, Vector3(0, 1.145, -2.955), lean, Vector3(0.25, 0.13, 0.09), Color(0.23, 0.185, 0.14))
+	_slab(st, Vector3(0, 0.84 - LOW, -2.97), lean, Vector3(0.4, 0.54, 0.1), Color(0.17, 0.185, 0.16))
+	_slab(st, Vector3(0, 1.145 - LOW, -2.955), lean, Vector3(0.25, 0.13, 0.09), Color(0.23, 0.185, 0.14))
 	for s: float in [-1.0, 1.0]:
-		_slab(st, Vector3(s * 0.155, 1.0, -2.9), lean, Vector3(0.045, 0.52, 0.07), DARK)
-		_slab(st, Vector3(s * 0.155, 1.24, -2.885), lean, Vector3(0.06, 0.05, 0.085), FRAME)
+		_slab(st, Vector3(s * 0.155, 1.0 - LOW, -2.9), lean, Vector3(0.045, 0.52, 0.07), DARK)
+		_slab(st, Vector3(s * 0.155, 1.24 - LOW, -2.885), lean, Vector3(0.06, 0.05, 0.085), FRAME)
 		for k in 3:
-			_slab(st, Vector3(s * 0.155, 1.05 + k * 0.06, -2.858), lean, Vector3(0.03, 0.012, 0.008), FRAME.lightened(0.1))
-		_box(st, Vector3(s * 0.06, 1.222, -2.95), Vector3(0.075, 0.022, 0.03), Color(0.74, 0.6, 0.12))      # 彈射拉環
+			_slab(st, Vector3(s * 0.155, 1.05 + k * 0.06 - LOW, -2.858), lean, Vector3(0.03, 0.012, 0.008), FRAME.lightened(0.1))
+		_box(st, Vector3(s * 0.06, 1.222 - LOW, -2.95), Vector3(0.075, 0.022, 0.03), Color(0.74, 0.6, 0.12))      # 彈射拉環
 		_box(st, Vector3(s * 0.45, 0.72, -3.5), Vector3(0.22, 0.12, 1.2), PANEL)
-	_slab(st, Vector3(0, 1.11, -2.902), lean, Vector3(0.2, 0.06, 0.012), Color(0.55, 0.5, 0.2))      # 救生傘標籤
-	_slab(st, Vector3(0, 1.0, -2.912), lean, Vector3(0.14, 0.1, 0.02), DARK)
+	_slab(st, Vector3(0, 1.11 - LOW, -2.902), lean, Vector3(0.2, 0.06, 0.012), Color(0.55, 0.5, 0.2))      # 救生傘標籤
+	_slab(st, Vector3(0, 1.0 - LOW, -2.912), lean, Vector3(0.14, 0.1, 0.02), DARK)
 	# 前座遮光罩與抬頭顯示器框
 	for i in 8:
 		var a0 := lerpf(-1.0, 1.0, i / 8.0)
@@ -234,7 +236,7 @@ static func _front_cabin(st: SurfaceTool) -> void:
 
 ## 罩框：前擋風、兩座之間、後座後方，三道弧
 static func _frames(st: SurfaceTool) -> void:
-	for arch: Array in [[-4.3, 0.5, 0.93, 0.27, 0.02], [-2.7, 0.545, 0.97, 0.6, 0.019], [-1.28, 0.52, 0.97, 0.5, 0.034]]:
+	for arch: Array in [[-4.3, 0.5, 0.93, 0.27, 0.02], [-2.7, 0.545, 0.97, 0.74, 0.019], [-1.28, 0.52, 0.97, 0.62, 0.034]]:
 		var prev := Vector3.ZERO
 		var prev_out := Vector3.ZERO
 		for k in 29:
@@ -259,7 +261,7 @@ static func _frames(st: SurfaceTool) -> void:
 
 ## 後視鏡：角度設定成剛好把機尾映進後座的眼睛，畫面由著色器算出天空、地平線和雙垂尾
 static func _mirrors(st: SurfaceTool) -> void:
-	for m: Array in [[Vector3(-0.325, 1.395, -2.66), 0.19, 0.085], [Vector3(0.325, 1.395, -2.66), 0.19, 0.085], [Vector3(0, 1.525, -2.66), 0.2, 0.06]]:
+	for m: Array in [[Vector3(-0.36, 1.48, -2.66), 0.19, 0.085], [Vector3(0.36, 1.48, -2.66), 0.19, 0.085], [Vector3(0, 1.665, -2.66), 0.2, 0.06]]:
 		var c: Vector3 = m[0]
 		var n := (c.direction_to(PlaneMeshBuilder.EYE_BACK) + Vector3(0, 0.02, 1).normalized()).normalized()
 		var x := Vector3.UP.cross(n).normalized()
@@ -311,8 +313,8 @@ static func _torso(st: SurfaceTool) -> void:
 
 ## 雙座座艙罩的外殼；外觀用不透明版，第一人稱用極淡的玻璃
 static func _shell(st: SurfaceTool, col: Color) -> void:
-	PlaneMeshBuilder._loft(st, 0.0, 0.42, [[-5.75, 0.02, 0.02, 0.02, 2.0], [-5.3, 0.3, 0.34, 0.1, 2.0], [-4.6, 0.46, 0.7, 0.1, 2.0], [-3.7, 0.54, 1.02, 0.1, 2.0], [-2.9, 0.565, 1.16, 0.1, 2.0],
-		[-2.0, 0.565, 1.22, 0.1, 2.0], [-1.1, 0.5, 1.06, 0.1, 2.0], [-0.1, 0.4, 0.76, 0.1, 2.0], [1.2, 0.2, 0.48, 0.1, 2.0]], col, 24)
+	PlaneMeshBuilder._loft(st, 0.0, 0.42, [[-5.75, 0.02, 0.02, 0.02, 2.0], [-5.3, 0.3, 0.34, 0.1, 2.0], [-4.6, 0.46, 0.7, 0.1, 2.0], [-3.7, 0.54, 1.04, 0.1, 2.0], [-2.9, 0.565, 1.27, 0.1, 2.0],
+		[-2.0, 0.565, 1.34, 0.1, 2.0], [-1.1, 0.5, 1.17, 0.1, 2.0], [-0.1, 0.4, 0.76, 0.1, 2.0], [1.2, 0.2, 0.48, 0.1, 2.0]], col, 24)
 
 
 ## 從外面看的雙座座艙罩：兩面表面，深色鍍膜玻璃與三道框
@@ -325,7 +327,7 @@ static func canopy() -> ArrayMesh:
 	mesh.surface_set_material(0, PlaneMeshBuilder.build_canopy().surface_get_material(0))
 	st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for f: Array in [[-4.66, 0.475, 0.72], [-2.76, 0.573, 1.18], [-1.16, 0.518, 1.085]]:
+	for f: Array in [[-4.66, 0.475, 0.72], [-2.76, 0.573, 1.3], [-1.16, 0.518, 1.2]]:
 		PlaneMeshBuilder._loft(st, 0.0, 0.42, [[float(f[0]) - 0.055, f[1], float(f[2]) - 0.005, 0.1, 2.0], [float(f[0]) + 0.055, float(f[1]) + 0.004, float(f[2]) + 0.01, 0.1, 2.0]], Color(0.25, 0.27, 0.29), 24)
 	st.generate_normals()
 	st.commit(mesh)
