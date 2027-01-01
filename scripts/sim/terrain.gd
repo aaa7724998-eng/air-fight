@@ -16,6 +16,7 @@ static var shape := "isles"
 static var place := -1
 ## 主島上的河：dir 流向、side 垂直方向、off 離基地的偏移、amp / wave / ph 蜿蜒、from 源頭湖的位置、lake 湖半徑（座標相對 BASE）
 static var rivers: Array = []
+static var _course: Array[PackedFloat32Array] = []      ## 同一份資料攤平，查詢用
 
 static var _noise: Array[FastNoiseLite] = []
 static var _coast: Array[PackedVector2Array] = []
@@ -25,6 +26,7 @@ static var _coast: Array[PackedVector2Array] = []
 static func prepare(where: int, style := "", stage := 0) -> void:
 	place = where
 	rivers = []
+	_course = []
 	_noise = []
 	_coast = []
 	ISLANDS = DEFAULT
@@ -78,23 +80,30 @@ static func _dig(stage: int) -> void:
 	rivers.append({"dir": dir, "side": Vector2(0, 1), "off": plan[0], "amp": plan[1], "wave": r.randf_range(0.0016, 0.0021), "ph": r.randf() * TAU, "from": plan[2], "lake": plan[3]})
 	if shape in ["plain", "mountain"]:      # 遠處的第二條，南北向
 		rivers.append({"dir": Vector2(0, 1), "side": Vector2(1, 0), "off": 5600.0 * flip, "amp": 420.0, "wave": 0.0013, "ph": r.randf() * TAU, "from": -3600.0, "lake": 380.0})
-
-
-## 離河岸或湖岸多遠（公尺，相對 BASE 的座標）；負值在水裡，沒有河時是很大的數
-static func river_dist(x: float, z: float) -> float:
-	var best := 1.0e9
-	var p := Vector2(x, z)
 	for v: Dictionary in rivers:
-		var u := p.dot(v.dir)
-		var from: float = v.from
+		_course.append(PackedFloat32Array([v.dir.x, v.dir.y, v.side.x, v.side.y, v.off, v.amp, v.wave, v.ph, v.from, v.lake]))
+
+
+## 離河岸或湖岸多遠（公尺，相對 BASE 的座標）；負值在水裡，沒有河時是很大的數。
+## reach 以外的河直接略過，模擬每步要問上百次
+static func river_dist(x: float, z: float, reach := 1.0e8) -> float:
+	var best := 1.0e9
+	for q: PackedFloat32Array in _course:      # dir.x dir.y side.x side.y off amp wave ph from lake
+		var across := x * q[2] + z * q[3]
+		if absf(across - q[4]) > q[5] * 1.35 + reach * 1.14 + 110.0 + q[9]:
+			continue
+		var u := x * q[0] + z * q[1]
+		var from := q[8]
+		if from - u > reach * 1.14 + q[9] * 1.3:
+			continue
 		var k := maxf(u, from)
-		var mid: float = v.off + v.amp * (sin(k * v.wave + v.ph) + 0.32 * sin(k * v.wave * 2.7 + v.ph * 2.0))
-		var off := p.dot(v.side) - mid
+		var off := across - q[4] - q[5] * (sin(k * q[6] + q[7]) + 0.32 * sin(k * q[6] * 2.7 + q[7] * 2.0))
 		var width := 46.0 + clampf((k - from) * 0.004, 0.0, 44.0)
-		best = minf(best, (absf(off) if u >= from else Vector2(from - u, off).length()) * 0.88 - width)
-		var pond := Vector2(u - from, off)
-		if pond.length_squared() < 9.0e6:
-			best = minf(best, pond.length() - v.lake * (1.0 + 0.16 * sin(pond.angle() * 3.0 + v.ph) + 0.08 * sin(pond.angle() * 5.0)))
+		best = minf(best, (absf(off) if u >= from else sqrt((from - u) * (from - u) + off * off)) * 0.88 - width)
+		u -= from
+		if u < q[9] * 1.3 + reach and u < 3000.0:
+			var turn := atan2(off, u)
+			best = minf(best, sqrt(u * u + off * off) - q[9] * (1.0 + 0.16 * sin(turn * 3.0 + q[7]) + 0.08 * sin(turn * 5.0)))
 	return best
 
 
@@ -158,8 +167,9 @@ static func island_height(i: int, x: float, z: float) -> float:
 	var h := _land_height(i, x, z)
 	if i != BASE_ISLAND or rivers.is_empty() or h < -8.0 or x * x + z * z < 640000.0:
 		return h
-	var d := river_dist(x, z)
-	if d > 2600.0:
+	var reach := 300.0 + sqrt(maxf(h, 0.0)) * 46.0      # 這個高度要離河多近才會被切到
+	var d := river_dist(x, z, reach)
+	if d > reach:
 		return h
 	var slope := maxf(d - 260.0, 0.0)      # 兩岸先是平緩的河階，再往上接山坡
 	return minf(h, -9.0 + minf(d, 0.0) * 0.05 + 24.0 * smoothstep(0.0, 70.0, d) + maxf(d, 0.0) * 0.05 + slope * slope * 0.0005)

@@ -328,7 +328,9 @@ func _process(dt: float) -> void:
 	_cloud_mat.set_shader_parameter("sun_tint", sun.light_color.lerp(Color.WHITE, 0.35).lerp(Color(0.66, 0.69, 0.74), _dull))
 	_cloud_mat.set_shader_parameter("deep", (Color(0.6, 0.55, 0.58) if climate == 1 else Color(0.47, 0.55, 0.68)).lerp(Color(0.34, 0.37, 0.43), _dull))
 	_cloud_mat.set_shader_parameter("silver", 1.0 - _dull)
-	_sea_mat.set_shader_parameter("rim", sky.ground_horizon_color)
+	_sea_mat.set_shader_parameter("rim", sky.ground_horizon_color.lerp(env.fog_light_color, _inside))
+	_sea_mat.set_shader_parameter("mist", env.fog_light_color)
+	_sea_mat.set_shader_parameter("density", env.fog_density)
 	for m in _soil:
 		m.set_shader_parameter("cloud_shift", Vector2(drift.x, drift.z))
 
