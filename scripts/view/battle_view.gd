@@ -8,6 +8,8 @@ const ACCENTS := [Color("4fb3ff"), Color("ffd34f"), Color("ff5a4a"), Color("6fe0
 const JADE := Color(0.45, 0.95, 0.78, 0.42)      ## ACE 隊的氣流
 
 const SMOKE := Color(0.2, 0.18, 0.18, 0.42)       ## SHADOW 22 的氣流
+## 敵我一眼可辨：尾跡、噴焰、飛彈、曳光彈都跟著陣營走，我方藍、敵方紅
+const SIDE := [Color(0.5, 0.77, 1.0), Color(1.0, 0.42, 0.33)]
 
 var sim: BattleSim
 var sfx: Sfx
@@ -56,6 +58,8 @@ static func accent(f: Fighter) -> Color:
 
 
 static func _air(f: Fighter) -> Color:
+	if f.team == 1:
+		return Color(SMOKE if f.drift else JADE, 0.5).lerp(Color(1.0, 0.24, 0.18, 0.5), 0.6)
 	return SMOKE if f.drift else JADE
 
 
@@ -156,18 +160,25 @@ func setup(battle: BattleSim, sound: Sfx) -> void:
 		pivot.add_child(mi)
 		add_child(pivot)
 		_planes[f] = pivot
-		_trails[f] = [_ribbon(1.3, Color(1, 1, 1, 0.55), 1.6), _ribbon(1.3, Color(1, 1, 1, 0.55), 1.6)]
+		var mark: Color = SIDE[f.team].lerp(Color.WHITE, 0.25)
+		_trails[f] = [_ribbon(1.3, Color(mark, 0.55), 1.6), _ribbon(1.3, Color(mark, 0.55), 1.6)]
+		for jet: MeshInstance3D in burner.get_children():
+			jet.set_instance_shader_parameter("foe", float(f.team))
+		mi.set_meta("full", Vector2i(maxi(f.missiles, 1), maxi(f.agm, 1)))
 		if _role(f) > 10:
 			for r: Ribbon in _trails[f]:
-				r.color = Color(PlaneMeshBuilder.BOSSES[_role(f)][6], 0.55)
-				r.width = 1.7
-				r.fade_time = 2.4
+				r.color = Color(PlaneMeshBuilder.BOSSES[_role(f)][6], 0.7).lerp(Color(SIDE[f.team], 0.7), 0.55)
 		if f.wind or f.drift:      # 翼尖是有色長尾，另有四條只在側滑時出現的氣流
 			_trails[f] = [_ribbon(1.8, _air(f), 3.2, 3.0), _ribbon(1.8, _air(f), 3.2, 3.0)]
 			for i in 4:
 				_trails[f].append(_ribbon(4.0, Color(0.93, 1.0, 0.98, 0.0), 0.9, 16.0))
 			for r: Ribbon in _trails[f]:
 				r.max_points = 70
+		if BattleSim.is_ace(f):      # 王牌的尾跡更粗、更亮、留得更久
+			for k in 2:
+				_trails[f][k].width = 2.3
+				_trails[f][k].fade_time = 4.6
+				_trails[f][k].max_points = 110
 		_smoke[f] = null
 	_setup_sprites()
 	_build_base()
@@ -309,9 +320,65 @@ func _build_base() -> void:
 
 func _raise_unit(n: Node3D, g: Ground) -> void:
 	UnitMesh.build(n, g)
+	if g.asset:
+		_power_on(n, g)
 	if g.kind == "COMMAND":
 		var names := Campaign.NATIONS.map(func(k: Dictionary) -> String: return k.name)
 		TargetMesh.raise_flag(n, names.find(sim.mission.foe) if g.team else -1)
+
+
+## 重點目標運作中的樣子，遠遠就看得出它還活著：反飛彈陣地罩著穹頂、雷達掃過扇面、指揮所射出通訊光
+func _power_on(n: Node3D, g: Ground) -> void:
+	var mi := MeshInstance3D.new()
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/field.gdshader")
+	m.render_priority = 1
+	match g.kind:
+		"ABM", "CRUISER":
+			var dome := SphereMesh.new()
+			dome.radius = 620.0
+			dome.height = 620.0
+			dome.is_hemisphere = true
+			dome.radial_segments = 48
+			dome.rings = 16
+			mi.mesh = dome
+		"EWR", "EYE":
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for i in 10:      # 六十度的掃描扇面，前緣最亮
+				var a := i / 10.0
+				var b := (i + 1) / 10.0
+				var tall := 0.0 if g.kind == "EYE" else 340.0
+				for v: Array in [[a, 0.0], [b, 1.0], [a, 1.0]]:
+					var ang := -float(v[0]) * 1.05
+					st.set_uv(Vector2(1.0 - v[0], v[1] * 0.92))
+					st.add_vertex(Vector3(sin(ang), 0, -cos(ang)) * (float(v[1]) * 1900.0) + Vector3.UP * (30.0 + tall * float(v[1])))
+			mi.mesh = st.commit()
+			m.set_shader_parameter("mode", 1)
+		"COMMAND", "JAMMER", "RAILAA", "FORTRESS":
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for d: Vector3 in [Vector3.RIGHT * 16.0, Vector3.BACK * 16.0]:
+				for v: Array in [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]]:
+					st.set_uv(Vector2(v[0] * 0.5 + 0.5, v[1]))
+					st.add_vertex(d * float(v[0]) + Vector3.UP * (20.0 + 900.0 * float(v[1])))
+			mi.mesh = st.commit()
+			m.set_shader_parameter("mode", 2)
+			m.set_shader_parameter("gain", 0.7)
+		_:
+			mi.free()
+			return
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.name = "Field"
+	n.add_child(mi)
+
+
+func _power_off(g: Ground) -> void:
+	var field: Node = _sites[g].get_node_or_null("Field")
+	if field:
+		_sites[g].remove_child(field)
+		field.queue_free()
 
 
 ## 摧毀後燻黑壓扁，持續冒煙
@@ -319,6 +386,7 @@ func _wreck_site(g: Ground) -> void:
 	if g.kind == "EYE":      # 還在天上，交給 _going_down 帶著火掉下去
 		_explode(g.pos, 2.2)
 		return
+	_power_off(g)
 	for mi: MeshInstance3D in _sites[g].get_children():
 		var m := StandardMaterial3D.new()
 		m.albedo_color = Color(0.07, 0.065, 0.06)
@@ -450,7 +518,12 @@ func handle(e: Dictionary) -> void:
 			sfx.play_at("launch", f.pos, cam.global_position, -10.0)
 		"down":
 			var f: Fighter = e.who
-			_explode(e.pos, 1.5)
+			var killer: Fighter = e.get("target")
+			var ace := killer != null and BattleSim.is_ace(killer)
+			_explode(e.pos, 2.6 if ace else 1.5)
+			_plunge(e.pos, f.vel(), ace)
+			if ace:
+				_add_ring(e.pos, cam.global_basis, f.vel() * 0.3, SIDE[killer.team], 230.0, 0.9, 0.8)
 			for i in 6:
 				var dir := Vector3(randf_range(-1, 1), randf_range(-0.2, 1), randf_range(-1, 1)).normalized()
 				var r := _ribbon(5.0, Color(0.14, 0.13, 0.13, 0.75), 1.8, 14.0)
@@ -459,6 +532,14 @@ func handle(e: Dictionary) -> void:
 			if f.fate == Fighter.Fate.EJECTED:
 				_parachute(e.pos + Vector3.UP * 25.0)
 			_drop_trails(f)
+		"slaughter":      # 王牌一口氣掃掉三架：他的航跡炸亮，戰場為之一震
+			var by: Fighter = e.who
+			for i in 3:
+				_add_ring(by.pos - by.fwd() * (i * 60.0), Basis.looking_at(by.fwd()), by.vel() * 0.4, SIDE[by.team], 190.0 + i * 90.0, 1.0 + i * 0.25, 0.8)
+			for r: Ribbon in _trails[by].slice(0, 2):
+				r.color.a = 1.0
+			sfx.play_at("boom", by.pos, cam.global_position, 5.0)
+			rig.shake(2.5 - by.pos.distance_to(cam.global_position) / 900.0)
 		"withdrawn":
 			_drop_trails(e.who)
 		"gun_hit":
@@ -494,6 +575,8 @@ func _explode(at: Vector3, power: float) -> void:
 ## 優先目標被毀：連環爆炸、貼地的震波、久久不散的煙柱，各種目標再加上自己的樣子
 func _asset_down(at: Vector3, kind: String) -> void:
 	var air := kind == "EYE"
+	if not air:      # 之後整場都冒著的大黑煙，遠遠就知道那裡已經清掉
+		add_child(Scenery.plume([[at, Color(0.05, 0.046, 0.045, 0.9), 1700.0, 190.0, 620.0]], 18))
 	var sea := kind == "CRUISER"
 	var span := {"FORTRESS": 34.0, "CRUISER": 80.0, "COMMAND": 38.0, "EYE": 30.0}.get(kind, 26.0) as float
 	var spark := Color(0.6, 0.85, 1.0) if kind in ["RAILAA", "JAMMER", "EWR"] else Color(1.0, 0.86, 0.62)
@@ -713,20 +796,21 @@ func render(dt: float, real: float, a: float) -> void:
 			body.get_node("WingR").transform = PlaneMeshBuilder.wing_pose(1.0, f.sweep, f.prime)
 		var aam: MultiMesh = body.get_node("Aam").multimesh
 		var agm: MultiMesh = body.get_node("Agm").multimesh
-		aam.visible_instance_count = mini(f.missiles, aam.instance_count)
-		agm.visible_instance_count = mini(f.agm, agm.instance_count)
+		var full: Vector2i = body.get_meta("full")      # 掛架照比例減少，打完剛好全空
+		if f.missiles > full.x or f.agm > full.y:
+			full = Vector2i(maxi(full.x, f.missiles), maxi(full.y, f.agm))
+			body.set_meta("full", full)
+		aam.visible_instance_count = mini(ceili(float(f.missiles) / full.x * aam.instance_count), aam.instance_count)
+		agm.visible_instance_count = mini(ceili(float(f.agm) / full.y * agm.instance_count), agm.instance_count)
 		for i in 2:
 			var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f)) * PLANE_SCALE
 			tip.x *= i * 2 - 1
 			# 拉高 G 時翼尖凝結尾才明顯，機動一眼看得出來
-			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.42 if f.wind or f.drift else 0.22), dt * 1.5)
+			_trails[f][i].color.a = move_toward(_trails[f][i].color.a, 0.7 if f.accel < -12.0 else (0.6 if BattleSim.is_ace(f) else 0.3), dt * 1.5)
 			_trails[f][i].advance(node.transform * tip, dt, eye)
 		if f.wind or f.drift:
 			_slip_air(f, node.transform, dt, eye)
-		if f.hp / f.max_hp <= 0.35 and _smoke[f] == null:
-			_smoke[f] = _ribbon(4.0, Color(0.12, 0.12, 0.12, 0.7), 2.4, 16.0)
-		if _smoke[f]:
-			_smoke[f].advance(node.transform * Vector3(0, 0, 15), dt, eye)
+		_wounds(f, node, dt, eye)
 	_move_sites(dt)
 	_barrage(dt)
 	if _awacs:
@@ -754,6 +838,42 @@ func render(dt: float, real: float, a: float) -> void:
 	_update_streaks(dt, eye)
 
 
+## 不看數字也知道傷得多重：七成以下一縷薄煙，三成五以下濃煙帶火，快墜毀時開始掉碎片
+func _wounds(f: Fighter, node: Node3D, dt: float, eye: Vector3) -> void:
+	var left := f.hp / f.max_hp
+	if left > 0.7:
+		if _smoke[f]:      # 補給修好了
+			_smoke[f].emitting = false
+			_loose.append(_smoke[f])
+			_smoke[f] = null
+		return
+	if _smoke[f] == null:
+		_smoke[f] = _ribbon(2.2, Color(0.75, 0.75, 0.76, 0.32), 1.5, 9.0)
+	var r: Ribbon = _smoke[f]
+	var bad := 1.0 - smoothstep(0.2, 0.4, left)
+	r.width = lerpf(2.2, 5.5, bad)
+	r.grow = lerpf(9.0, 24.0, bad)
+	r.fade_time = lerpf(1.5, 3.4, bad)
+	r.color = Color(0.72, 0.72, 0.73, 0.32).lerp(Color(0.07, 0.065, 0.065, 0.85), bad)
+	var tail := node.transform * Vector3(0, 0, 15)
+	r.advance(tail, dt, eye)
+	if left > 0.35 or dt <= 0.0 or eye.distance_squared_to(f.pos) > 2.5e7:
+		return
+	if randf() < dt * lerpf(9.0, 20.0, 1.0 - left / 0.35):
+		_add_ball(tail - node.basis.z.normalized() * 9.0, f.vel() * 0.82, Color(1.0, randf_range(0.45, 0.62), 0.12), randf_range(8, 15), 0.4, 2.0, false, true)
+	if left < 0.15 and randf() < dt * 1.6:
+		_fx.append({"kind": "debris", "pos": tail, "vel": f.vel() * 0.6 + Vector3(randf_range(-30, 30), randf_range(-10, 30), randf_range(-30, 30)), "t": 0.0, "life": randf_range(0.8, 1.6),
+			"trail": _ribbon(1.2, Color(0.16, 0.14, 0.13, 0.8), 0.8, 4.0)})
+
+
+## 被擊落的飛機拖著黑煙一路栽下去；王牌動手時更多、更久，天上會掛滿墜落的軌跡
+func _plunge(at: Vector3, v: Vector3, by_ace: bool) -> void:
+	var r := _ribbon(7.0 if by_ace else 5.0, Color(0.06, 0.055, 0.055, 0.88), 9.0 if by_ace else 4.5, 26.0)
+	r.max_points = 120
+	r.spacing = 34.0
+	_fx.append({"kind": "wreck", "pos": at, "vel": v * 0.7, "t": 0.0, "life": 13.0 if by_ace else 7.0, "trail": r})
+
+
 ## 會動的單位跟著模擬走；沉船慢慢下沉，墜毀的直升機和無人機直接消失
 func _move_sites(dt: float) -> void:
 	for g: Ground in _sites:
@@ -772,6 +892,8 @@ func _move_sites(dt: float) -> void:
 				n.position.y -= dt * 2.5
 				n.rotation.z = minf(n.rotation.z + dt * 0.03, 0.5)
 		else:
+			if g.kind in ["EWR", "EYE"] and n.has_node("Field"):
+				n.get_node("Field").rotation.y = n.get_node("Spin").rotation.y
 			n.position = g.pos - Vector3.UP * 6.0
 			n.rotation.y = atan2(-g.heading.x, -g.heading.z)
 			UnitMesh.animate(n, g, _clock)
@@ -783,13 +905,13 @@ func _move_sites(dt: float) -> void:
 
 ## 電戰車向外推出一圈圈干擾波，靠近時看得到空氣在抖
 func _jam_waves(g: Ground, n: Node3D, dt: float) -> void:
-	if dt <= 0.0 or g.pos.distance_squared_to(cam.global_position) > 1.6e7:
+	if dt <= 0.0 or g.pos.distance_squared_to(cam.global_position) > 1.0e8:
 		return
 	var t: float = n.get_meta("jam", 0.0) - dt
 	if t <= 0.0:
-		t = 0.55
+		t = 0.7
 		var tilt := Basis(Vector3.RIGHT, PI * 0.5 + randf_range(-0.12, 0.12))
-		_add_ring(n.position + Vector3.UP * 44.0, tilt, Vector3.UP * 5.0, Color(0.72, 0.62, 1.0), randf_range(170, 260), 2.0, 0.4)
+		_add_ring(n.position + Vector3.UP * 44.0, tilt, Vector3.UP * 5.0, Color(1.0, 0.4, 0.5), randf_range(420, 620), 2.6, 0.5)
 	n.set_meta("jam", t)
 
 
@@ -946,7 +1068,8 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 	for m in sim.missiles:
 		if not _missiles.has(m):
 			var holder := _new_missile()
-			var tr := _ribbon(2.6, Color(0.95, 0.95, 0.97, 0.8), 2.8, 8.0)
+			holder.get_child(1).set_instance_shader_parameter("foe", float(m.team))
+			var tr := _ribbon(2.6, Color(SIDE[m.team].lerp(Color.WHITE, 0.45), 0.85), 2.8, 8.0)
 			tr.max_points = 110
 			tr.spacing = 22.0
 			if m.salvo:      # 齊射：又粗又長的白煙，火焰也放大
@@ -954,7 +1077,7 @@ func _update_missiles(dt: float, a: float, eye: Vector3) -> void:
 				tr.width = 8.0
 				tr.grow = 26.0
 				tr.fade_time = 7.0
-				tr.color = Color(1.0, 0.98, 0.94, 0.95)
+				tr.color = Color(SIDE[m.team].lerp(Color.WHITE, 0.6), 0.95)
 				tr.max_points = 200
 			_missiles[m] = {"node": holder, "trail": tr}
 	for m: Missile in _missiles.keys():
@@ -975,6 +1098,7 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 	var keep: Array[Dictionary] = []
 	var n := 0
 	var due: Array[Dictionary] = []
+	var fires: Array[Dictionary] = []
 	for e in _fx:
 		e.t += dt
 		if e.t >= e.life or e.pos.y < 0.0:
@@ -993,12 +1117,19 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 			e.vel *= exp(-0.9 * dt)
 		if e.kind in ["debris", "flare"]:
 			e.vel.y -= 55.0 * dt
+		elif e.kind == "wreck":
+			e.vel.y -= 62.0 * dt
+			if randf() < dt * 14.0 and eye.distance_squared_to(e.pos) < 4.0e7:
+				fires.append(e)
+			if e.pos.y < maxf(Terrain.height(e.pos), 0.0) + 8.0:
+				e.t = e.life
+				due.append({"pos": e.pos, "power": 1.1})
 		if e.has("node"):
 			e.node.position = e.pos
 		if e.kind == "icbm":
 			e.vel.y += 60.0 * dt
 			e.trail.advance(e.pos, dt, eye)
-		elif e.kind in ["debris", "flyby"]:
+		elif e.kind in ["debris", "flyby", "wreck"]:
 			e.trail.advance(e.pos, dt, eye)
 		elif e.kind == "flare":
 			n = _draw_ball(n, e, Color(e.tint, 1.0 - k * k), e.size * randf_range(0.8, 1.3))
@@ -1015,6 +1146,8 @@ func _update_fx(dt: float, eye: Vector3) -> void:
 	_fx = keep
 	for e in due:
 		_explode(e.pos, e.power)
+	for e in fires:
+		_add_ball(e.pos, e.vel * 0.5, Color(1.0, 0.55, 0.13), randf_range(12, 22), 0.6, 1.9, false, true)
 
 
 ## 夜間航行燈：左紅右綠，機尾白燈閃爍。由 Weather 設定 night
@@ -1022,18 +1155,24 @@ var night := 0.0
 
 
 func _nav_lights(n: int, eye: Vector3) -> int:
-	if night < 0.25:
-		return n
 	for f: Fighter in _planes:
-		if not f.flying() or eye.distance_squared_to(f.pos) > 1.6e7:
+		if not f.flying():
+			continue
+		var away := eye.distance_to(f.pos)
+		if away > 700.0 and away < 12000.0:      # 遠處的機影只剩尾焰的顏色，仍看得出敵我
+			n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": f.pos - f.fwd() * 16.0}, Color(SIDE[f.team] * 1.5, 0.85 * smoothstep(700.0, 1500.0, away)), clampf(away * (0.0085 if BattleSim.is_ace(f) else 0.0055), 4.0, 50.0))
+		if f.resupply and away < 9000.0 and fmod(_clock + f.id * 0.37, 0.9) < 0.16:      # 回去補彈的會打閃光燈
+			n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": f.pos + f.basis.y * 9.0}, Color(1.9, 1.7, 1.1, 1.0), clampf(away * 0.02, 12.0, 90.0))
+		if night < 0.25 and not f.resupply or away > 4000.0:
 			continue
 		var node: Node3D = _planes[f]
 		var tip := PlaneMeshBuilder.wingtip(f.team == 1, f.wind, f.prime, f.sweep, _role(f)) * PLANE_SCALE
-		var size := clampf(eye.distance_to(f.pos) * 0.006, 1.2, 9.0)
-		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * (tip * Vector3(-1, 1, 1))}, Color(1.6, 0.16, 0.1, night), size)
-		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * tip}, Color(0.12, 1.5, 0.35, night), size)
+		var size := clampf(away * 0.006, 1.2, 9.0)
+		var glow := maxf(night, float(f.resupply))
+		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * (tip * Vector3(-1, 1, 1))}, Color(1.6, 0.16, 0.1, glow), size)
+		n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * tip}, Color(0.12, 1.5, 0.35, glow), size)
 		if fmod(_clock + f.id * 0.37, 1.3) < 0.12:
-			n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * Vector3(0, 6, 14)}, Color(1.8, 1.8, 1.8, night), size * 1.6)
+			n = _draw_ball(n, {"kind": "flare", "spin": 0.0, "pos": node.transform * Vector3(0, 6, 14)}, Color(1.8, 1.8, 1.8, glow), size * 1.6)
 	return n
 
 
@@ -1090,10 +1229,10 @@ func _update_tracers(dt: float, a: float, eye: Vector3) -> void:
 			begun = true
 		var head := b.prev_pos.lerp(b.pos, a)
 		var dir := b.vel.normalized()
-		var flak := b.owner == null      # 防空砲：更粗更長，紅色；蒼穹號的是青白色
+		var flak := b.owner == null      # 防空砲：更粗更長，顏色一樣跟著陣營
 		var tail := head - dir * (95.0 if flak else 34.0)
 		var side := dir.cross(eye - head).normalized() * clampf(eye.distance_to(head) * 0.0045, 0.6, 3.2) * (1.15 if flak else 1.0)
-		_tracer_mesh.surface_set_color(Color(1.0, 0.42, 0.06) if not flak else (Color(1.0, 0.24, 0.08) if b.team == 1 else Color(0.2, 0.68, 1.0)))
+		_tracer_mesh.surface_set_color(Color(1.0, 0.2, 0.08) if b.team == 1 else Color(0.2, 0.62, 1.0))
 		if flak and b.life < 0.14 and dt > 0.0 and b.get_instance_id() % 2 == 0 and not _burst.has(b.get_instance_id()):
 			_burst[b.get_instance_id()] = true
 			_flak(head, 1.0)
