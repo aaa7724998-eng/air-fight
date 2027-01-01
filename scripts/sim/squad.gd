@@ -30,6 +30,7 @@ var avoid: Squad          ## 指揮官交代要避開的對手
 var plan := Plan.FREE
 var focus: Squad          ## 圍攻的對象
 var mark: Ground          ## 要打的轟炸機或空中戰艦
+var held := false         ## 還沒輪到這一階段，先不登場
 var hidden := false       ## 伏兵：現身前不顯示
 var strafe := false       ## 對地飛彈用完後，玩家仍要求用機砲掃射
 

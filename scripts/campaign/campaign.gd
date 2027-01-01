@@ -98,6 +98,7 @@ var airship_back := 0.0         ## 修好的時刻
 var awacs := 0                  ## 預警機等級
 var wins := 0
 var sortie := {}                ## 總部給 ACE 隊的出擊命令 {"kind", "at", "until", "why"}
+var seated := false             ## 副駕戰役：戰場有一連串據點，進場方向依地圖
 var merit := 0                  ## 副駕的功勳，用來升級後座裝備
 var kit: Array[int] = [0, 0, 0, 0]      ## 雷達、熱焰彈、干擾器、導引莢艙
 var log_seat := {"sorties": 0, "wins": 0, "hits": 0, "dodges": 0}
@@ -596,7 +597,17 @@ func _mission(i: int, foe: int) -> Mission:
 
 
 ## 簡報誤差、突發狀況，以及從鄰省趕來的增援。同一天同一地點固定，反覆打開簡報不會變
+## 我方從哪個方向進場：世界地圖上最近的我方省份在哪一邊，就從哪一邊來
+func _entry(i: int) -> Vector2:
+	var sum := Vector2.ZERO
+	for j: int in info(i).near:
+		if mine(j):
+			sum += (info(j).pos - info(i).pos).normalized()
+	return sum.normalized() if sum.length() > 0.2 else Vector2(0, 1)
+
+
 func _finish_mission(m: Mission, i: int, foe: int) -> void:
+	m.entry = _entry(i) if seated else Vector2.ZERO
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([i, day(), 53])
 	m.crowd = Mission.crowd_setting
@@ -664,8 +675,8 @@ func airship_wrecked() -> void:
 	news.append("空中戰艦蒼穹號受損返航，要修 %d 天。" % roundi(AIRSHIP_REPAIR / 24.0))
 
 
-const KIT_NAMES := ["雷達", "熱焰彈", "干擾器", "導引莢艙"]
-const KIT_DESC := ["鎖定更快", "每級多帶 4 組", "能開更久才過熱", "照射時威力更大"]
+const KIT_NAMES := ["蜂群飛彈", "熱焰彈", "尾砲", "導引彈"]
+const KIT_DESC := ["每級多 2 發，鎖定更快", "每級多 1 組", "每級能連射更久才過熱", "每級多 1 發，照射時威力更大"]
 const KIT_COST := [60, 150, 320]
 
 

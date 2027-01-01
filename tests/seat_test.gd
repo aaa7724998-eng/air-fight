@@ -1,21 +1,22 @@
 extends SceneTree
 ## 副駕有沒有影響力： godot --headless -s tests/seat_test.gd -- <none | ok | pro> [場數]
-## none = 什麼都不按；ok = 反應普通；pro = 抓得準、會導引、會用王牌時刻
+## none = 什麼都不按；ok = 反應普通；pro = 抓得準、反應快
 ## hq = 只推演 AI 總部能不能自己把戰役打完
 
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	var who := a[0] if a.size() > 0 else "ok"
 	var n := int(a[1]) if a.size() > 1 else 4
+	var only := int(a[2]) if a.size() > 2 else -1      # 只跑第幾場，並印出每一項命令的時間
 	if who == "hq":
 		_hq(n)
 		return
 	var win := 0
 	var down := 0
 	var secs := 0.0
-	var sum := {"shots": 0, "hits": 0, "dodges": 0}
-	for s in n:
-		var place: int = [0, 1, 11, 7, 17, 2][s % 6]
+	var sum := {"shots": 0, "hits": 0, "dodges": 0, "kills": 0, "ground": 0, "asks": 0}
+	for s in ([only] if only >= 0 else range(n)):
+		var place: int = [0, 1, 11, 7, 17, 2, 5, 9][s % 8]
 		var m := Mission.generate(RandomNumberGenerator.new(), 1)
 		m.place = place
 		m.kind = Theater.kind(place)
@@ -25,55 +26,89 @@ func _init() -> void:
 		m.reserve = 1
 		m.allies = 8
 		m.foes = 8
+		m.entry = Vector2.from_angle(s * 2.1)
 		Terrain.prepare(place, m.style, 1)
 		var sim := BattleSim.new(s + 3, m, [6, 0, 0, 6, 0, 0])
 		sim.board()
 		var r := RandomNumberGenerator.new()
 		r.seed = s
 		var n_step := 0
+		var log := []
+		var began := 0.0
 		while sim.result == BattleSim.Result.ONGOING:
 			sim.step(1.0 / 60.0)
-			sim.drain()
+			for e in sim.drain():
+				if e.type == "op_stage":
+					began = sim.time
+				elif e.type == "op_done":
+					log.append("%s %d 秒" % [e.title, sim.time - began])
+				elif e.type == "down" and e.who == sim.seat:
+					log.append("【被擊落 %d 秒】" % sim.time)
 			n_step += 1
 			if who != "none" and sim.seat.flying():
 				_act(sim, who, r, n_step)
 		win += int(sim.result == BattleSim.Result.WIN)
 		down += int(sim.seat.fate == Fighter.Fate.EJECTED)
-		secs += sim.time / n
+		secs += sim.time
 		for k: String in sum:
 			sum[k] += sim.score[k]
+		print("　%s %s %d 秒　%d/%d 項：%s" % [Campaign.info(place).name, ["?", "勝", "敗", "逾時"][sim.result], sim.time, sim.op.at, sim.op.total(), "、".join(log)], "" if sim.op.over else "　卡在「%s」剩 %d" % [sim.op.stage().title, sim.op.targets().size()], " " + sim.failure)
 		sim.dispose()
-	print("%s　勝 %d/%d　自己被擊落 %d　平均 %d 秒　每場發射 %.1f 命中 %.1f 閃過 %.1f" % [{"none": "不操作", "ok": "普通副駕", "pro": "熟練副駕"}[who], win, n, down, secs, sum.shots / float(n), sum.hits / float(n), sum.dodges / float(n)])
+	n = 1 if only >= 0 else n
+	print("%s　勝 %d/%d　自己被擊落 %d　平均 %d 秒　每場命中 %.1f 擊落 %.1f 摧毀 %.1f 閃過/打掉飛彈 %.1f 完成燕子的請求 %.1f" % [{"none": "不操作", "ok": "普通副駕", "pro": "熟練副駕"}[who], win, n, down, secs / n, sum.hits / float(n), sum.kills / float(n), sum.ground / float(n), sum.dodges / float(n), sum.asks / float(n)])
 	quit()
 
 
 func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void:
 	var pro := who == "pro"
-	if sim.guiding() and (pro or r.randf() < 0.55):
-		sim.lase(1.0 / 60.0)
-	if n % (20 if pro else 50) != 0:       # 人的反應速度
-		return
-	for m in sim.missiles:
-		if m.target == sim.seat:
-			var t := sim._time_to_hit(m)
-			if t < (1.7 if pro else 2.6):
-				if pro or r.randf() < 0.6:
-					sim.call_break(Vector2(1 if r.randf() < 0.5 else -1, 0.3))
-				elif r.randf() < 0.7:
-					sim.pop_flares()
+	var c := sim.crew
+	var me := sim.seat
+	c.eye = me.pos
+	if n % (15 if pro else 40) == 0:       # 人的反應速度
+		if c.hint >= 0:
+			c.choose(c.hint as SeatOps.Arm)
+		for m in sim.missiles:
+			if m.target == me and sim._time_to_hit(m) < (1.7 if pro else 2.6) and me.dodge_cd > 0.5:
+				if r.randf() < (0.9 if pro else 0.5):
+					c.tell("left" if r.randf() < 0.5 else "right")
+				else:
+					c.flare()
 				break
-			sim.set_jam(true)
-	if sim.incoming(sim.seat) == null:
-		sim.set_jam(false)
-	if sim.seat.wish == null and n % 240 == 0:
-		for g: Ground in sim.asset_list():
-			if g.alive() and (g.kind != "EYE" or pro):
-				sim.mark(g)
-				break
-	if sim.shot_state() == "ok" and sim.guiding() == null:
-		sim.shoot()
-	if pro and sim.sync >= 100.0:
-		sim.unleash()
+		if sim.sync >= 100.0:
+			sim.unleash()
+	# 瞄準：朝該打的東西轉過去，帶一點人手的誤差
+	var want := c.aim
+	match c.arm:
+		SeatOps.Arm.GUN:
+			var best := 9.0
+			for m in sim.missiles:
+				if m.target == me and m.pos.distance_to(me.pos) < 2200.0:
+					want = c.lead(m).normalized()
+					best = 0.0
+			for f in sim.fighters:
+				if f.team == 1 and f.flying() and f.pos.distance_to(me.pos) < 2200.0 and (-me.fwd()).angle_to(f.pos - me.pos) < best:
+					best = (-me.fwd()).angle_to(f.pos - me.pos)
+					want = c.lead(f).normalized()
+		SeatOps.Arm.SWARM:
+			var d := 5000.0
+			for f in sim.fighters:
+				if f.team == 1 and f.flying() and f.pos.distance_to(me.pos) < d and c._count(f) == 0:
+					d = f.pos.distance_to(me.pos)
+					want = me.pos.direction_to(f.pos)
+		SeatOps.Arm.LASER:
+			if not sim.op.targets().is_empty():
+				want = me.pos.direction_to(sim.op.targets()[0].pos)
+	var off := 0.01 if pro else 0.035
+	want = (want + Vector3(sin(n * 0.07), cos(n * 0.05), sin(n * 0.043)) * off).normalized()
+	c.aim = c.aim.slerp(want, 0.12 if pro else 0.06).normalized() if c.aim.dot(want) > -0.99 else want
+	match c.arm:
+		SeatOps.Arm.GUN: c.trigger = not c.jammed and c.gun_mark() != null
+		SeatOps.Arm.SWARM:
+			if c.locks.size() >= (4 if pro else 3) or not c.locks.is_empty() and n % 150 == 0:
+				c.fire()
+		SeatOps.Arm.LASER:
+			if c.spot and c.bombs >= 1.0 and sim.missiles.filter(func(m: Missile) -> bool: return m.mine and m.ground == c.spot).size() < 2 and n % 30 == 0:
+				c.fire()
 
 
 func _hq(n: int) -> void:

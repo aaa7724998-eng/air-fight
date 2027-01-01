@@ -97,6 +97,11 @@ func _scout() -> void:
 		mission.night = rng.randf() < 0.25
 		mission.boss = [-1, -1, 0, 2, 3, 4, 5][rng.randi() % 7]
 		mission.airship = 1
+		if copilot:
+			mission.entry = Vector2.from_angle(rng.randf() * TAU)
+			mission.stage = 1
+			mission.cap = 2
+			mission.reserve = 1
 
 
 func _new_battle() -> void:
@@ -424,6 +429,7 @@ func _brief() -> void:
 		return
 	hud.hide()
 	var b := BriefScreen.new(mission, roles)
+	b.op = sim.op
 	b.sfx = sfx
 	_ui.add_child(b)
 	_panel = b
@@ -474,6 +480,8 @@ func _show_map(c: Campaign) -> void:
 	if map == null:
 		map = MapScreen.new()
 		map.copilot = copilot
+		if campaign:
+			campaign.seated = copilot
 		map.campaign = c
 		_ui.add_child(map)
 		map.attack_requested.connect(func(i: int) -> void:
@@ -498,6 +506,8 @@ func _show_map(c: Campaign) -> void:
 				return
 			_show_briefing())
 	else:
+		if c:
+			c.seated = copilot
 		map.open(c)
 	map.show()
 
@@ -505,6 +515,7 @@ func _show_map(c: Campaign) -> void:
 ## 副駕：總部已經決定去哪裡、帶誰，直接進簡報
 func _scramble() -> void:
 	campaign = map.campaign
+	campaign.seated = true
 	var o: Dictionary = campaign.sortie
 	target = o.at if o.kind == "attack" else -1
 	for a: Dictionary in campaign.alerts:
@@ -522,7 +533,7 @@ func _scramble() -> void:
 
 ## 這場副駕賺到的功勳
 func _merit(won: bool) -> int:
-	return sim.score.hits * 6 + sim.score.dodges * 3 + roundi(sim.score.lase * 8.0) + (30 if won else 8)
+	return sim.score.kills * 4 + sim.score.ground * 4 + sim.score.dodges * 2 + sim.score.asks * 8 + sim.op.at * 6 + (30 if won else 0)
 
 
 func _plan(m: Mission) -> void:
@@ -601,9 +612,9 @@ func _last_stage() -> bool:
 ## 副駕的結算：只講你和燕子做了什麼
 func _copilot_result(v: VBoxContainer, won: bool) -> void:
 	var d: Dictionary = sim.score
-	var rate := roundi(100.0 * d.hits / maxi(d.shots, 1))
-	_label(v, "發射 %d　命中 %d（%d%%）　閃過飛彈 %d　導引穩定度 %d%%" % [d.shots, d.hits, rate, d.dodges, roundi(100.0 * d.lase / maxi(d.lased, 1))], 28, Hud.ALLY)
-	_label(v, "你和燕子的座機擊落 %d 架%s" % [sim.seat.kills, "，跳傘獲救" if sim.seat.fate == Fighter.Fate.EJECTED else "，平安落地"], 26)
+	_label(v, "完成命令 %d/%d　用時 %d:%02d" % [mini(sim.op.at, sim.op.total()), sim.op.total(), int(sim.time) / 60, int(sim.time) % 60], 28)
+	_label(v, "你：擊落 %d 架　摧毀 %d 個地面目標　擋下飛彈 %d 枚　回應燕子 %d 次" % [d.kills, d.ground, d.dodges, d.asks], 28, Hud.ALLY)
+	_label(v, "燕子：擊落 %d 架%s" % [maxi(0, sim.seat.kills - d.kills), "，跳傘獲救" if sim.seat.fate == Fighter.Fate.EJECTED else "，平安落地"], 26)
 	# 隊友開口，燕子只回答一個字
 	var good := won and sim.seat.fate != Fighter.Fate.EJECTED
 	_label(v, "雨傘：「燕子，今天後座的%s嗎？」　燕子：「%s」" % ["還行" if good else "很吵", "是。" if good or sim.seat.fate == Fighter.Fate.EJECTED else "不是。"], 26, Hud.ALLY)
