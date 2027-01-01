@@ -246,6 +246,22 @@ func _war(type: String, e: Dictionary) -> void:
 					_push(chief.callsign, chief.nick, chief.persona, _fresh(WarLines.OP_GO), 5, 8.0, 0.5)
 		"op_done":
 			_push(TOWER, "", "tower", _fresh(WarLines.OP_DONE).replace("{t}", e.title), 7, 7.0, 0.0)
+		"special":
+			var own: bool = e.who.team == 0
+			if own and e.who.quiet:
+				return
+			var pool: Dictionary = WarLines.SPECIAL_ALLY if own else WarLines.SPECIAL_FOE
+			_push(e.who.callsign, e.who.nick if own else "", e.who.persona if own else "enemy", _fresh(pool[e.kind]), 5, 4.0, 0.0)
+		"superior":
+			_push(TOWER, "", "tower", _fresh(WarLines.SUPERIOR).replace("{t}", e.title.trim_prefix("摧毀").trim_prefix("擊落")), 7, 7.0, 0.0)
+		"unleash":
+			_echo(_fresh(WarLines.RUSH_GO), 7, 0.4)
+		"rush":
+			if e.phase == BattleSim.Rush.DIVE:
+				_echo(_fresh(WarLines.RUSH_DIVE), 5, 0.0)
+		"rush_end":
+			if e.broken:
+				_echo(_fresh(WarLines.RUSH_BROKEN), 6, 0.0)
 		"last_stand":
 			_push("ACE2", "雨傘", "care", "燕子！……後座的，你們還在嗎？回答我！", 8, 6.0, 0.0)
 		"marked":                     # 後座標了目標，燕子偶爾會應一聲

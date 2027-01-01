@@ -1790,7 +1790,7 @@ func board(levels: Array = [0, 0, 0, 0], chain := true) -> void:
 
 func bond(d: float) -> void:
 	if rush == Rush.NONE:             # 全攻擊期間不累積，打完才重新開始
-		sync = clampf(sync + d * (0.5 if d > 0.0 else 1.0), 0.0, 100.0)
+		sync = clampf(sync + d * (0.42 if d > 0.0 else 1.0), 0.0, 100.0)
 
 
 ## 這枚對地飛彈被穩定照射的比例 0~1
@@ -1871,6 +1871,8 @@ func unleash() -> bool:
 	qte = {}
 	_qte_cd = 1.5
 	_calm_t = 1.0
+	if crew.arm == SeatOps.Arm.LASER:
+		crew.choose(SeatOps.Arm.SWARM)
 	_emit("unleash", seat)
 	_set_rush(Rush.DIVE if op and op.ground_time() and not _rush_targets().is_empty() else Rush.AIR)
 	return true

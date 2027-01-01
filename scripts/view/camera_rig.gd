@@ -77,7 +77,7 @@ func _init(battle: BattleSim, camera: Camera3D, v: BattleView) -> void:
 
 
 func in_cockpit() -> bool:
-	return shot == Shot.COCKPIT and not (back_seat and third) and subject != null and subject.flying()
+	return shot == Shot.COCKPIT and not (back_seat and (third or sim.crew.climbing)) and subject != null and subject.flying()
 
 
 func set_mode(m: Mode) -> void:
@@ -155,7 +155,7 @@ func _seat_shot(p: Vector3, _dt_: float, real: float, a: float) -> void:
 	_hero_t -= real
 	_hero_cd -= real
 	_glance_t -= real
-	var pod := c.arm == SeatOps.Arm.LASER and not c.climbing
+	var pod := c.arm == SeatOps.Arm.LASER and not c.climbing and sim.qte.is_empty()
 	_dive = move_toward(_dive, 1.0 if pod else 0.0, real / 0.42)
 	if _idle_t > 1.4:                 # 放手後回正
 		_off = _off.lerp(Vector2.ZERO, 1.0 - exp(-3.2 * real))
@@ -187,7 +187,7 @@ func _seat_shot(p: Vector3, _dt_: float, real: float, a: float) -> void:
 		cam.global_position = c.eye
 		cam.global_basis = Basis.looking_at(c.aim, Vector3.UP if absf(c.aim.y) < 0.97 else body.z)
 		want_fov = clampf(rad_to_deg(900.0 / maxf(c.eye.distance_to(sim.laser_at), 300.0)), 13.0, 34.0)
-	elif third:
+	elif third or c.climbing:         # 拉升時一定從機外看：飛機往上衝，整片目標在腳下
 		_third_shot(p, body, real)
 		want_fov = 62.0 + clampf((subject.speed - 250.0) / 300.0, 0.0, 1.0) * 10.0
 	else:
@@ -279,6 +279,8 @@ func _lean_to(d: Vector3, real: float) -> void:
 		_side_to = signf(d.x)
 	var back := smoothstep(0.1, 0.5, d.z)
 	var want := _back_eye() + Vector3(_side_to * 0.64, 0.16 * absf(_side_to), -0.1 * absf(_side_to)) * (1.0 - back)
+	if sim.crew.focus and _side_to == 0.0 and d.z < -0.8 and absf(d.x) < 0.3 and d.y < 0.12:      # 被燕子的頭擋住：歪頭從旁邊看過去
+		want += Vector3(0.34 if d.x >= 0.0 else -0.34, 0.14, 0.0)
 	want += Vector3(signf(d.x) * 0.42 * smoothstep(0.25, 0.6, side), 0.62, 0.1) * back
 	_eye = _eye.lerp(want, 1.0 - exp(-7.0 * real))
 
@@ -469,7 +471,7 @@ func update(dt: float, real: float, a: float) -> void:
 	if _drag_idle > 2.0:
 		_drag = _drag.lerp(Vector2.ZERO, 1.0 - exp(-3.0 * real))
 	if back_seat and subject.flying():
-		shot = Shot.POD if sim.crew.arm == SeatOps.Arm.LASER and not sim.crew.climbing and _dive >= 1.0 else Shot.HERO if _hero_t > 0.0 else Shot.COCKPIT
+		shot = Shot.POD if sim.crew.arm == SeatOps.Arm.LASER and not sim.crew.climbing and sim.qte.is_empty() and _dive >= 1.0 else Shot.HERO if _hero_t > 0.0 else Shot.COCKPIT
 	elif _should_cut() and not back_seat:
 		_next_cut()
 	var p := view.pose(subject, a)

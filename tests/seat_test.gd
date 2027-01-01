@@ -1,6 +1,6 @@
 extends SceneTree
-## 副駕有沒有影響力： godot --headless -s tests/seat_test.gd -- <none | ok | pro> [場數]
-## none = 什麼都不按；ok = 反應普通；pro = 抓得準、反應快
+## 副駕有沒有影響力： godot --headless -s tests/seat_test.gd -- <none | new | ok | pro> [場數]
+## none = 什麼都不按；new = 手忙腳亂；ok = 反應普通；pro = 抓得準、反應快
 ## hq = 只推演 AI 總部能不能自己把戰役打完
 
 func _init() -> void:
@@ -69,7 +69,7 @@ func _init() -> void:
 		print("　%s %s %d 秒　%d/%d 項：%s" % [Campaign.info(place).name, ["?", "勝", "敗", "逾時"][sim.result], sim.time, sim.op.at, sim.op.total(), "、".join(log)], "" if sim.op.over else "　卡在「%s」剩 %d" % [sim.op.stage().title, sim.op.targets().size()], " " + sim.failure, "　全攻擊 ", rushes, " ", tally)
 		sim.dispose()
 	n = 1 if only >= 0 else n
-	print("%s　勝 %d/%d　自己被擊落 %d　平均 %d 秒　每場命中 %.1f 擊落 %.1f 摧毀 %.1f 閃過/打掉飛彈 %.1f 完成燕子的請求 %.1f" % [{"none": "不操作", "ok": "普通副駕", "pro": "熟練副駕"}[who], win, n, down, secs / n, sum.hits / float(n), sum.kills / float(n), sum.ground / float(n), sum.dodges / float(n), sum.asks / float(n)])
+	print("%s　勝 %d/%d　自己被擊落 %d　平均 %d 秒　每場命中 %.1f 擊落 %.1f 摧毀 %.1f 閃過/打掉飛彈 %.1f 完成燕子的請求 %.1f" % [{"none": "不操作", "new": "新手", "ok": "普通副駕", "pro": "熟練副駕"}[who], win, n, down, secs / n, sum.hits / float(n), sum.kills / float(n), sum.ground / float(n), sum.dodges / float(n), sum.asks / float(n)])
 	quit()
 
 
@@ -78,7 +78,7 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 	var c := sim.crew
 	var me := sim.seat
 	c.eye = me.pos
-	if n % (15 if pro else 40) == 0:       # 人的反應速度
+	if n % (15 if pro else 90 if who == "new" else 40) == 0:       # 人的反應速度
 		if c.hint >= 0:
 			c.choose(c.hint as SeatOps.Arm)
 		for m in sim.missiles:
@@ -91,7 +91,7 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 			sim.unleash()
 	if not sim.qte.is_empty() and sim.qte.t < 0.2 and not sim.qte.has("tried"):      # 慢動作裡的反應：普通人八成做得到
 		sim.qte.tried = true
-		if r.randf() < (0.97 if pro else 0.8):
+		if r.randf() < (0.97 if pro else 0.45 if who == "new" else 0.8):
 			while not sim.qte.is_empty() and sim.answer(sim.qte.kind, sim.qte.dir):
 				pass
 	if c.climbing:
@@ -130,7 +130,7 @@ func _act(sim: BattleSim, who: String, r: RandomNumberGenerator, n: int) -> void
 				want = me.pos.direction_to(c.focus.pos)
 				if n % 30 == 0:
 					c.fire()
-	var off := 0.01 if pro else 0.035
+	var off := 0.01 if pro else 0.08 if who == "new" else 0.035
 	want = (want + Vector3(sin(n * 0.07), cos(n * 0.05), sin(n * 0.043)) * off).normalized()
 	c.aim = c.aim.slerp(want, 0.12 if pro else 0.06).normalized() if c.aim.dot(want) > -0.99 else want
 	match c.arm:

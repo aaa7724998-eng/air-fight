@@ -16,6 +16,7 @@ var superior := false                 ## 這一項的空優拿到了沒有：拿
 var holding := false                  ## 守備機已經起飛，正在爭奪空優
 var _hold_t := 0.0
 var _clear_t := 0.0
+var _waves := 0                       ## 守備機還有幾批
 var _late := 0.0
 
 
@@ -57,13 +58,20 @@ func _contest(dt: float) -> void:
 			holding = true
 			_hold_t = 0.0
 			_clear_t = 0.0
-			sim._scramble(3 + int(at >= 3), true)
+			sim._scramble(4, true)
+			_waves = int(at >= 2)
 		return
 	_hold_t += dt
 	_clear_t = _clear_t + dt if rivals().is_empty() else 0.0
 	if _hold_t > 75.0:                # 拖太久：殘餘的敵機油料用盡，自己脫離
 		for f: Fighter in rivals():
 			f.state = Fighter.State.RETREAT
+	if _clear_t > 1.0 and _waves > 0:
+		_waves -= 1
+		_hold_t = minf(_hold_t, 25.0)
+		_clear_t = 0.0
+		sim._scramble(3, true)
+		return
 	if _clear_t > 1.0 or _hold_t > 80.0:
 		superior = true
 		holding = true
@@ -100,7 +108,7 @@ func _build() -> void:
 				f.hp = f.max_hp
 	for g in sim.grounds:
 		if g.team == 1:
-			g.hp *= 1.5 if g.kind == "EYE" else 4.6 if g.asset else (2.2 if g.key else (2.0 if g.weapon != "" else 1.0))
+			g.hp *= 1.5 if g.kind == "EYE" else 6.0 if g.asset else (2.2 if g.key else (2.0 if g.weapon != "" else 1.0))
 			g.full = g.hp
 		elif g.kind in ["TANK", "TRUCK"]:
 			g.hp *= 2.0
@@ -253,7 +261,7 @@ func update(dt: float) -> void:
 		s.done = true
 		rest = 5.0
 		if sim.seat and sim.seat.flying():      # 轉場時整備：補血、補彈
-			sim.seat.hp = minf(sim.seat.max_hp, sim.seat.hp + 30.0)
+			sim.seat.hp = minf(sim.seat.max_hp, sim.seat.hp + 25.0)
 			sim.seat.missiles = maxi(sim.seat.missiles, 8)
 		sim._emit("op_done", null, {"pos": s.pos, "title": s.title, "index": at, "total": list.size()})
 

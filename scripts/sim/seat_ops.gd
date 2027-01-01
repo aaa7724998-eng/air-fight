@@ -102,8 +102,8 @@ func update(dt: float) -> void:
 
 # ---------------------------------------------------------------- 盯住目標
 
-func can_ground() -> bool:
-	return sim.op != null and sim.op.ground_time()
+func can_ground() -> bool:            # 全攻擊時地面由燕子俯衝和拉升鎖定處理
+	return sim.rush == BattleSim.Rush.NONE and sim.op != null and sim.op.ground_time()
 
 
 static func _up(o: Object) -> bool:

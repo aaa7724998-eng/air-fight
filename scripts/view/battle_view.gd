@@ -1109,7 +1109,7 @@ func _seat_feel(dt: float, real: float, eye: Vector3) -> void:
 	var mat := BackSeat.material()
 	mat.set_shader_parameter("alarm", _alarm)
 	mat.set_shader_parameter("blaze", _blaze)
-	_rush_k = move_toward(_rush_k, 1.0 if sim.rush != BattleSim.Rush.NONE else 0.0, real * (4.0 if sim.rush != BattleSim.Rush.NONE else 1.6))
+	_rush_k = move_toward(_rush_k, 0.28 if sim.rush != BattleSim.Rush.NONE else 0.0, real * (4.0 if sim.rush != BattleSim.Rush.NONE else 1.6))
 	_rush_flash = move_toward(_rush_flash, 0.0, real * 2.4)
 	_rush.visible = (_rush_k > 0.001 or _rush_flash > 0.001) and rig.subject == f
 	if _rush.visible:

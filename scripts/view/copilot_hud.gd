@@ -370,11 +370,14 @@ func _draw() -> void:
 			_draw_gesture()
 		else:
 			_draw_qte()
-	if _banner_t > 0.0:
-		_text(Vector2(size.x * 0.5 - 400, 196), _banner, 30, Color(_banner_c, minf(1.0, _banner_t)), HORIZONTAL_ALIGNMENT_CENTER, 800)
+	var y := 268.0 if _card_t > 0.0 else 226.0 if sim.rush != BattleSim.Rush.NONE else 196.0
+	if not sim.qte.is_empty():
+		pass
+	elif _banner_t > 0.0:
+		_text(Vector2(size.x * 0.5 - 400, y), _banner, 30, Color(_banner_c, minf(1.0, _banner_t)), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	elif _toast_t > 0.0:
-		_text(Vector2(size.x * 0.5 - 400, 196), toast, 24, Color(1, 1, 1, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 800)
-	if _tip_t > 0.0 and _card_t <= 0.0:
+		_text(Vector2(size.x * 0.5 - 400, y), toast, 24, Color(1, 1, 1, minf(1.0, _toast_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 800)
+	if _tip_t > 0.0 and _card_t <= 0.0 and sim.qte.is_empty():
 		var a := minf(1.0, _tip_t * 2.0)
 		var w := _font.get_string_size(_tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 25).x + 50.0
 		var r := Rect2(size.x * 0.5 - w * 0.5, size.y * 0.3, w, 54)
@@ -518,7 +521,7 @@ func _frame(at: Vector3, s: float, c: Color, label: String, w := 2.0, hp := -1.0
 
 ## 準星：每種武器長得完全不同，一眼就知道手上拿什麼
 func _draw_sight() -> void:
-	if view.rig.busy():
+	if view.rig.busy() or not sim.qte.is_empty():
 		return
 	var c := sim.crew
 	var mid := size * 0.5
