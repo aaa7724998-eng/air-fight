@@ -274,6 +274,7 @@ func _initialize() -> void:
 	_check(wrong and sim.qte.is_empty(), "要往箭頭方向滑才算")
 	_threat(sim)
 	sim._ask_qte("tap", sim.missiles[-1], 1)
+	sim.rush_cover = false            # 先拿掉雨傘的補漏
 	var hp := sim.seat.hp
 	await _until(func() -> bool: return sim.qte.is_empty(), 5.0)
 	_check(sim.rush_miss == 1 and sim.seat.hp < hp, "沒處理到會中彈")

@@ -59,7 +59,7 @@ func _contest(dt: float) -> void:
 			_hold_t = 0.0
 			_clear_t = 0.0
 			sim._scramble(4, true)
-			_waves = int(at >= 2)
+			_waves = int(at >= 1) + int(at >= 4)
 		return
 	_hold_t += dt
 	_clear_t = _clear_t + dt if rivals().is_empty() else 0.0
@@ -263,6 +263,9 @@ func update(dt: float) -> void:
 		if sim.seat and sim.seat.flying():      # 轉場時整備：補血、補彈
 			sim.seat.hp = minf(sim.seat.max_hp, sim.seat.hp + 25.0)
 			sim.seat.missiles = maxi(sim.seat.missiles, 8)
+			for f: Fighter in sim.seat.squad.members:
+				if f != sim.seat and f.flying():
+					f.hp = minf(f.max_hp, f.hp + f.max_hp * 0.5)
 		sim._emit("op_done", null, {"pos": s.pos, "title": s.title, "index": at, "total": list.size()})
 
 

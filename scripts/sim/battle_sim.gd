@@ -93,6 +93,13 @@ const WIND_AOA := 0.42
 const PRIME_TOP := 500.0
 const PRIME_MISSILES := 12
 const PRIME_REARM := 7.0
+## ACE 隊員的機體，依 Fighter.Job： 極速、轉彎、加速、受傷係數、血量、雷達距離
+const JOB_TOP := [470.0, 440.0, 535.0, 480.0]
+const JOB_TURN := [1.0, 1.0, 1.12, 0.78]
+const JOB_THRUST := [95.0, 80.0, 150.0, 90.0]
+const JOB_ARMOR := [0.58, 0.3, 0.52, 0.48]
+const JOB_HP := [100.0, 170.0, 95.0, 110.0]
+const JOB_SIGHT := [1.0, 1.0, 1.0, 1.6]
 const TIRE_TIME := 10.0         ## 被 ACE1 緊咬這麼久，SHADOW 22 就會露出破綻
 const WIND_REARM := 12.0        ## 幾秒補一發飛彈
 const ENEMY_FLIGHTS := ["赤蠍", "黑蟒", "灰狼", "血隼"]
@@ -202,6 +209,7 @@ const CLIMB_TIME := 7.5
 var rush := Rush.NONE
 var rush_t := 0.0              ## 目前這個階段經過的秒數
 var rush_all := 0.0            ## 整段模式經過的秒數
+var rush_cover := false        ## 雨傘還能替後座補一次漏
 var rush_miss := 0             ## 後座漏掉幾次威脅，兩次就結束
 var rail_left := 0
 var _rail_cd := 0.0
@@ -270,6 +278,11 @@ func _init(battle_seed: int, m: Mission = null, roles: Array = [Squad.Order.AIR,
 				f.max_hp = 160.0
 				f.hp = 160.0
 			f.prime = f.wind and i == 0
+			if f.wind and not f.prime:
+				f.job = i as Fighter.Job
+				f.max_hp = JOB_HP[f.job]
+				f.hp = f.max_hp
+				f.flares = 8 if f.job == Fighter.Job.GUARD else f.flares
 		lane += 1
 		_loadout(sq, roles[g])
 	for g in mini(4, mission.cap + mission.reserve):
@@ -1844,6 +1857,7 @@ func unleash() -> bool:
 		return false
 	rush_all = 0.0
 	rush_miss = 0
+	rush_cover = wingman(Fighter.Job.GUARD) != null
 	_runs = 0
 	qte = {}
 	_qte_cd = 1.5
@@ -2057,6 +2071,15 @@ func _qte_fail() -> void:
 	var who: Object = qte.who
 	qte = {}
 	_qte_cd = 2.2
+	var guard := wingman(Fighter.Job.GUARD)
+	if guard and rush_cover:          # 你漏掉的第一個，雨傘替你補上
+		rush_cover = false
+		if who is Missile:
+			who.dead = true
+		else:
+			_damage(who, 120.0, guard, true)
+		_emit("shield", guard, {"pos": who.pos, "saved": true})
+		return
 	rush_miss += 1
 	if who is Missile:
 		who.dead = true
@@ -2086,6 +2109,7 @@ func _update_seat(dt: float) -> void:
 		return
 	crew.update(dt)
 	_harass(dt)
+	_update_wing(dt)
 	if rush != Rush.NONE:
 		_update_rush(dt)
 	elif not seat.in_danger():
@@ -2152,7 +2176,7 @@ func _scramble(n: int, guard: bool) -> void:
 		if i >= n:
 			break
 		f.fate = Fighter.Fate.FLYING
-		f.hp = 95.0 if guard else 70.0
+		f.hp = 130.0 if guard else 80.0
 		f.max_hp = f.hp
 		f.missiles = 2
 		f.flares = 0
@@ -2483,6 +2507,9 @@ func _decide(f: Fighter) -> void:
 				f.goal = _pick_ground(f)
 		else:
 			f.state = Fighter.State.COVER if f.ward else Fighter.State.ATTACK
+		if on_wing(f):
+			f.state = Fighter.State.ATTACK
+			_wing_job(f)
 		_wind_move(f)
 		return
 	if incoming(f) and incoming(f).pos.distance_to(f.pos) < 2300.0:
@@ -2528,6 +2555,106 @@ func _decide(f: Fighter) -> void:
 		f.state = Fighter.State.ATTACK
 	if f.move == Fighter.Move.NONE and f.move_cd <= 0.0 and f.state in [Fighter.State.ATTACK, Fighter.State.COVER] and f.target and f.target.pos.distance_to(f.pos) < 2200.0:
 		_attack_move(f)
+
+
+## ---- 寮機的專長（只有玩家坐在燕子後座時）
+
+func on_wing(f: Fighter) -> bool:
+	return seat != null and f.job != Fighter.Job.NONE and f.squad == seat.squad
+
+
+func wingman(job: int) -> Fighter:
+	if seat:
+		for f in seat.squad.members:
+			if f.job == job and f.flying():
+				return f
+	return null
+
+
+func _wing_job(f: Fighter) -> void:
+	if not seat.flying():
+		return
+	var best: Fighter
+	var best_s := INF
+	for t in fighters:
+		if t.team == 0 or not t.flying() or t.state == Fighter.State.RETREAT or t == seat.target or t == crew.focus:
+			continue
+		var d := t.pos.distance_to(f.pos)
+		var near := t.pos.distance_to(seat.pos)
+		var s := d / 1000.0
+		match f.job:
+			Fighter.Job.GUARD:            # 只管靠近燕子的人，咬在後面的最優先
+				if near > 3600.0:
+					continue
+				s = near / 1000.0 - (4.0 if t == seat.threat else 2.0 if t.target == seat else 0.0)
+			Fighter.Job.STRIKER:          # 衝最前面、離燕子遠的那群
+				if d > 10000.0:
+					continue
+				s = d / 2500.0 - clampf(near / 1500.0, 0.0, 3.0) - (1.5 if t.hunter or op and t.squad in op.stage().get("squads", []) else 0.0)
+			Fighter.Job.SNIPER:           # 遠遠地打難纏的
+				if d < 1800.0 and t != f.threat:
+					s += 3.0
+				s -= 2.5 if is_ace(t) else 0.0
+		if t == f.threat:
+			s -= 1.0
+		if t == f.target:
+			s -= 0.8
+		if s < best_s and not _doomed(t):
+			best_s = s
+			best = t
+	if best != f.target:
+		f.target = best
+		f.lock = 0.0
+
+
+## 專長能力：雨傘擋飛彈、紙鶴敲防空、節拍衝刺
+func _update_wing(dt: float) -> void:
+	for f: Fighter in seat.squad.members:
+		if f.job == Fighter.Job.NONE or not f.flying():
+			continue
+		f.job_cd -= dt
+		f.charge_t -= dt
+		if f.job_cd > 0.0:
+			continue
+		match f.job:
+			Fighter.Job.GUARD:
+				if rush != Rush.NONE:     # 全攻擊時留著補你漏掉的那一次
+					continue
+				for m in missiles:
+					if m.target == seat and not m.dead and _time_to_hit(m) < 2.4 and f.pos.distance_to(seat.pos) < 2600.0:
+						f.job_cd = 17.0
+						m.dead = true
+						_emit("shield", f, {"pos": m.pos, "saved": false})
+						break
+			Fighter.Job.SNIPER:
+				if op == null or not op.ground_stage():
+					continue
+				var list: Array = op.stage().units.filter(func(g: Ground) -> bool: return g.team == 1 and g.alive() and g.weapon != "" and not g.asset and g.place != "air" and _agm_on(g) == 0 and g.pos.distance_to(f.pos) < 9500.0 and g != crew.spot)
+				list = list.filter(func(g: Ground) -> bool: return sees(f, g))
+				if list.is_empty():
+					f.job_cd = 1.5
+					continue
+				list.sort_custom(func(a: Ground, b: Ground) -> bool: return int(a.weapon == "SAM") > int(b.weapon == "SAM"))
+				f.job_cd = 13.0
+				var m := Missile.new()
+				_mid += 1
+				m.id = _mid
+				m.owner = f
+				m.ground = list[0]
+				m.kind = Missile.Kind.LANCE
+				m.checked = true
+				m.life = 20.0
+				m.pos = f.pos - f.basis.y * 6.0
+				m.prev_pos = m.pos
+				m.dir = (f.fwd() + f.pos.direction_to(list[0].pos)).normalized()
+				m.speed = f.speed + 250.0
+				missiles.append(m)
+				_emit("snipe", f, {"pos": list[0].pos, "group": list[0].name})
+			Fighter.Job.STRIKER:
+				if f.target and f.target.pos.distance_to(f.pos) > 2500.0 and f.target.pos.distance_to(f.pos) < 8000.0:
+					f.job_cd = 26.0
+					f.charge_t = 8.0
+					_emit("charge", f, {"target": f.target})
 
 
 ## 已經飛向這架敵機的飛彈夠不夠解決他。夠了就別再為他浪費時間
@@ -2619,6 +2746,10 @@ func _on_tail(e: Fighter, f: Fighter) -> bool:
 
 func _pick_target(f: Fighter) -> Fighter:
 	if f.hunter and seat and seat.flying():
+		if f.slot % 2 == 0:               # 節拍衝進來搗亂時，一半的人會轉去追他
+			var bait := wingman(Fighter.Job.STRIKER)
+			if bait and bait.pos.distance_to(f.pos) < 3800.0:
+				return bait
 		return seat
 	if f.team == 1 and f.target and f.target.covered_t > 0.0 and rng.randf() < 0.5:
 		# 掩護火力會逼咬尾的敵機轉頭應付
@@ -2675,6 +2806,8 @@ func _pick_target(f: Fighter) -> Fighter:
 				s *= 0.2           # 玩家指定的敵機小隊
 			if f.npc and e.pos.distance_to(f.squad.post) > 6500.0 and e.target != f:
 				continue               # 正規軍守自己的空域，不會全場亂追
+			if f.team == 1 and e.job == Fighter.Job.STRIKER and on_wing(e) and not f.npc:      # 節拍很吵，大家都想先打他
+				s *= 0.55
 			if e.npc != f.npc:                     # 正規軍找正規軍打，精英優先對付精英
 				if f.npc:
 					s *= 2.0
@@ -2734,6 +2867,14 @@ func _steer(f: Fighter, dt: float) -> void:
 					_defensive_move(f)
 				elif f.threat:                # 花招用過了：用力轉向對方，逼他衝過頭，同時準備反咬
 					want = (f.threat.pos - f.pos).normalized() + f.basis.x * f.move_side * 0.4
+		_ when f.job == Fighter.Job.GUARD and on_wing(f) and seat.flying() and (f.target == null or f.pos.distance_to(seat.pos) > 3000.0):
+			var post := seat.pos - seat.fwd() * 420.0 + seat.basis.x * 260.0 + Vector3.UP * 90.0      # 沒事就跟在燕子右後方
+			want = post - f.pos + seat.vel() * 1.2
+			throttle = clampf(0.3 + (f.pos.distance_to(post) - 250.0) / 600.0 + (seat.speed - f.speed) / 120.0, -0.8, 1.0)
+		_ when f.job == Fighter.Job.SNIPER and on_wing(f) and seat.flying() and f.threat == null and (f.target == null or f.target.pos.distance_to(f.pos) < 2800.0 or f.pos.distance_to(seat.pos) > 7000.0):
+			var c: Vector3 = op.stage().pos if op and not op.stage().is_empty() else seat.pos      # 高高待在外圍，不下去纏鬥
+			var out := Vector3(f.pos.x - c.x, 0, f.pos.z - c.z)
+			want = out.normalized().cross(Vector3.UP) + out.normalized() * clampf((4600.0 - out.length()) / 1200.0, -1.0, 1.0) + Vector3.UP * clampf((maxf(ground, 0.0) + 4300.0 - f.pos.y) / 1500.0, -0.4, 0.5)
 		_ when f.manned and rush >= Rush.DIVE:
 			agility = 1.7
 			if rush == Rush.CLIMB:        # 拉起：機尾對著目標，後座低頭就是整片地面
@@ -3126,13 +3267,13 @@ func _wind_power(f: Fighter) -> float:
 		return 0.55
 	if f.tired_t > 0.0:
 		return 0.3
-	return 1.0 if f.prime else (0.92 if f.drift else 0.85)
+	return 1.0 if f.prime else (0.92 if f.drift else 0.85 * JOB_TURN[f.job])
 
 
 ## 速度直接朝油門要的值靠攏：不受重力，轉彎也不掉速；但會主動收油門，讓弧線留在畫面裡
 func _wind_speed(f: Fighter, throttle: float, err: float, dt: float) -> void:
 	f.power = move_toward(f.power, throttle, 2.5 * dt)
-	var top := PRIME_TOP if f.prime else WIND_TOP
+	var top: float = PRIME_TOP if f.prime else JOB_TOP[f.job] + (70.0 if f.charge_t > 0.0 else 0.0)
 	var goal := remap(clampf(f.power, -1.0, 1.0), -1.0, 1.0, 230.0, top)
 	if err > 0.5:
 		goal = minf(goal, 340.0)
@@ -3140,7 +3281,7 @@ func _wind_speed(f: Fighter, throttle: float, err: float, dt: float) -> void:
 		goal = minf(goal, maxf(f.target.speed + 130.0, 380.0))      # 纏鬥時不要一閃而過
 	if f.tired_t > 0.0:
 		goal = minf(goal, 260.0)
-	var now := move_toward(f.speed, goal, WIND_THRUST * dt)
+	var now := move_toward(f.speed, goal, (WIND_THRUST if f.prime else JOB_THRUST[f.job]) * dt)
 	f.accel = lerpf(f.accel, (now - f.speed) / dt, 1.0 - exp(-4.0 * dt))
 	f.speed = now
 	f.throttle = f.power
@@ -3444,7 +3585,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 		if f.special > 0 and f.special_cd <= 0.0 and (_tick + f.id) % 10 == 0 and _special(f):
 			return
 		# 飛彈鎖定
-		var reach := MISSILE_RANGE * (1.4 if f.boss == 1 else 1.0)
+		var reach: float = MISSILE_RANGE * (1.4 if f.boss == 1 else 1.0) * JOB_SIGHT[f.job]
 		if f.team == 0:
 			reach *= _sight * (1.0 + AWACS_RANGE * mission.awacs) * (0.55 if has_asset("JAMMER") else 1.0)
 		else:
@@ -3602,8 +3743,8 @@ func _update_bullets(dt: float) -> void:
 
 
 static func _special_of(f: Fighter) -> int:
-	if f.wind:                        # ACE1 多目標、ACE2 長程、ACE3 高機動、ACE4 空爆
-		return [Missile.Kind.MULTI, Missile.Kind.LANCE, Missile.Kind.AGILE, Missile.Kind.BURST][f.slot % 4]
+	if f.wind:                        # ACE1 多目標、雨傘空爆（逼退追兵）、節拍高機動、紙鶴長程
+		return [Missile.Kind.MULTI, Missile.Kind.BURST, Missile.Kind.AGILE, Missile.Kind.LANCE][f.slot % 4]
 	if f.boss > 0:                    # 日晷、鐵冬、白后、信風、獨眼鯊
 		return [0, Missile.Kind.LANCE, Missile.Kind.BURST, Missile.Kind.MULTI, Missile.Kind.AGILE, Missile.Kind.BURST][f.boss]
 	if f.drift:
@@ -3713,7 +3854,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 			m.dead = true
 			_emit("boom", null, {"pos": m.pos})
 			_credit = m.mine
-			_hit_ground(m.ground, (34.0 if m.swarm else 80.0 if m.mine else AGM_DAMAGE) * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else (HEAVY_BONUS if m.owner and m.owner.team == 0 and m.owner.flight == HEAVY_SQUAD else 1.0)) * (1.0 + (0.9 + 0.2 * kit[3]) * _laser(m)), m.owner)
+			_hit_ground(m.ground, (34.0 if m.swarm else 80.0 if m.mine else 220.0 if m.owner and m.owner.job == Fighter.Job.SNIPER and m.kind == Missile.Kind.LANCE else AGM_DAMAGE) * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else (HEAVY_BONUS if m.owner and m.owner.team == 0 and m.owner.flight == HEAVY_SQUAD else 1.0)) * (1.0 + (0.9 + 0.2 * kit[3]) * _laser(m)), m.owner)
 			if m.mine:
 				score.hits += 1
 				crew.last_hit = 0.3
@@ -3791,7 +3932,7 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 			_stagger(t, by)
 		elif by == null and rng.randf() < 0.1:      # 防空砲逼得他拉開
 			_driven_off(t)
-		amount *= ((0.09 if rush != Rush.NONE else 0.25) if t.manned else 0.42) if t.prime else 0.58
+		amount *= ((0.09 if rush != Rush.NONE else 0.25) if t.manned else 0.42) if t.prime else JOB_ARMOR[t.job]
 		if t.manned and t.hp <= amount and not saved_once:      # 第一次撐不住，燕子硬把飛機拉回來
 			saved_once = true
 			t.hp = 32.0

@@ -8,10 +8,74 @@ var bad := 0
 func _init() -> void:
 	var a := OS.get_cmdline_user_args()
 	var only := a[0] if a.size() > 0 else ""
-	for t: Array in [["evac", _evac], ["boss", _boss], ["sky", _sky], ["link", _link], ["slaughter", _slaughter], ["mask", _mask]]:
+	for t: Array in [["evac", _evac], ["boss", _boss], ["sky", _sky], ["link", _link], ["slaughter", _slaughter], ["mask", _mask], ["wing", _wing]]:
 		if only in ["", t[0]]:
 			t[1].call()
 	quit(1 if bad else 0)
+
+
+## 寮機的專長：各做各的事，性能也真的不同
+func _wing() -> void:
+	var m := Mission.new()
+	m.place = 0
+	m.stage = 1
+	m.cap = 2
+	m.reserve = 1
+	m.allies = 8
+	m.foes = 8
+	m.entry = Vector2.UP
+	Terrain.prepare(0, m.style, 1)
+	var sim := BattleSim.new(3, m, [6, 0, 0, 6, 0, 0])
+	sim.board()
+	var w := {}
+	for j: int in [1, 2, 3]:
+		w[j] = {"f": sim.wingman(j), "top": 0.0, "far": 0.0, "high": 0.0, "n": 0}
+	var seen := {}
+	for i in 60 * 120:
+		sim.step(1.0 / 60.0)
+		if i == 60 * 50 and sim.op.at == 0:      # 推進到第一個據點，紙鶴才有防空可打
+			sim.op.stage().done = true
+			sim.op.rest = 0.0
+		for e in sim.drain():
+			seen[e.type] = seen.get(e.type, 0) + 1
+		for j: int in w:
+			var f: Fighter = w[j].f
+			if f and f.flying() and sim.time > 15.0:
+				w[j].top = maxf(w[j].top, f.speed)
+				w[j].far += f.pos.distance_to(sim.seat.pos)
+				w[j].high += f.pos.y
+				w[j].n += 1
+	var far := func(j: int) -> float: return w[j].far / maxf(w[j].n, 1)
+	_check(w[2].top > w[1].top + 40.0 and w[2].top > w[3].top, "節拍衝最快（雨傘 %d、節拍 %d、紙鶴 %d）" % [w[1].top, w[2].top, w[3].top])
+	_check(far.call(1) < far.call(2) and far.call(1) < far.call(3), "雨傘守在燕子身邊（平均 %d 公尺，節拍 %d、紙鶴 %d）" % [far.call(1), far.call(2), far.call(3)])
+	_check(w[3].high / w[3].n > w[1].high / w[1].n, "紙鶴飛得比較高（%d 對 %d 公尺）" % [w[3].high / w[3].n, w[1].high / w[1].n])
+	_check(w[1].f.max_hp > w[2].f.max_hp * 1.5, "雨傘最耐打")
+	_check(seen.has("charge") and seen.has("snipe"), "節拍衝鋒 %d 次、紙鶴遠距狙擊 %d 次" % [seen.get("charge", 0), seen.get("snipe", 0)])
+	sim.dispose()
+	# 補漏：第一次由雨傘擋下，第二次才算你的；他不在就沒有
+	for absent: bool in [false, true]:
+		var b := BattleSim.new(3, m, [6, 0, 0, 6, 0, 0])
+		b.board()
+		if absent:
+			b.wingman(Fighter.Job.GUARD).fate = Fighter.Fate.WITHDRAWN
+		b.sync = 100.0
+		b.unleash()
+		var miss := func() -> void:
+			var k := Missile.new()
+			k.team = 1
+			k.target = b.seat
+			k.pos = b.seat.pos + Vector3.UP * 300.0
+			b.missiles.append(k)
+			b._ask_qte("tap", k, 1)
+			b._qte_fail()
+		miss.call()
+		if absent:
+			_check(b.rush_miss == 1, "雨傘不在，第一次漏掉就中彈")
+		else:
+			_check(b.rush_miss == 0 and b.seat.hp >= b.seat.max_hp, "第一次漏掉由雨傘補上")
+			miss.call()
+			_check(b.rush_miss == 1, "第二次漏掉就要自己承擔")
+		b.dispose()
 
 
 ## 山後面的目標：不能鎖定、不能打，飛彈會跟丟或撞山；移到看得到的地方就恢復
