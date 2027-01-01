@@ -55,6 +55,7 @@ var _alarm_t := 0.0            ## 警示燈與心跳的相位
 var _alarm := 0.0
 var _blaze := Vector3.ZERO     ## 照進座艙的光
 var _beacon: MeshInstance3D
+var _spent: Array[MeshInstance3D] = []
 var _turret_t := 0.0
 var _turret_side := 1.0
 var _volley := 0               ## 剛齊射的飛彈，還有幾枚要畫成藍白粗尾
@@ -924,7 +925,9 @@ func render(dt: float, real: float, a: float) -> void:
 func _raise_beacon(at: Vector3) -> void:
 	if _beacon and _beacon.get_meta("done", 0.0) == 0.0:
 		_beacon.queue_free()
-		_beacon = null
+	elif _beacon:      # 上一道還在炸開，讓它自己消完
+		_spent.append(_beacon)
+	_beacon = null
 	var tube := CylinderMesh.new()
 	tube.top_radius = 1.0
 	tube.bottom_radius = 1.0
@@ -961,20 +964,26 @@ func _beacon_done(at: Vector3) -> void:
 
 
 func _update_beacon(dt: float) -> void:
-	if _beacon == null:
-		return
-	var m: ShaderMaterial = _beacon.material_override
-	var born := minf(_beacon.get_meta("born", 0.0) + dt * 1.8, 1.0)
-	_beacon.set_meta("born", born)
+	_spent = _spent.filter(func(b: MeshInstance3D) -> bool: return _age_beacon(b, dt))
+	if _beacon and not _age_beacon(_beacon, dt):
+		_beacon = null
+
+
+## 回傳 false 表示已經消失
+func _age_beacon(b: MeshInstance3D, dt: float) -> bool:
+	var m: ShaderMaterial = b.material_override
+	var born := minf(b.get_meta("born", 0.0) + dt * 1.8, 1.0)
+	b.set_meta("born", born)
 	m.set_shader_parameter("born", ease(born, 0.35))
-	var done: float = _beacon.get_meta("done", 0.0)
+	var done: float = b.get_meta("done", 0.0)
 	if done > 0.0:
 		done += dt / 1.5
-		_beacon.set_meta("done", done)
+		b.set_meta("done", done)
 		m.set_shader_parameter("done", done)
 		if done >= 1.0:
-			_beacon.queue_free()
-			_beacon = null
+			b.queue_free()
+			return false
+	return true
 
 
 ## 尾部機砲塔：轉向 sim.turret_dir；開火時兩管輪流噴火、拋殼，打久了砲管燒紅
