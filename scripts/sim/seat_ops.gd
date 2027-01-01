@@ -12,7 +12,7 @@ const GUN_RANGE := 2100.0
 const GUN_ARC := 1.9              ## 砲塔能偏離正後方的角度
 const SWARM_RANGE := 4600.0
 const SWARM_CONE := 0.17
-const TURRET := Vector3(0.0, 1.87, 11.76)      ## 砲塔在機身上的位置（公尺），和模型對齊
+const TURRET := Vector3(0.0, 1.58, 11.76)      ## 砲塔在機身上的位置（公尺），和模型對齊
 const LASER_RANGE := 7000.0
 
 var sim: BattleSim

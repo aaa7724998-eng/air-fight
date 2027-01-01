@@ -118,10 +118,10 @@ func _initialize() -> void:
 			rig._set_aim((main.view.plane_basis(sim.seat, 1.0) * d).normalized())
 			rig._glide_t = 0.0
 			await process_frame
-		seen.append([rig._eye.x, rig.ghost, rig.in_cockpit() and main.view._planes[sim.seat].get_child(0).get_node("Back").visible])
+		seen.append([rig._eye.x, rig.ghost if rig.ghost < 0.1 or main.view._ghost._on else 0.0, rig.in_cockpit() and main.view._planes[sim.seat].get_child(0).get_node("Back").visible])
 	_check(seen.all(func(v: Array) -> bool: return v[2]), "往任何方向看都不會把飛機藏起來")
 	_check(seen[0][0] > 0.4 and seen[1][0] < -0.4 and absf(seen[3][0]) < 0.1, "往側下方看會往那一側探頭")
-	_check(seen[2][1] > 0.8 and seen[4][1] > 0.8 and seen[3][1] < 0.1 and main.view._ghost._mats.size() >= 2, "機身擋住準星時變透視，平視時是實體")
+	_check(seen[2][1] > 0.8 and seen[4][1] > 0.8 and seen[3][1] < 0.1 and main.view._ghost._mats.size() >= 2 and not main.view._ghost._slots.is_empty(), "機身擋住準星時變透視，平視時是實體")
 	rig._idle_t = 9.0
 	rig._hero_cd = 0.0
 	sim.missiles.clear()

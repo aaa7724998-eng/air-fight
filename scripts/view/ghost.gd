@@ -19,6 +19,9 @@ static var _shaders := {}
 var amount := 0.0
 var _mats: Array[ShaderMaterial] = []
 var _from: Array[ShaderMaterial] = []
+var _slots := []               ## [網格, 第幾面, 透視材質]
+var _on := false
+var _warm := 0.6               ## 開場先換上一會兒，讓手機把著色器編譯好，之後第一次透視才不會卡
 
 
 ## 把這架飛機的材質換成可以透視的版本。艙罩玻璃、火焰本來就是透明的，不動
@@ -38,7 +41,7 @@ func _init(body: Node3D) -> void:
 				swap[was] = now
 				_mats.append(now)
 				_from.append(was)
-			mi.set_surface_override_material(i, swap[was])
+			_slots.append([mi, i, swap[was]])
 
 
 static func _patched(s: Shader) -> Shader:
@@ -51,6 +54,15 @@ static func _patched(s: Shader) -> Shader:
 
 func update(want: float, dt: float) -> void:
 	amount = move_toward(amount, want, dt * 4.5)
+	_warm -= dt
+	# 鏤空會讓 GPU 少掉提早剔除，只在真的需要透視時才換上
+	var on := amount > 0.01 or _warm > 0.0
+	if on != _on:
+		_on = on
+		for s: Array in _slots:
+			s[0].set_surface_override_material(s[1], s[2] if on else null)
+	if not on:
+		return
 	for i in _mats.size():
 		_mats[i].set_shader_parameter("ghost", amount)
 		if _from[i].shader.resource_path.ends_with("cockpit.gdshader"):      # 警示燈每幀寫在原本的材質上，跟著同步
