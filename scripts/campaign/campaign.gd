@@ -97,6 +97,10 @@ var airship := 0                ## 空中戰艦等級
 var airship_back := 0.0         ## 修好的時刻
 var awacs := 0                  ## 預警機等級
 var wins := 0
+var sortie := {}                ## 總部給 ACE 隊的出擊命令 {"kind", "at", "until", "why"}
+var merit := 0                  ## 副駕的功勳，用來升級後座裝備
+var kit: Array[int] = [0, 0, 0, 0]      ## 雷達、熱焰彈、干擾器、導引莢艙
+var log_seat := {"sorties": 0, "wins": 0, "hits": 0, "dodges": 0}
 var ace_hurt := 0               ## 上一場 ACE 被擊落幾架，決定要養傷多久
 var news: Array[String] = []    ## 上一場之後的摘要，給結算用
 var crowned := false            ## 已宣布稱霸，之後可以繼續打
@@ -660,6 +664,23 @@ func airship_wrecked() -> void:
 	news.append("空中戰艦蒼穹號受損返航，要修 %d 天。" % roundi(AIRSHIP_REPAIR / 24.0))
 
 
+const KIT_NAMES := ["雷達", "熱焰彈", "干擾器", "導引莢艙"]
+const KIT_DESC := ["鎖定更快", "每級多帶 4 組", "能開更久才過熱", "照射時威力更大"]
+const KIT_COST := [60, 150, 320]
+
+
+func can_kit(i: int) -> bool:
+	return kit[i] < KIT_COST.size() and merit >= KIT_COST[kit[i]]
+
+
+func buy_kit(i: int) -> bool:
+	if not can_kit(i):
+		return false
+	merit -= KIT_COST[kit[i]]
+	kit[i] += 1
+	return true
+
+
 func boss_fit(n: int) -> bool:
 	return bosses.has(n) and clock >= healing.get("b%d" % n, 0.0)
 
@@ -680,6 +701,7 @@ func boss_down(n: int) -> void:
 
 ## 出擊過的小隊要整備，世界也往前走了幾小時
 func after_sortie(used: Array) -> void:
+	sortie = {}
 	for s: int in used:
 		rested[s] = clock + SORTIE_HOURS + REST_HOURS[s] + (14.0 * ace_hurt if s == BattleSim.ACE_SQUAD else 0.0)      # ACE 被擊落要養傷
 	ace_hurt = 0
@@ -874,7 +896,7 @@ func _drain_n(kind: Force, i: int, n: float) -> void:
 # ---------------------------------------------------------------- 存檔
 
 const SAVED := ["nation", "clock", "funds", "owner", "garrison", "pool", "forces", "siege", "siege_by", "orders", "posture", "stretched", "quiet_until",
-	"plans", "objective", "relation", "stance", "truce_until", "weary", "strain", "offers", "envoy_at", "alerts", "feed", "shadows", "bosses", "healing",
+	"plans", "objective", "relation", "stance", "truce_until", "weary", "strain", "offers", "envoy_at", "alerts", "feed", "shadows", "bosses", "healing", "sortie", "merit", "kit", "log_seat",
 	"gear", "hired", "lost", "bases", "going", "rested", "reserve", "airship", "airship_back", "awacs", "wins", "news", "crowned"]
 
 

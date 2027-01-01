@@ -178,6 +178,17 @@ var _tick := 0
 var _inbound: Array[Dictionary] = []   ## 正在路上的支援
 var phase := 0                 ## 0 摧毀目標、1 部隊進佔、2 達成
 var _sight := 1.0
+var _phase_t := 0.0
+var seat: Fighter              ## 玩家坐在誰的後座；null = 沒有副駕
+var heat := 0.0                ## 干擾器的熱度 0~1，滿了要冷卻
+var jamming := false
+var cooling := false
+var sync := 20.0               ## 和燕子的默契 0~100，滿了可以「交給你了」
+var rage_t := 0.0              ## 王牌時刻剩餘秒數
+var painted: Array = []        ## 王牌時刻標定的目標
+var kit: Array = [0, 0, 0, 0]  ## 後座裝備等級：雷達、熱焰彈、干擾器、導引莢艙
+var score := {"shots": 0, "hits": 0, "dodges": 0, "lase": 0.0, "lased": 0, "calls": 0}
+var _ally_t := 6.0
 var _assets := {}              ## 還活著的重點目標種類
 var _shield_told := -99.0
 var front_call := {}           ## 另一條戰線求援 {"name", "t"}
@@ -524,6 +535,9 @@ func dispose() -> void:
 		f.seen_who = null
 		f.why_foe = null
 		f.why_missile = null
+		f.wish = null
+	seat = null
+	painted = []
 	for sq in squads:
 		sq.aim_ground = null
 		sq.aim_squad = null
@@ -676,7 +690,7 @@ func _check_ammo(f: Fighter) -> void:
 		if f == f.squad.leader():
 			_emit("rearmed", f)
 		return
-	var dry := f.missiles == 0 or f.agm == 0 and (f.resupply or f.squad.agm() * 4 <= f.squad.fighting().size()) and f.squad.order != Squad.Order.ESCORT and base_left() > 0
+	var dry := f.missiles == 0 or f.agm == 0 and (f.resupply or f.squad.agm() * 4 <= f.squad.fighting().size()) and f.squad.order != Squad.Order.ESCORT and work_left()
 	var busy := f.threat != null and not f.threat.npc or f.target != null and not f.target.npc and f.target.flying() and f.missiles > 0 and f.target.pos.distance_to(f.pos) < 6000.0
 	var go := dry and not busy
 	if go and not f.resupply and f == f.squad.leader():
@@ -749,6 +763,11 @@ func base_left() -> int:
 	return grounds.filter(func(g: Ground) -> bool: return g.key and g.alive()).size()
 
 
+## 還有沒有地面工作：主要目標，或佔領階段擋住登陸部隊的防空
+func work_left() -> bool:
+	return base_left() > 0 or phase == 1 and not done and grounds.any(func(g: Ground) -> bool: return g.team == 1 and g.alive() and (g.asset and g.kind != "EYE" or g.weapon != ""))
+
+
 func base_total() -> int:
 	return grounds.filter(func(g: Ground) -> bool: return g.key).size()
 
@@ -805,7 +824,7 @@ func _lead(sq: Squad, dt: float) -> void:
 	if sq.order == Squad.Order.STRIKE and sq.agm() == 0 and not sq.strafe and not _agm_in_air(sq):
 		_emit("no_agm", ldr)
 		sq.order = Squad.Order.AIR            # 掛載用完，自動轉為空戰
-	elif sq.order in [Squad.Order.AIR, Squad.Order.ESCORT] and sq.guard_ground == null and sq.guard_squad == null and team_flying(1).is_empty() and base_left() > 0 and striker_squad(sq) == null:
+	elif sq.order in [Squad.Order.AIR, Squad.Order.ESCORT] and sq.guard_ground == null and sq.guard_squad == null and team_flying(1).is_empty() and work_left() and striker_squad(sq) == null:
 		sq.order = Squad.Order.STRIKE         # 天上沒敵機了，用機砲收掉剩下的設施
 		sq.strafe = true
 		_emit("ack_strike", ldr)
@@ -1426,7 +1445,8 @@ func _update_occupy(dt: float) -> void:
 			g.hp -= dt * 7.0
 		if g.hp <= 0.0:
 			_emit("ground_down", null, {"ground": g, "pos": g.pos, "group": g.name})
-	if arrived >= 2:
+	_phase_t += dt
+	if arrived >= 2 or _phase_t > 150.0 and team_flying(1).is_empty() and not (has_asset("FORTRESS") or has_asset("RAILAA")):      # 已經沒人擋路，就不再拖下去
 		phase = 2
 		_finish()
 	elif left.filter(func(g: Ground) -> bool: return g.moving).is_empty():
@@ -1682,6 +1702,280 @@ func _new_request() -> void:
 	_emit("request", null, {"name": title, "foe": request.foe_name, "pos": unit.pos})
 
 
+# ---------------------------------------------------------------- 副駕（玩家）
+
+## 玩家坐進燕子的後座
+func board(levels: Array = [0, 0, 0, 0]) -> void:
+	for f in fighters:
+		if f.prime:
+			seat = f
+			f.manned = true
+			f.flares = 8 + 4 * levels[1]
+			f.missiles = 12
+			f.agm = 8
+	kit = levels.duplicate()
+
+
+func bond(d: float) -> void:
+	sync = clampf(sync + d, 0.0, 100.0)
+
+
+## 這枚對地飛彈被穩定照射的比例 0~1
+func _laser(m: Missile) -> float:
+	return clampf(m.lased / maxf(m.flown * 0.75, 0.6), 0.0, 1.0) if m.owner and m.owner.manned else 0.0
+
+
+## 標定目標：告訴燕子去打誰。null = 交給他自己判斷
+func mark(o: Object) -> void:
+	if seat == null:
+		return
+	seat.wish = o
+	seat.lock = 0.0
+	seat.think = 0.0
+	if o:
+		_emit("marked", seat, {"ground": o is Ground})
+
+
+## 目前要打的東西：玩家標的優先，不然就是燕子自己選的
+func prey_now() -> Object:
+	if seat == null or not seat.flying():
+		return null
+	if seat.wish:
+		return seat.wish
+	if seat.state == Fighter.State.STRIKE and seat.goal and seat.goal.alive():
+		return seat.goal
+	return seat.target if seat.target and seat.target.flying() else null
+
+
+## 能不能發射： "ok"、"lock" 鎖定中、"range" 太遠或角度不對、"empty" 沒彈、"none" 沒目標、"wait" 裝填
+func shot_state() -> String:
+	var o := prey_now()
+	if o == null:
+		return "none"
+	if seat.missile_cd > 0.0:
+		return "wait"
+	var to: Vector3 = o.pos - seat.pos
+	if o is Ground:
+		if seat.agm <= 0:
+			return "empty"
+		return "ok" if to.length() < AGM_RANGE * 1.15 and seat.fwd().angle_to(to) < 0.75 else "range"
+	if seat.missiles <= 0:
+		return "empty"
+	if seat.lock >= 1.0:
+		return "ok"
+	return "lock" if seat.lock > 0.05 else "range"
+
+
+func shoot() -> String:
+	var st := shot_state()
+	if st != "ok":
+		return st
+	var o := prey_now()
+	score.shots += 1
+	if o is Ground:
+		seat.agm -= 1
+		seat.missile_cd = 1.1
+		var m := Missile.new()
+		_mid += 1
+		m.id = _mid
+		m.owner = seat
+		m.ground = o
+		m.pos = seat.pos - seat.basis.y * 6.0
+		m.prev_pos = m.pos
+		m.dir = seat.fwd().slerp(seat.pos.direction_to(o.pos), 0.5).normalized()
+		m.speed = seat.speed + 120.0
+		missiles.append(m)
+		_emit("rifle", seat, {"group": o.name, "mine": true})
+	else:
+		_launch(seat, o)
+		seat.missile_cd = 1.0
+		seat.lock = 0.4
+	return "ok"
+
+
+## 正在飛、需要玩家照射的對地飛彈
+func guiding() -> Missile:
+	for m in missiles:
+		if m.ground and m.owner and m.owner.manned and not m.dead:
+			return m
+	return null
+
+
+## 導引莢艙對準目標時每格呼叫
+func lase(dt: float) -> void:
+	for m in missiles:
+		if m.ground and m.owner and m.owner.manned:
+			m.lased += dt
+
+
+func _time_to_hit(m: Missile) -> float:
+	return m.pos.distance_to(seat.pos) / maxf(m.speed - seat.vel().dot(m.dir), 150.0)
+
+
+## 喊閃避： side 是機身座標的方向（x 右、y 上）。抓準時機（命中前 0.6~1.9 秒）幾乎一定甩得掉
+func call_break(side: Vector2) -> String:
+	if seat == null or not seat.flying() or seat.call_t > 0.0:
+		return ""
+	score.calls += 1
+	seat.call_dir = (seat.basis.x * side.x + seat.basis.y * side.y + seat.fwd() * 0.25).normalized()
+	seat.call_t = 1.3
+	var verdict := "none"
+	for m in missiles:
+		if m.target != seat:
+			continue
+		var t := _time_to_hit(m)
+		if t > 2.8:
+			verdict = "early" if verdict == "none" else verdict
+			continue
+		var good := 0.96 if t > 0.55 and t < 1.9 else 0.6
+		if rng.randf() < good + (0.15 if jamming else 0.0):
+			m.target = null
+			m.life = minf(m.life, 1.5)
+			score.dodges += 1
+			verdict = "good"
+			bond(9.0)
+			_emit("evaded", seat)
+		elif verdict != "good":
+			verdict = "late"
+	_emit("called", seat, {"verdict": verdict})
+	return verdict
+
+
+func pop_flares() -> bool:
+	if seat == null or not seat.flying() or seat.flares <= 0 or seat.flare_cd > 0.0:
+		return false
+	seat.flares -= 1
+	seat.flare_cd = 1.2
+	_emit("flare", seat)
+	for m in missiles:
+		if m.target == seat:
+			var t := _time_to_hit(m)
+			if rng.randf() < (0.85 if t < 2.6 and t > 0.5 else (0.45 if t <= 0.5 else 0.3)):
+				m.target = null
+				m.life = minf(m.life, 1.5)
+				score.dodges += 1
+				bond(5.0)
+				_emit("evaded", seat)
+	return true
+
+
+func set_jam(on: bool) -> void:
+	jamming = on and not cooling and seat != null and seat.flying()
+
+
+## 「交給你了」：默契滿了才能用。時間變慢，玩家點出最多六個目標，燕子一次全部打掉
+func unleash() -> bool:
+	if seat == null or not seat.flying() or sync < 100.0 or rage_t > 0.0:
+		return false
+	rage_t = 3.2
+	painted = []
+	_emit("unleash", seat)
+	return true
+
+
+func paint(o: Object) -> void:
+	if rage_t > 0.0 and o not in painted and painted.size() < 6 and (o is Ground and o.team == 1 or o is Fighter and o.team == 1):
+		painted.append(o)
+
+
+func _release() -> void:
+	sync = 15.0
+	rage_t = 0.0
+	if painted.is_empty():            # 沒點就由燕子自己挑最近的
+		var near: Array = team_flying(1)
+		near.sort_custom(func(a: Fighter, b: Fighter) -> bool: return a.pos.distance_squared_to(seat.pos) < b.pos.distance_squared_to(seat.pos))
+		painted = near.slice(0, 4)
+	for o: Object in painted:
+		for k in (2 if o is Fighter and not o.npc else 1):
+			var m := Missile.new()
+			_mid += 1
+			m.id = _mid
+			m.owner = seat
+			m.team = 0
+			m.checked = true
+			if o is Ground:
+				m.ground = o
+				m.lased = 99.0
+			else:
+				m.target = o
+			m.pos = seat.pos - seat.basis.y * 6.0 + seat.basis.x * (k * 8.0 - 4.0)
+			m.prev_pos = m.pos
+			m.dir = seat.fwd().slerp(seat.pos.direction_to(o.pos), 0.6).normalized()
+			m.speed = seat.speed + 300.0
+			missiles.append(m)
+	_emit("released", seat, {"count": painted.size()})
+	painted = []
+
+
+func _update_seat(dt: float) -> void:
+	if not seat.flying():
+		jamming = false
+		rage_t = 0.0
+		return
+	if jamming:
+		heat += dt / (9.0 + 3.0 * kit[2])
+		if heat >= 1.0:
+			heat = 1.0
+			jamming = false
+			cooling = true
+			_emit("jam_hot", seat)
+	else:
+		heat = maxf(0.0, heat - dt / 8.0)
+		cooling = cooling and heat > 0.25
+	seat.rearm_t += 0.0
+	if rage_t > 0.0:
+		rage_t -= dt
+		if rage_t <= 0.0:
+			_release()
+	elif seat.flying() and not seat.in_danger():
+		bond(0.35 * dt)
+
+
+# ---------------------------------------------------------------- 我方指揮官「高塔」（AI）
+
+## 玩家是副駕時，其他小隊由高塔調度：殘隊撤回、派人護航、打重點目標、呼叫支援、分兵
+func _command_ally(dt: float) -> void:
+	_ally_t -= dt
+	if _ally_t > 0.0 or done or is_duel:
+		return
+	_ally_t = 9.0
+	var free: Array[Squad] = []
+	for sq in squads:
+		if sq.team == 0 and sq.index < REGULAR and sq != seat.squad and sq.leader() and sq.cmd != Squad.Cmd.WITHDRAW:
+			free.append(sq)
+	for sq in free.duplicate():
+		var mine: Array[Fighter] = sq.fighting()
+		if mine.size() == 1 and mine[0].hp < mine[0].max_hp * 0.45 and free.size() > 1:
+			command(Squad.Cmd.WITHDRAW, sq)
+			free.erase(sq)
+	if not front_call.is_empty() and free.size() > 1:
+		divert(free.pop_back())
+		return
+	var foes := team_flying(1)
+	if can_support(Support.MISSILES) and foes.size() >= 5:
+		call_support(Support.MISSILES)
+	elif can_support(Support.BOMB) and not shielded() and base_left() > 2 and foes.size() <= 4:
+		call_support(Support.BOMB)
+	if free.is_empty():
+		return
+	# 一次只改一隊的命令，聽起來才像在指揮
+	var want := []
+	var assets := asset_list().filter(func(g: Ground) -> bool: return g.alive() and g.kind != "EYE")
+	for i in free.size():
+		var sq := free[i]
+		if sq.aim_ground or sq.aim_squad or request.get("by") == sq:
+			continue
+		if i == 0 and seat.flying() and seat.threat and sq.cmd != Squad.Cmd.COVER:
+			want.append([Squad.Cmd.COVER, sq, seat.squad])
+		elif i % 2 == 1 and not assets.is_empty() and sq.agm() > 0:
+			want.append([Squad.Cmd.ATTACK, sq, assets[rng.randi() % assets.size()]])
+		elif sq.cmd == Squad.Cmd.COVER and not seat.in_danger():
+			want.append([Squad.Cmd.ATTACK, sq, null])
+	if not want.is_empty():
+		var w: Array = want[rng.randi() % want.size()]
+		command(w[0], w[1], w[2])
+
+
 # ---------------------------------------------------------------- 敵軍指揮官
 
 ## 每幾秒重新分派一次：攔轟炸機、攔攻擊隊、圍攻落單的小隊、守基地、讓殘隊重整
@@ -1838,6 +2132,9 @@ func step(dt: float) -> void:
 	_update_twist(dt)
 	_update_waves(dt)
 	_command_enemy(dt)
+	if seat:
+		_command_ally(dt)
+		_update_seat(dt)
 	_update_requests(dt)
 	for f in fighters:
 		f.prev_pos = f.pos
@@ -1919,7 +2216,22 @@ func _decide(f: Fighter) -> void:
 
 	if f.state == Fighter.State.RETREAT:
 		return
-	if f.wind and f.dodge_cd > 0.0 and incoming(f) and incoming(f).pos.distance_to(f.pos) < 2000.0:      # 剛閃過一枚，這枚只能老實躲
+	if f.manned:
+		if f.wish is Ground and not f.wish.alive() or f.wish is Fighter and not f.wish.flying():
+			f.wish = null
+		if f.wish:
+			f.aim_err = Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * 0.002
+			if f.wish is Ground:
+				f.state = Fighter.State.STRIKE
+				f.goal = f.wish
+			else:
+				f.state = Fighter.State.ATTACK
+				if f.target != f.wish:
+					f.lock = 0.0
+				f.target = f.wish
+				_wind_move(f)
+			return
+	elif f.wind and f.dodge_cd > 0.0 and incoming(f) and incoming(f).pos.distance_to(f.pos) < 2000.0:      # 剛閃過一枚，這枚只能老實躲
 		f.state = Fighter.State.EVADE
 		return
 	if f.wind or f.drift:             # 王牌很少被逼成守勢
@@ -2188,6 +2500,11 @@ func _steer(f: Fighter, dt: float) -> void:
 				if f.state == Fighter.State.COVER:
 					agility *= 1.15
 	want = want.normalized()
+	if f.call_t > 0.0:                # 後座喊了閃避方向，立刻照做
+		f.call_t -= dt
+		f.move = Fighter.Move.NONE
+		want = f.call_dir
+		agility *= 1.5
 	var moving := f.move != Fighter.Move.NONE
 	if moving and f.state == Fighter.State.STRIKE and f.move < Fighter.Move.COBRA:
 		f.move = Fighter.Move.NONE
@@ -2522,7 +2839,12 @@ func _wind(f: Fighter, dt: float) -> void:
 		f.rearm_t = 0.0
 		f.missiles = mini(f.missiles + 1, PRIME_MISSILES if f.prime else 8)
 	for m in missiles:
-		if m.target == f and f.dodge_cd <= 0.0 and m.pos.distance_to(f.pos) < 260.0:      # 招牌側閃要喘口氣才能再用，連續飛彈就危險了
+		if m.target == f and f.dodge_cd <= 0.0 and m.pos.distance_to(f.pos) < 260.0 and (not f.manned or sync >= 60.0):  # 有副駕時，默契夠了燕子才會自己補救
+			if f.manned:
+				f.dodge_cd = 14.0
+				_slip(f, m)
+				continue
+		if m.target == f and f.dodge_cd <= 0.0 and not f.manned and m.pos.distance_to(f.pos) < 260.0:      # 招牌側閃要喘口氣才能再用，連續飛彈就危險了
 			f.dodge_cd = 4.5 if f.prime else 6.5
 			if m.owner and m.owner.drift and rng.randf() < (0.15 if f.prime else 0.7):
 				_stagger(f, m.owner)
@@ -2786,7 +3108,12 @@ func _weapons(f: Fighter, dt: float) -> void:
 			reach *= 1.2 if has_asset("EYE") else _sight
 		if t.hidden_t > 0.0:              # 躲在雲裡，很難鎖定
 			reach *= 0.35
-		if d < reach and d > 600.0 and ang < 0.45:
+		if f.manned:                  # 後座用頭盔瞄準，角度寬很多；鎖定後由玩家決定發射
+			if d < reach and d > 350.0 and ang < 1.25:
+				f.lock = minf(2.4, f.lock + dt * (1.1 + 0.35 * kit[0]))
+			else:
+				f.lock = maxf(0.0, f.lock - dt * 1.2)
+		elif d < reach and d > 600.0 and ang < 0.45:
 			f.lock += dt * (2.6 if f.prime else (1.6 if f.wind else 1.0)) * (0.4 + f.skill) * ordered * (1.35 if f.team == 1 and has_asset("COMMAND") else 1.0) * (2.2 if t.npc and is_ace(f) else 1.0)
 			if f.lock > 1.8 and f.missiles > 0 and f.missile_cd <= 0.0:
 				_launch(f, t)
@@ -2805,7 +3132,7 @@ func _weapons(f: Fighter, dt: float) -> void:
 				f.gun_cd = GUN_INTERVAL
 				_fire(f, ordered)
 	var m := incoming(f)
-	if m and f.flares > 0 and f.tired_t <= 0.0 and f.flare_cd <= 0.0 and m.pos.distance_to(f.pos) < 950.0:
+	if m and not f.manned and f.flares > 0 and f.tired_t <= 0.0 and f.flare_cd <= 0.0 and m.pos.distance_to(f.pos) < 950.0:
 		f.flares -= 1
 		f.flare_cd = 2.2
 		_emit("flare", f)
@@ -2832,7 +3159,7 @@ func _strike_weapons(f: Fighter) -> void:
 	if d < 1300.0:                    # 掃射要瞄移動目標的前方
 		to += f.goal.vel() * d / (MUZZLE_SPEED + f.speed)
 	var ang := f.fwd().angle_to(to)
-	if f.agm > 0 and d < AGM_RANGE and ang < 0.2 and f.missile_cd <= 0.0 and _agm_on(f.goal) * AGM_DAMAGE < f.goal.hp:
+	if f.agm > 0 and not f.manned and d < AGM_RANGE and ang < 0.2 and f.missile_cd <= 0.0 and _agm_on(f.goal) * AGM_DAMAGE < f.goal.hp:
 		f.agm -= 1
 		f.missile_cd = 0.8 if (f.flight == HEAVY_SQUAD or f.flight == NAVAL_SQUAD and f.goal.place == "sea") and f.team == 0 else 2.2      # 打擊機一趟就能連射好幾發
 		var m := Missile.new()
@@ -2961,10 +3288,11 @@ func _update_missile(m: Missile, dt: float) -> void:
 		m.dead = true
 		return
 	if m.ground:
+		m.flown += dt
 		if m.ground.team == 1 and not m.checked and m.pos.distance_to(m.ground.pos) < 900.0:
 			m.checked = true
 			var heavy := m.owner != null and m.owner.team == 0 and (m.owner.flight == HEAVY_SQUAD or m.owner.flight == NAVAL_SQUAD and m.ground.place == "sea")      # 重型飛彈和掠海飛彈較難攔截
-			if shielded() and (m.ground.key or m.ground.asset) and m.ground.kind not in ["ABM", "CRUISER"] and rng.randf() < (0.82 if m.ground.key else 0.35):
+			if shielded() and (m.ground.key or m.ground.asset) and m.ground.kind not in ["ABM", "CRUISER"] and rng.randf() < (0.82 if m.ground.key else 0.35) * (1.0 - 0.9 * _laser(m)):
 				m.dead = true
 				_emit("shielded", m.owner, {"pos": m.pos, "told": time - _shield_told > 14.0})
 				if time - _shield_told > 14.0:
@@ -2986,7 +3314,12 @@ func _update_missile(m: Missile, dt: float) -> void:
 		if Geometry3D.get_closest_point_to_segment(m.ground.pos, m.prev_pos, m.pos).distance_to(m.ground.pos) < maxf(28.0, m.ground.radius * 0.6):
 			m.dead = true
 			_emit("boom", null, {"pos": m.pos})
-			_hit_ground(m.ground, AGM_DAMAGE * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else (HEAVY_BONUS if m.owner and m.owner.team == 0 and m.owner.flight == HEAVY_SQUAD else 1.0)), m.owner)
+			_hit_ground(m.ground, AGM_DAMAGE * (NAVAL_BONUS if m.ground.place == "sea" and m.owner and m.owner.team == 0 and m.owner.flight == NAVAL_SQUAD else (HEAVY_BONUS if m.owner and m.owner.team == 0 and m.owner.flight == HEAVY_SQUAD else 1.0)) * (1.0 + (0.9 + 0.2 * kit[3]) * _laser(m)), m.owner)
+			if m.owner and m.owner.manned:
+				score.hits += 1
+				score.lase += _laser(m)
+				score.lased += 1
+				bond(3.0 + 6.0 * _laser(m))
 		return
 	if m.target and not m.target.flying():
 		m.target = null
@@ -2996,16 +3329,22 @@ func _update_missile(m: Missile, dt: float) -> void:
 		m.seen_vel = m.seen_vel.lerp(m.target.vel(), 1.0 - exp(-dt / SEEKER_LAG)) if m.seen_vel else m.target.vel()
 		var lead := to + m.seen_vel * (to.length() / m.speed)
 		var ang := m.dir.angle_to(lead)
+		var nimble := MISSILE_TURN * (0.55 if jamming and m.target == seat else 1.0)      # 干擾中，飛彈轉得慢
 		if ang > 1.0:          # 目標甩出導引頭視野
 			_emit("evaded", m.target)
 			m.target = null
 		elif ang > 0.0005:
-			m.dir = m.dir.rotated(m.dir.cross(lead).normalized(), minf(ang, MISSILE_TURN * clampf(to.length() / MISSILE_CLOSE, 0.1, 1.0) * dt)).normalized()
+			m.dir = m.dir.rotated(m.dir.cross(lead).normalized(), minf(ang, nimble * clampf(to.length() / MISSILE_CLOSE, 0.1, 1.0) * dt)).normalized()
 	m.pos += m.dir * m.speed * dt
 	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < 14.0:
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})
 		var struck := m.target
+		if m.owner and m.owner.manned:
+			score.hits += 1
+			bond(6.0)
+		if struck.manned:
+			bond(-8.0)
 		_damage(struck, MISSILE_DAMAGE, m.owner, true)
 		salvo_hits += int(m.salvo and not struck.flying())
 
@@ -3137,7 +3476,7 @@ func _check_end() -> void:
 	elif done:
 		done_t += 1.0 / 60.0
 		var clear := team_flying(1).is_empty() and squads.all(func(q: Squad) -> bool: return q.launch_at < 0.0 or not runway_ok())
-		if not homebound and (clear or done_t > AFTER_TIME):      # 天上清空了，或打太久，自動返航
+		if not homebound and (clear or done_t > (35.0 if seat else AFTER_TIME)):      # 天上清空了，或打太久，自動返航
 			go_home()
 			done_t = 0.0
 		elif homebound:
