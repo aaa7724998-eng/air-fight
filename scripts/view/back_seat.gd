@@ -12,6 +12,10 @@ const AMBER := Color(0.95, 0.65, 0.15, 0.5)
 const SUIT := Color(0.2, 0.235, 0.2)
 const SHELL := Color(0.16, 0.19, 0.245)      ## 燕子頭盔的深夜藍灰
 const JADE := Color(0.25, 0.75, 0.6)
+const TURRET := Vector3(0, 0.78, 4.9)      ## 尾部機砲塔的軸心，在兩片垂尾之間
+const GESTURE := 1.5                       ## 手勢長度（秒）
+const SHOULDER := Vector3(0.25, -0.15, 0.0)
+const AT_REST := Vector3(0.41, -0.27, -0.46)      ## 右手平常握著側桿
 const NECK := Vector3(0, 1.03, -3.27)
 
 const LOW := 0.09      ## 前座椅背壓低多少，讓後座看得過去
@@ -27,6 +31,16 @@ var _sway := Vector3.ZERO
 var _sway_v := Vector3.ZERO
 var _glance := 0.0
 var _rest := Vector2.ZERO
+var _sign := ""                 ## 正在比的手勢
+var _sign_t := 0.0
+var _sign_dir := Vector3.FORWARD
+var _hand := AT_REST
+var _upper: MeshInstance3D
+var _fore: MeshInstance3D
+var _hands := {}
+var _my_fist: Node3D
+var _my_seat: MeshInstance3D
+var _gunner: MeshInstance3D
 
 
 ## 座艙全部零件共用的材質；警示燈和熱焰彈的光也寫在這裡
@@ -47,6 +61,16 @@ func _init() -> void:
 	_part(_head, "helmet")
 	_body.add_child(_head)
 	add_child(_body)
+	_upper = _part(_body, "upper")
+	_fore = _part(_body, "fore")
+	for k: String in ["fist", "thumb", "point", "open"]:
+		_hands[k] = _part(_body, "hand_" + k)
+		_hands[k].hide()
+	_my_fist = _part(self, "my_fist")
+	_my_fist.hide()
+	_my_seat = _part(self, "my_seat")
+	_gunner = _part(self, "gunner")
+	_gunner.hide()
 	var glass := _part(self, "glass")
 	glass.sorting_offset = 50.0
 
@@ -60,6 +84,11 @@ static func _part(parent: Node3D, id: String) -> MeshInstance3D:
 			"cabin": _cabin(st)
 			"helmet": _helmet(st)
 			"torso": _torso(st)
+			"upper", "fore": UnitMesh._rod(st, Vector3.ZERO, Vector3.FORWARD, 0.062 if id == "upper" else 0.052, SUIT.darkened(0.08) if id == "upper" else SUIT, 10)
+			"hand_fist", "hand_thumb", "hand_point", "hand_open": _glove(st, id.trim_prefix("hand_"))
+			"my_fist": _own_fist(st)
+			"my_seat": _own_seat(st)
+			"gunner": _gunner_post(st)
 			"glass": _shell(st, Color.WHITE)
 		st.generate_normals()
 		var mesh := st.commit()
@@ -98,6 +127,95 @@ func animate(at: Vector3, g: Vector3, dt: float) -> void:
 	_body.position = NECK + _sway
 	_body.rotation = Vector3(-_sway.z * 1.6, _look.x * 0.16, -_sway.x * 2.6)
 	_head.rotation = Vector3(_look.y + _sway.y * 2.2, _look.x * 0.84, -_sway.x * 2.0)
+	_act(dt)
+
+
+## 燕子對後座比手勢。kind： rear 拇指往後比、point 指向 dir（機體座標）、flare 握拳張開、nod、shake、fist 碰拳
+func gesture(kind: String, dir := Vector3.FORWARD) -> void:
+	_sign = kind
+	_sign_t = 0.0
+	_sign_dir = dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
+
+
+## 玩家轉身往後看：自己的椅背不擋視線，改成握住砲塔控制握把
+func face_back(on: bool) -> void:
+	_my_seat.visible = not on
+	_gunner.visible = on
+
+
+func _act(dt: float) -> void:
+	_sign_t += dt
+	var t := _sign_t
+	var on := _sign != "" and t < GESTURE
+	var k := smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(GESTURE - 0.28, GESTURE, t)) if on else 0.0
+	var goal := AT_REST
+	var aim := Vector3.FORWARD
+	var up := Vector3.UP
+	var pose := "fist"
+	var wave := sin((t - 0.2) * TAU * 1.9)
+	match _sign if on else "":
+		"rear":      # 手舉在頭盔右側，拇指朝後用力比兩下
+			goal = Vector3(0.3, 0.27, 0.06 + maxf(wave, -0.3) * 0.09)
+			aim = Vector3(-0.12, 0.8, 0.6 + maxf(wave, -0.4) * 0.35).normalized()      # 斜向後上，從後座看得到整根拇指
+			up = Vector3.BACK
+			pose = "thumb"
+			_head.rotation.y = lerpf(_head.rotation.y, -1.15, k)
+		"point":      # 手臂伸向那個方向，手指對準
+			aim = (_sign_dir * Vector3(1.7, 1.7, 0.8) + Vector3(0, 0.62, 0)).normalized()      # 誇張一點，正前方的目標才不會只剩一個點
+			goal = Vector3(0.24, 0.25, 0.0) + aim * (0.13 + 0.05 * wave)
+			pose = "point"
+			_head.rotation.y = lerpf(_head.rotation.y, clampf(atan2(-_sign_dir.x, -_sign_dir.z), -1.4, 1.4), k)
+		"flare":      # 握拳、張開、再握拳、再張開
+			goal = Vector3(0.315, 0.29, 0.04)
+			aim = Vector3.UP
+			up = Vector3.BACK
+			pose = "open" if fmod(t, 0.62) > 0.3 else "fist"
+			if pose == "open":
+				goal.y += 0.03
+		"fist":      # 拳頭往後伸，停在玩家面前等著碰
+			goal = Vector3(0.235, 0.215, 0.4)
+			aim = Vector3.BACK
+			_head.rotation.y = lerpf(_head.rotation.y, -0.95, k)
+			_body.rotation.y = lerpf(_body.rotation.y, -0.35, k)
+		"nod":
+			_head.rotation.x += sin(t * TAU * 1.7) * 0.42 * k
+			_body.rotation.x += sin(t * TAU * 1.7) * 0.05 * k
+			goal = AT_REST
+			k = 0.0
+		"shake":
+			_head.rotation.y = lerpf(_head.rotation.y, 0.0, k) + sin(t * TAU * 2.0) * 0.62 * k
+			k = 0.0
+	_hand = _hand.lerp(AT_REST.lerp(goal, k), 1.0 - exp(-26.0 * dt))
+	# 兩節手臂：由肩膀和手的位置反推手肘
+	var reach := _hand - SHOULDER
+	var d := clampf(reach.length(), 0.08, 0.6)
+	var mid := SHOULDER + reach * 0.5
+	var bend := sqrt(maxf(0.31 * 0.31 - d * d * 0.25, 0.0))
+	var out := (Vector3(0.9, -0.55, 0.1) - reach.normalized() * Vector3(0.9, -0.55, 0.1).dot(reach.normalized())).normalized()
+	var elbow := mid + out * bend
+	_bone(_upper, SHOULDER, elbow)
+	_bone(_fore, elbow, _hand)
+	var show := pose if k > 0.3 else "fist"
+	for id: String in _hands:
+		_hands[id].visible = id == show
+	var h: MeshInstance3D = _hands[show]
+	var rest := Basis.looking_at(Vector3.FORWARD)
+	if absf(aim.dot(up)) > 0.97:
+		up = Vector3.BACK
+	h.transform = Transform3D(Basis(rest.get_rotation_quaternion().slerp(Basis.looking_at(aim, up).get_rotation_quaternion(), k)).scaled(Vector3.ONE * lerpf(1.0, 1.3, k)), _hand)
+	# 碰拳：玩家的拳頭迎上去，碰到時輕輕一彈
+	_my_fist.visible = on and _sign == "fist" and t > 0.15
+	if _my_fist.visible:
+		var meet := smoothstep(0.25, 0.62, t) * (1.0 - smoothstep(1.05, 1.45, t))
+		var hit := exp(-absf(t - 0.66) * 16.0) * 0.02
+		_my_fist.position = Vector3(0.33, 0.95, -2.1).lerp(_body.transform * _hand + Vector3(0.02, -0.005, 0.155 + hit), meet)
+
+
+## 把單位長度的骨頭擺到兩點之間
+static func _bone(mi: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	var v := b - a
+	var turn := Basis.looking_at(v.normalized(), Vector3.RIGHT if absf(v.normalized().y) > 0.95 else Vector3.UP)
+	mi.transform = Transform3D(turn * Basis.from_scale(Vector3(1, 1, v.length())), a)
 
 
 # ---------------------------------------------------------------- 模型
@@ -252,11 +370,16 @@ static func _frames(st: SurfaceTool) -> void:
 					_box(st, p.lerp(prev, 0.5) + z * 1.05, Vector3(0.01, 0.01, 0.006), FRAME.lightened(0.25))      # 鉚釘
 			prev = p
 			prev_out = out
-	# 後座後方的隔板與設備
-	_box(st, Vector3(0, 1.02, -1.2), Vector3(0.92, 0.3, 0.06), DARK)
-	for s: float in [-1.0, 1.0]:
-		_slab(st, Vector3(s * 0.17, 1.14, -1.42), Basis(Vector3.RIGHT, 0.12), Vector3(0.05, 0.7, 0.08), DARK)
-	_slab(st, Vector3(0, 1.3, -1.5), Basis(Vector3.RIGHT, 0.12), Vector3(0.27, 0.2, 0.1), Color(0.23, 0.185, 0.14))
+	# 後座後方：隔板、罩後段的設備架，轉身往後看時在視野下緣
+	_box(st, Vector3(0, 0.99, -1.1), Vector3(0.9, 0.3, 0.06), DARK)
+	_box(st, Vector3(0, 1.0, -0.55), Vector3(0.78, 0.06, 1.05), FRAME.darkened(0.45))
+	for b: Array in [[Vector3(-0.22, 1.075, -0.7), Vector3(0.24, 0.1, 0.34), PANEL], [Vector3(0.2, 1.06, -0.62), Vector3(0.28, 0.07, 0.5), FRAME.darkened(0.3)], [Vector3(-0.18, 1.06, -0.25), Vector3(0.3, 0.07, 0.26), DARK], [Vector3(0.22, 1.1, -0.8), Vector3(0.05, 0.03, 0.05), AMBER], [Vector3(-0.28, 1.135, -0.6), Vector3(0.05, 0.02, 0.05), LAMP]]:
+		_box(st, b[0], b[1], b[2])
+	for s: float in [-1.0, 1.0]:      # 支撐罩子的油壓桿
+		UnitMesh._rod(st, Vector3(s * 0.4, 1.02, -1.0), Vector3(s * 0.47, 1.3, -1.26), 0.014, FRAME.lightened(0.2), 6)
+		st.set_smooth_group(-1)
+	UnitMesh._rod(st, Vector3(-0.05, 1.05, -0.9), Vector3(0.02, 1.05, -0.1), 0.018, Color(0.5, 0.2, 0.1), 6)
+	st.set_smooth_group(-1)
 
 
 ## 後視鏡：角度設定成剛好把機尾映進後座的眼睛，畫面由著色器算出天空、地平線和雙垂尾
@@ -269,6 +392,103 @@ static func _mirrors(st: SurfaceTool) -> void:
 		_slab(st, c - n * 0.014, turn, Vector3(float(m[1]) + 0.022, float(m[2]) + 0.022, 0.024), DARK)
 		PlaneMeshBuilder._screen(st, c, turn, m[1], m[2], 6)
 		PlaneMeshBuilder._box(st, c + Vector3(signf(c.x) * 0.05, 0.045, -0.03), Vector3(0.02, 0.05, 0.03), FRAME)
+
+
+## 自己的椅背和頭枕
+static func _own_seat(st: SurfaceTool) -> void:
+	for s: float in [-1.0, 1.0]:
+		_slab(st, Vector3(s * 0.17, 1.14, -1.42), Basis(Vector3.RIGHT, 0.12), Vector3(0.05, 0.7, 0.08), DARK)
+	_slab(st, Vector3(0, 1.3, -1.5), Basis(Vector3.RIGHT, 0.12), Vector3(0.27, 0.2, 0.1), Color(0.23, 0.185, 0.14))
+
+
+## 轉身操作尾砲：隔板上的控制台、雙握把和握著它的手
+static func _gunner_post(st: SurfaceTool) -> void:
+	st.set_smooth_group(-1)
+	_slab(st, Vector3(0, 1.12, -1.24), Basis(Vector3.RIGHT, 0.5), Vector3(0.3, 0.04, 0.14), DARK)
+	_slab(st, Vector3(0, 1.145, -1.245), Basis(Vector3.RIGHT, 0.5), Vector3(0.1, 0.02, 0.06), RED)
+	UnitMesh._rod(st, Vector3(-0.2, 1.17, -1.3), Vector3(0.2, 1.17, -1.3), 0.016, FRAME, 8)
+	for s: float in [-1.0, 1.0]:
+		UnitMesh._rod(st, Vector3(s * 0.2, 1.12, -1.3), Vector3(s * 0.2, 1.27, -1.33), 0.022, DARK.lightened(0.05), 8)
+		st.set_smooth_group(-1)
+		_box(st, Vector3(s * 0.2, 1.275, -1.33), Vector3(0.03, 0.014, 0.03), RED)
+		UnitMesh._rod(st, Vector3(s * 0.36, 1.03, -1.72), Vector3(s * 0.235, 1.17, -1.4), 0.048, SUIT, 12)
+		st.set_smooth_group(-1)
+		var glove := Color(0.13, 0.135, 0.14)
+		_slab(st, Vector3(s * 0.215, 1.19, -1.36), Basis(Vector3.UP, -s * 0.3) * Basis(Vector3.RIGHT, -0.3), Vector3(0.07, 0.09, 0.07), glove)
+		for k in 4:
+			_slab(st, Vector3(s * 0.192, 1.225 - k * 0.023, -1.305), Basis.IDENTITY, Vector3(0.062, 0.019, 0.036), glove.lightened(0.05 * (k % 2)))
+
+
+## 手套，原點在手腕，-z 是手指方向，+y 是手背
+static func _glove(st: SurfaceTool, pose: String) -> void:
+	st.set_smooth_group(-1)
+	var c := Color(0.3, 0.32, 0.29)      # 比飛行服亮一階，從後座才看得清楚
+	var pad := Color(0.17, 0.18, 0.18)
+	_slab(st, Vector3(0, 0, -0.045), Basis.IDENTITY, Vector3(0.084, 0.05, 0.085), c)
+	_slab(st, Vector3(0, 0.027, -0.045), Basis.IDENTITY, Vector3(0.06, 0.01, 0.055), JADE.darkened(0.3))      # 手背的玉色護片
+	UnitMesh._rod(st, Vector3(0, 0, 0.05), Vector3(0, 0, -0.005), 0.047, pad, 12)
+	st.set_smooth_group(-1)
+	for k in 4:
+		var x := (k - 1.5) * 0.022
+		if pose == "open":
+			var turn := Basis(Vector3.UP, -(k - 1.5) * 0.2)
+			_slab(st, Vector3(x, 0, -0.088) + turn * Vector3(0, 0.002, -0.045), turn, Vector3(0.019, 0.02, 0.095), c.lightened(0.06 * (k % 2)))
+		elif pose == "point" and k == 1:
+			_slab(st, Vector3(x, 0.006, -0.145), Basis.IDENTITY, Vector3(0.022, 0.022, 0.12), c.lightened(0.12))
+		else:      # 收進掌心
+			_slab(st, Vector3(x, -0.004, -0.095), Basis.IDENTITY, Vector3(0.02, 0.046, 0.03), c.lightened(0.06 * (k % 2)))
+			_slab(st, Vector3(x, -0.034, -0.07), Basis.IDENTITY, Vector3(0.02, 0.02, 0.05), pad)
+	if pose == "thumb":      # 拇指順著 -z 伸直，其他手指握拳
+		_slab(st, Vector3(-0.04, 0.022, -0.135), Basis(Vector3.UP, 0.08), Vector3(0.028, 0.028, 0.12), c.lightened(0.14))
+	elif pose == "open":
+		_slab(st, Vector3(-0.066, 0, -0.06), Basis(Vector3.UP, 0.8), Vector3(0.024, 0.024, 0.085), c.lightened(0.1))
+	else:
+		_slab(st, Vector3(-0.03, -0.03, -0.09), Basis(Vector3.UP, -0.9), Vector3(0.024, 0.024, 0.06), c.lightened(0.1))
+
+
+## 玩家自己的拳頭與前臂，原點在拳面
+static func _own_fist(st: SurfaceTool) -> void:
+	st.set_smooth_group(-1)
+	var glove := Color(0.15, 0.155, 0.16)
+	_slab(st, Vector3(0, 0, 0.06), Basis.IDENTITY, Vector3(0.1, 0.062, 0.095), glove)
+	for k in 4:
+		_slab(st, Vector3((k - 1.5) * 0.025, -0.004, 0.012), Basis.IDENTITY, Vector3(0.023, 0.056, 0.036), glove.lightened(0.05 + 0.04 * (k % 2)))
+	UnitMesh._rod(st, Vector3(0, -0.005, 0.1), Vector3(0.06, -0.14, 0.42), 0.055, SUIT, 12)
+	UnitMesh._rod(st, Vector3(0, -0.005, 0.1), Vector3(0.012, -0.03, 0.16), 0.06, SUIT.darkened(0.25), 12)
+
+
+## 尾部機砲塔：固定的座圈與機背蜂群發射口
+static func turret_base() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := Color(0.17, 0.2, 0.26)
+	UnitMesh._lathe(st, TURRET, [[-0.5, 0.62], [-0.08, 0.56], [-0.02, 0.5]], c.darkened(0.25), 18)
+	for s: float in [-1.0, 1.0]:      # 蜂群飛彈發射口，兩列小蓋
+		UnitMesh._box(st, Vector3(0.44, 0.1, 1.7), Vector3(s * 0.42, 0.86, 1.9), c)
+		for k in 6:
+			UnitMesh._box(st, Vector3(0.15, 0.03, 0.2), Vector3(s * 0.42 + (k % 2 - 0.5) * 0.2, 0.92, 1.35 + (k / 2) * 0.5), DARK)
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, UnitMesh.material())
+	return mesh
+
+
+## 會轉的砲塔頭，-z 是射擊方向。砲管頂點 alpha 0.5，由 glow 控制發紅
+static func turret_gun() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c := Color(0.21, 0.245, 0.31)
+	PlaneMeshBuilder._loft(st, 0.0, 0.05, [[-0.44, 0.02, 0.02, 0.02, 2.0], [-0.4, 0.2, 0.13, 0.12, 2.6], [-0.2, 0.34, 0.24, 0.2, 2.6], [0.12, 0.37, 0.27, 0.2, 2.6], [0.4, 0.22, 0.17, 0.14, 2.4], [0.46, 0.02, 0.02, 0.02, 2.0]], c, 18)
+	for s: float in [-1.0, 1.0]:
+		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -0.2), Vector3(s * 0.15, 0.08, -0.75), 0.075, DARK, 10)
+		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -0.7), Vector3(s * 0.15, 0.08, -1.75), 0.042, Color(0.3, 0.085, 0.04, 0.5), 10)
+		UnitMesh._rod(st, Vector3(s * 0.15, 0.08, -1.68), Vector3(s * 0.15, 0.08, -1.86), 0.06, DARK, 10)
+	UnitMesh._box(st, Vector3(0.12, 0.09, 0.16), Vector3(0, 0.35, -0.1), DARK)
+	UnitMesh._box(st, Vector3(0.07, 0.05, 0.02), Vector3(0, 0.355, -0.19), Color(0.9, 0.2, 0.12))
+	st.generate_normals()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, UnitMesh.material())
+	return mesh
 
 
 ## 燕子的頭盔，原點在脖子。深夜藍灰的殼、一道玉色細線、後腦的夜視鏡座
@@ -304,9 +524,11 @@ static func _torso(st: SurfaceTool) -> void:
 		var shoulder := Vector3(s * 0.25, -0.16, 0.0)
 		var elbow := Vector3(s * 0.36, -0.36, -0.14)
 		var hand := Vector3(s * 0.41, -0.27, -0.46)
-		UnitMesh._rod(st, shoulder, elbow, 0.062, SUIT.darkened(0.08), 9)
-		UnitMesh._rod(st, elbow, hand, 0.05, SUIT, 9)
-		_slab(st, hand, Basis.IDENTITY, Vector3(0.075, 0.07, 0.1), DARK.lightened(0.1))
+		if s < 0.0:      # 右手另外做，會比手勢
+			UnitMesh._rod(st, shoulder, elbow, 0.062, SUIT.darkened(0.08), 9)
+			UnitMesh._rod(st, elbow, hand, 0.05, SUIT, 9)
+			st.set_smooth_group(-1)
+			_slab(st, hand, Basis.IDENTITY, Vector3(0.075, 0.07, 0.1), DARK.lightened(0.1))
 		_slab(st, Vector3(s * 0.095, -0.03, 0.06), Basis(Vector3.BACK, -s * 0.5) * Basis(Vector3.RIGHT, -0.5), Vector3(0.045, 0.02, 0.2), Color(0.42, 0.4, 0.28))      # 背帶
 		_slab(st, Vector3(s * 0.235, -0.085, 0.0), Basis(Vector3.BACK, -s * 0.5), Vector3(0.09, 0.012, 0.075), JADE.darkened(0.45))      # 臂章
 

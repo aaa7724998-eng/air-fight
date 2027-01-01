@@ -104,7 +104,7 @@ vec3 mirror(vec2 p) {
 		float fin = step(abs(x - 1.3 - (tail.y - 0.25) * 0.34), mix(0.13, 0.05, clamp((tail.y - 0.25) * 0.5, 0.0, 1.0))) * step(0.2, tail.y) * step(tail.y, 2.3);
 		float spine = step(tail.y, 0.95 - x * x * 0.3);
 		c = mix(c, vec3(0.035, 0.045, 0.065) * (0.5 + air_light), max(fin, spine));
-		c += vec3(0.1, 0.5, 0.38) * fin * step(2.14, tail.y);
+		c += vec3(0.08, 0.36, 0.75) * fin * step(2.14, tail.y);
 	}
 	return c * 0.85;
 }
