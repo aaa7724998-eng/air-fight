@@ -56,6 +56,10 @@ func handle(e: Dictionary) -> void:
 			_card = e
 			_card_t = 5.5
 			view.rig.slow_t = 1.2
+			if sim.seat.flying() and sim.incoming(sim.seat) == null:      # 轉頭看新目標在哪個方向
+				if sim.crew.arm == SeatOps.Arm.GUN or e.kind == "air":
+					sim.crew.choose(SeatOps.Arm.SWARM)
+				view.rig.look_to(sim.seat.pos.direction_to(e.pos))
 		"op_done":
 			_done_t = 3.5
 			_card = e
@@ -96,7 +100,17 @@ func _on_gesture(e: Dictionary) -> void:
 			_gest_t = 1.2
 
 
+## 打掉一個之後，準星自動帶到下一個（手指正在拖的時候不搶）
+func _advance() -> void:
+	if sim.crew.arm != SeatOps.Arm.LASER or sim.crew.spot or sim.guiding() or view.rig._idle_t < 0.7 or view.rig._glide_t > 0.0:
+		return
+	var t := _target()
+	if t and t.pos.distance_to(sim.seat.pos) < SeatOps.LASER_RANGE and sim.crew.aim.angle_to(t.pos - sim.crew.eye) > 0.03:
+		view.rig.look_to(t.pos - sim.crew.eye)
+
+
 func tick(real: float, a: float) -> void:
+	_advance()
 	_pad_t -= real
 	_fire_t -= real
 	_kill_t -= real
@@ -513,9 +527,9 @@ func _draw_stage_dot() -> void:
 
 ## 朝我們飛來的飛彈與咬在後面的敵機
 func _draw_threats() -> void:
-	for m in sim.missiles:
-		if m.target != sim.seat:
-			continue
+	var list := sim.missiles.filter(func(m: Missile) -> bool: return m.target == sim.seat)
+	list.sort_custom(func(a: Missile, b: Missile) -> bool: return sim._time_to_hit(a) < sim._time_to_hit(b))
+	for m: Missile in list.slice(0, 2):      # 只標最急的兩枚
 		var t := sim._time_to_hit(m)
 		var w := _where(view.missile_pos(m, alpha))
 		var p: Vector2 = w[0]

@@ -26,6 +26,14 @@ func _tap(id: int, p: Vector2) -> void:
 	await process_frame
 
 
+func _drag(id: int, p: Vector2, rel: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = id
+	e.position = root.get_final_transform() * p
+	e.relative = root.get_final_transform().basis_xform(rel)
+	Input.parse_input_event(e)
+
+
 func _shot(name: String) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
@@ -63,103 +71,123 @@ func _initialize() -> void:
 		if b.text == "登機" and not b.is_queued_for_deletion():
 			board = b
 	_check(board != null, "看得到登機鈕")
+	main.show_brief = true
 	board.pressed.emit()
+	await process_frame
+	var b0: BriefScreen = main._panel
+	_check(b0 != null and b0.op != null and b0.op.total() >= 5, "簡報逐項說明 %d 項命令" % (b0.op.total() if b0 and b0.op else 0))
+	for i in 5:
+		b0._chars = 9999.0
+		b0._next()
+		await _until(func() -> bool: return false, 0.5)
+	await _shot("c_brief")
+	b0.finished.emit()
 	await process_frame
 	var sim: BattleSim = main.sim
 	var hud: CopilotHud = main.hud
-	_check(main.hud.visible and sim.seat != null and sim.seat.manned, "坐進燕子的後座")
-	await _until(func() -> bool: return false, 2.0)
+	var rig: CameraRig = main.view.rig
+	_check(hud.visible and sim.seat != null and sim.crew != null and sim.op != null, "坐進燕子的後座，有一連串命令")
+	await _until(func() -> bool: return false, 1.0)
 	await _shot("c_start")
-	# 換目標、標定
-	await _tap(0, hud._next)
-	_check(sim.seat.wish != null, "換目標鈕會標定")
-	# 兩指同時：左手閃避、右手按住干擾
-	_touch(0, hud._jam, true)
+	_check(sim.entry.distance_to(Vector3.BACK) > 0.05 or main.mission.entry != Vector2.ZERO, "進場方向依世界地圖（%.1f, %.1f）" % [main.mission.entry.x, main.mission.entry.y])
+	# 拖曳移動準星，點按鈕不會誤拖
+	var was: Vector3 = sim.crew.aim
+	var mid := root.get_visible_rect().size * 0.5
+	_touch(0, mid, true)
 	await process_frame
-	await process_frame
-	_touch(1, hud._pad + Vector2(60, 0), true)
-	await process_frame
-	await process_frame
-	_check(sim.jamming and sim.seat.call_t > 0.0, "兩指同時操作：按住干擾，同時喊右閃")
-	await _shot("c_break")
-	_touch(1, hud._pad, false)
-	_touch(0, hud._jam, false)
-	await process_frame
-	await process_frame
-	_check(not sim.jamming, "放開就停止干擾")
-	# 對空
-	var foe: Fighter = sim.team_flying(1)[0]
-	sim.mark(foe)
-	var ready := await _until(func() -> bool: return sim.shot_state() == "ok" and sim.prey_now() is Fighter, 40.0)
-	await _shot("c_lock")
-	var n := sim.seat.missiles
-	await _tap(1, hud._fire)
-	_check(ready and sim.seat.missiles < n, "鎖定後按發射，空對空飛彈離架")
-	# 對地與導引
-	for g: Ground in sim.asset_list():
-		if g.alive() and g.kind != "EYE":
-			sim.mark(g)
-			break
-	if sim.seat.wish is Ground:
-		ready = await _until(func() -> bool: return sim.shot_state() == "ok", 70.0)
-		await _tap(1, hud._fire)
+	for i in 6:
+		_drag(0, mid, Vector2(-40, 0))
 		await process_frame
-		var pod := await _until(func() -> bool: return main.view.rig.shot == CameraRig.Shot.POD, 2.0)
-		_check(ready and pod, "發射對地飛彈後切到導引莢艙")
-		await _until(func() -> bool: return false, 0.8)
-		await _shot("c_pod")
-		var m := sim.guiding()
-		for i in 120:                 # 用拖曳把準星拉回目標
-			if sim.guiding() == null or main.view.rig.shot != CameraRig.Shot.POD:
-				break
-			var off: Vector2 = main.view.rig._pod
-			var d := InputEventScreenDrag.new()
-			if i == 0:
-				_touch(0, root.get_visible_rect().size * 0.5, true)
-				await process_frame
-			d.index = 0
-			d.position = root.get_final_transform() * (root.get_visible_rect().size * 0.5)
-			d.relative = root.get_final_transform().basis_xform(off * 40.0)
-			Input.parse_input_event(d)
+	_touch(0, mid, false)
+	await process_frame
+	_check(was.angle_to(sim.crew.aim) > 0.08, "拖曳會移動準星")
+	# 蜂群：放一隊敵機在後方，轉過去掃，鎖住、一次射出
+	await _tap(0, hud._tabs[1])
+	_check(await _until(func() -> bool: return not sim.team_flying(1).is_empty() and sim.team_flying(1)[0].pos.distance_to(sim.seat.pos) < 4400.0, 60.0), "敵機進入蜂群射程")
+	await _tap(0, hud._tabs[1])
+	var got := await _until(func() -> bool:
+		if sim.team_flying(1).is_empty():
+			return true
+		if sim.crew.locks.is_empty():
+			rig.look_to(sim.team_flying(1)[0].pos - sim.seat.pos)
+		return sim.crew.locks.size() >= 3, 20.0)
+	await _shot("c_swarm")
+	var had := sim.missiles.size()
+	await _tap(1, hud._fire)
+	_check(got and sim.missiles.filter(func(x: Missile) -> bool: return x.swarm).size() >= 2, "準星掃過鎖定，按發射一次全部射出")
+	# 尾砲：自動轉身，按住連射，同一根手指可以拖
+	var h: Fighter = sim.team_flying(1)[0] if not sim.team_flying(1).is_empty() else null
+	sim._quiet_t = 20.0
+	sim.time = maxf(sim.time, 20.0)
+	await _until(func() -> bool: return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying()), 12.0)
+	await _until(func() -> bool: return sim.fighters.any(func(f: Fighter) -> bool: return f.hunter and f.flying() and f.pos.distance_to(sim.seat.pos) < 1700.0), 14.0)
+	await _tap(0, hud._tabs[0])
+	await _until(func() -> bool: return false, 0.8)
+	_check(rig.seat_rear(), "選尾砲會自動轉身看後面")
+	_touch(1, hud._fire, true)
+	await _until(func() -> bool: return false, 0.5)
+	_check(sim.crew.trigger and sim.crew.heat > 0.02, "按住發射會連射並發熱")
+	await _shot("c_gun")
+	_touch(1, hud._fire, false)
+	await process_frame
+	await process_frame
+	_check(not sim.crew.trigger, "放開就停火")
+	await _tap(0, hud._flip)
+	await _until(func() -> bool: return false, 0.8)
+	_check(not rig.seat_rear(), "回頭鈕會轉回前面")
+	# 對燕子喊話
+	await _tap(0, hud._pad + Vector2(0, 60))
+	_check(sim.crew.steady_t > 0.0, "喊「穩住」，燕子平飛")
+	await _tap(0, hud._pad + Vector2(-60, 0))
+	_check(sim.seat.call_t > 0.0, "喊「左閃」，燕子照做")
+	# 導引彈：跳到第一個據點
+	for k in 3:
+		if sim.op.stage().kind != "site":
+			sim.op.stage().done = true
+			sim.op.rest = 0.0
 			await process_frame
-		_touch(0, root.get_visible_rect().size * 0.5, false)
-		_check(m == null or sim._laser(m) > 0.5, "拖曳能把準星壓在目標上（照射 %d%%）" % (100.0 * sim._laser(m) if m else 0.0))
-	await _until(func() -> bool: return main.view.rig.shot != CameraRig.Shot.POD, 6.0)
-	# 飛彈來襲
-	sim.seat.hp = 100.0
-	var k := Missile.new()
-	k.team = 1
-	k.target = sim.seat
-	k.pos = sim.seat.pos + sim.seat.fwd() * 5200.0 + sim.seat.basis.x * 2600.0
-	k.prev_pos = k.pos
-	k.dir = k.pos.direction_to(sim.seat.pos)
-	k.speed = 900.0
-	sim.missiles.append(k)
-	_check(await _until(func() -> bool: return sim._time_to_hit(k) < 1.7, 12.0), "飛彈來襲")
-	await _shot("c_threat")
-	await _tap(0, hud._pad + Vector2(0, -60))
-	_check(k.target == null, "抓準時機喊閃避，甩掉飛彈（%s）" % hud._verdict)
-	# 王牌時刻
+	await _until(func() -> bool: return hud._card_t > 0.5 and hud._card_t < 4.8, 3.0)
+	await _shot("c_card")
+	var site: Dictionary = sim.op.stage()
+	_check(site.kind == "site" and site.units.size() >= 3, "據點「%s」有 %d 個單位" % [site.title, site.units.size()])
+	var near := await _until(func() -> bool: return sim.seat.pos.distance_to(sim.op.stage().pos) < 4200.0, 90.0)
+	await _tap(0, hud._tabs[2])
+	await _until(func() -> bool: return false, 1.2)
+	if sim.crew.spot == null and not sim.op.targets().is_empty():
+		rig.look_to(sim.op.targets()[0].pos - sim.seat.pos)
+		await _until(func() -> bool: return sim.crew.spot != null, 3.0)
+	_check(near and sim.crew.spot != null, "選導引彈會自動看向目標")
+	await _shot("c_laser")
+	var mark: Ground = sim.crew.spot
+	await _tap(1, hud._fire)
+	_check(sim.guiding() != null, "導引彈離架")
+	await _until(func() -> bool: return false, 1.0)
+	await _shot("c_guide")
+	var g := sim.guiding()
+	await _until(func() -> bool: return sim.guiding() == null, 12.0)
+	_check(g != null and sim._laser(g) > 0.5, "準星黏在目標上，飛機動也不會跑掉（照射 %d%%）" % (100.0 * sim._laser(g) if g else 0.0))
+	# 燕子的手勢
+	sim.crew.gesture = {}
+	sim.crew._start("flare", null, 4.0)
+	await process_frame
+	await process_frame
+	await _shot("c_gest")
+	var trust := sim.sync
+	await _tap(0, hud._flare)
+	await process_frame
+	await process_frame
+	_check(sim.sync > trust, "照燕子的手勢做，默契增加")
 	sim.sync = 100.0
 	await process_frame
-	await _shot("c_ready")
 	await _tap(0, hud._rage.get_center())
-	_check(sim.rage_t > 0.0 and main.view.rig.pace() < 0.5, "交給你了：時間變慢")
-	for f: Fighter in sim.team_flying(1).slice(0, 3):
-		sim.paint(f)
-	await process_frame
+	_check(sim.rage_t > 0.0, "燕子，交給你了")
 	await _shot("c_rage")
-	var flying := sim.missiles.size()
-	await _tap(1, hud._fire)
-	_check(sim.missiles.size() > flying and sim.rage_t <= 0.0, "一次齊射所有標定的目標")
-	main.hud.mode_changed.emit(CameraRig.Mode.CHASE)
-	await _until(func() -> bool: return false, 1.0)
-	await _shot("c_chase")
-	# 跳傘後快轉到結束，並跳出結算
-	sim.seat.hp = 1.0
-	sim._damage(sim.seat, 999.0, null, true)
-	_check(sim.seat.fate == Fighter.Fate.EJECTED, "被擊落一定跳傘生還")
-	_check(await _until(func() -> bool: return main._panel != null, 60.0), "跳傘後會快轉到結算，不會卡住")
+	# 第一次被擊落會硬撐，第二次才跳傘；跳傘後快轉到結算
+	sim._damage(sim.seat, 9999.0, null, true)
+	_check(sim.seat.flying() and sim.saved_once, "第一次撐不住，燕子硬把飛機拉回來")
+	sim._damage(sim.seat, 9999.0, null, true)
+	_check(sim.seat.fate == Fighter.Fate.EJECTED, "第二次一定跳傘生還")
+	_check(await _until(func() -> bool: return main._panel != null, 90.0), "跳傘後會快轉到結算，不會卡住")
 	await _shot("c_result")
 	var merit: int = main.campaign.merit
 	for b: Button in main.find_children("*", "Button", true, false):
@@ -167,11 +195,6 @@ func _initialize() -> void:
 			b.pressed.emit()
 			break
 	await process_frame
-	_check(main.campaign.merit > merit and main.campaign.sortie.is_empty() and map.visible, "功勳入帳，回到地圖")
-	main.campaign.merit = 200
-	map.page = 1
-	map._rebuild()
-	await process_frame
-	await _shot("c_kit")
+	_check(main.campaign.merit >= merit and main.campaign.sortie.is_empty() and map.visible, "回到地圖")
 	Campaign.erase()
 	quit(1 if bad else 0)

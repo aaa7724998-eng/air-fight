@@ -608,6 +608,9 @@ func _entry(i: int) -> Vector2:
 
 func _finish_mission(m: Mission, i: int, foe: int) -> void:
 	m.entry = _entry(i) if seated else Vector2.ZERO
+	if seated and m.kind != Theater.Kind.EVAC:      # 開場一隊、壓軸一隊
+		m.cap = maxi(1, m.cap)
+		m.reserve = maxi(1, m.reserve)
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([i, day(), 53])
 	m.crowd = Mission.crowd_setting

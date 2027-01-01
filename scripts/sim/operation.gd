@@ -56,6 +56,8 @@ func _build() -> void:
 		if g.team == 1:
 			g.hp *= 1.5 if g.kind == "EYE" else 3.6 if g.asset else (2.2 if g.key else (2.0 if g.weapon != "" else 1.0))
 			g.full = g.hp
+		elif g.kind in ["TANK", "TRUCK"]:
+			g.hp *= 2.0
 	var last: Squad = foes.pop_back() if foes.size() > 1 else null
 	if m.kind == Theater.Kind.EVAC:
 		_add("air", "掃清退路上空", "車隊要上路了，先把追來的戰機趕走", Terrain.BASE + e * 2500.0, [], foes.slice(0, 1))
@@ -69,7 +71,13 @@ func _build() -> void:
 	else:
 		_add("air", "突破外圍巡邏", "他們的巡邏機擋在路上，先打開一條通道", Terrain.BASE + e * 9000.0, [], foes.slice(0, 1))
 		var sites := sim.asset_list()
-		sites.sort_custom(func(a: Ground, b: Ground) -> bool: return (a.pos - Terrain.BASE).dot(e) + _last(a) > (b.pos - Terrain.BASE).dot(e) + _last(b))
+		var route := []                # 從進場方向開始，每次走最近的下一個；反飛彈陣地固定排在主要目標前
+		var here := Terrain.BASE + e * 9000.0
+		while not sites.is_empty():
+			sites.sort_custom(func(a: Ground, b: Ground) -> bool: return a.pos.distance_to(here) - _last(a) < b.pos.distance_to(here) - _last(b))
+			route.append(sites.pop_front())
+			here = route[-1].pos
+		sites = route
 		var n := 0
 		for g: Ground in sites:
 			var units: Array = [g] + sim.grounds.filter(func(o: Ground) -> bool: return o.team == 1 and o != g and not o.key and not o.asset and o.home.distance_to(g.pos) < 620.0 and o.weapon != "")
@@ -98,9 +106,9 @@ func _rank(q: Squad) -> float:
 	return 3.0 if q.members.any(func(f: Fighter) -> bool: return f.boss > 0) else (2.0 + (1000 - q.members[0].shadow) / 1000.0 if q.members[0].shadow > 0 else q.index * 0.1)
 
 
-## 預警機在最後方，排在據點的最後一個；反飛彈陣地緊接在主要目標前
+## 反飛彈陣地緊接在主要目標前
 func _last(g: Ground) -> float:
-	return -20000.0 if g.kind in ["ABM", "CRUISER"] else (-9000.0 if g.kind == "EYE" else 0.0)
+	return -20000.0 if g.kind in ["ABM", "CRUISER"] else 0.0
 
 
 func _middle(units: Array) -> Vector3:

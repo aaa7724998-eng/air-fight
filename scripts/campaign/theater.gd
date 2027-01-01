@@ -85,7 +85,7 @@ static func assets(m: Mission) -> Array:
 		n = clampi(n + 1, 3, 5)
 	var out := []
 	if m.kind == Kind.CONVOY:
-		n = 2
+		n = 3 if m.entry != Vector2.ZERO else 2
 	elif m.kind != Kind.PUSH:
 		out.append("ABM")              # 主要目標一定有反飛彈掩護，得先拆掉
 	else:

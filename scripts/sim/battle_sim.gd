@@ -1353,7 +1353,7 @@ func _flak(g: Ground, dt: float) -> void:
 	elif best == null:
 		g.cd = 0.5
 	elif g.weapon == "SAM":
-		g.cd = (6.0 if g.kind in ["FORTRESS", "CRUISER"] else 9.0) * (0.7 if has_asset("EWR") else 1.0)
+		g.cd = (6.0 if g.kind in ["FORTRESS", "CRUISER"] else 9.0) * (1.6 if op else 1.0) * (0.7 if has_asset("EWR") else 1.0)
 		var m := Missile.new()
 		_mid += 1
 		m.id = _mid
@@ -3410,7 +3410,7 @@ func _damage(t: Fighter, amount: float, by: Fighter, big: bool) -> void:
 			_stagger(t, by)
 		elif by == null and rng.randf() < 0.1:      # 防空砲逼得他拉開
 			_driven_off(t)
-		amount *= (0.34 if t.manned else 0.42) if t.prime else 0.58
+		amount *= (0.25 if t.manned else 0.42) if t.prime else 0.58
 		if t.manned and t.hp <= amount and not saved_once:      # 第一次撐不住，燕子硬把飛機拉回來
 			saved_once = true
 			t.hp = 32.0
@@ -3554,7 +3554,9 @@ func _check_end() -> void:
 	elif team_flying(0).is_empty():
 		result = Result.LOSE
 	elif mission.kind == Theater.Kind.PUSH and (column_left() == 0 or arrived >= column_left()):
-		if column_left() == 0:
+		if column_left() == 0 and op and op.list.slice(0, op.at).any(func(s: Dictionary) -> bool: return s.title == "攻下核心陣地"):
+			pass                      # 陣地已經拿下，戰車打光也不算輸
+		elif column_left() == 0:
 			failure = "地面部隊全滅"
 			result = Result.LOSE
 		else:
