@@ -793,7 +793,7 @@ func _draw_controls() -> void:
 func _draw_gesture() -> void:
 	var g := sim.crew.gesture
 	var y := size.y * 0.5 - 172.0
-	if _gest_t > 0.0 and _card_t <= 0.0:
+	if _gest_t > 0.0 and _card_t <= 0.0 and _banner_t <= 0.0 and _toast_t <= 0.0:
 		_text(Vector2(size.x * 0.5 - 400, y), _gest, 25, Color(_gest_c, minf(1.0, _gest_t * 2.0)), HORIZONTAL_ALIGNMENT_CENTER, 800)
 	if not g.is_empty():
 		var w := 180.0

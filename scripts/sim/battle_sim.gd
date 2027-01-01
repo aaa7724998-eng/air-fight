@@ -3721,7 +3721,7 @@ func _update_missile(m: Missile, dt: float) -> void:
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})
 		return
-	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < (75.0 if m.kind == Missile.Kind.BURST else 14.0):
+	if m.target and Geometry3D.get_closest_point_to_segment(m.target.pos, m.prev_pos, m.pos).distance_to(m.target.pos) < (95.0 if m.kind == Missile.Kind.BURST else 14.0):
 		m.dead = true
 		_emit("boom", null, {"pos": m.pos})
 		var struck := m.target

@@ -263,6 +263,8 @@ func _third_shot(p: Vector3, body: Basis, real: float) -> void:
 	if absf(up.dot(_chase_dir)) > 0.96:
 		up = body.z
 	var at := p - _chase_dir * 40.0 + up * 11.0
+	if sim.crew.climbing:             # 飛機放低一點，別擋住要鎖的目標
+		at = p - _chase_dir * 58.0 + up * 24.0
 	at.y = maxf(at.y, Terrain.height(at) + 12.0)
 	cam.global_position = at
 	cam.global_basis = Basis.looking_at(_chase_dir, up)

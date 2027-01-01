@@ -1208,7 +1208,7 @@ func _special_blast(m: Missile) -> void:
 			_add_ring(m.pos, Basis(Vector3.UP, 0.8), Vector3.ZERO, tint, 105.0, 0.55, 1.0)
 			_add_ring(m.pos, Basis(Vector3.RIGHT, 1.3), Vector3.ZERO, tint, 105.0, 0.55, 1.0)
 		Missile.Kind.BURST:      # 整片空間被掀開：殼狀爆風、火環、久留的黑煙
-			_shock(m.pos, 210.0, 1.3, Color(1.0, 0.72, 0.45, 1.0))
+			_shock(m.pos, 120.0, 1.3, Color(1.0, 0.72, 0.45, 1.0))
 			_shock(m.pos, 120.0, 0.8, Color(tint, 0.9))
 			_add_ball(m.pos, Vector3.ZERO, Color(1.0, 0.85, 0.6), 380.0, 0.35, 3.0, false)
 			_explode(m.pos, 2.2)
