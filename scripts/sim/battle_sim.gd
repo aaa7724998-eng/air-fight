@@ -1722,7 +1722,7 @@ func bond(d: float) -> void:
 
 ## 這枚對地飛彈被穩定照射的比例 0~1
 func _laser(m: Missile) -> float:
-	return clampf(m.lased / maxf(m.flown * 0.75, 0.6), 0.0, 1.0) if m.owner and m.owner.manned else 0.0
+	return clampf(m.lased / maxf(m.flown * 0.6, 0.6), 0.0, 1.0) if m.owner and m.owner.manned else 0.0
 
 
 ## 標定目標：告訴燕子去打誰。null = 交給他自己判斷

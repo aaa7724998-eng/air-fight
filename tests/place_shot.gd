@@ -4,6 +4,7 @@ extends SceneTree
 func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
 	var main: Node3D = load("res://main.tscn").instantiate()
+	main.copilot = false
 	main.battle_seed = 7
 	root.add_child(main)
 	await process_frame

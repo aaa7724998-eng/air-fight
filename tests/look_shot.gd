@@ -7,6 +7,7 @@ var eye := Camera3D.new()
 
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
+	main.copilot = false
 	main.battle_seed = 7
 	root.add_child(main)
 	await process_frame

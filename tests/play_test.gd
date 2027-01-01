@@ -11,6 +11,7 @@ func _initialize() -> void:
 	var game_seed := int(a[0]) if a.size() > 0 else 1
 	var games := int(a[1]) if a.size() > 1 else 5
 	main = load("res://main.tscn").instantiate()
+	main.copilot = false
 	main.battle_seed = 7
 	root.add_child(main)
 	await process_frame

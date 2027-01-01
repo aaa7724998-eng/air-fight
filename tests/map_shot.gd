@@ -7,6 +7,7 @@ var main: Node3D
 func _initialize() -> void:
 	var out: String = OS.get_cmdline_user_args()[0]
 	main = load("res://main.tscn").instantiate()
+	main.copilot = false
 	main.battle_seed = 7
 	root.add_child(main)
 	await process_frame

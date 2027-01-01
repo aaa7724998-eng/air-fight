@@ -456,7 +456,9 @@ func _draw_markers() -> void:
 		if not screen.has_point(p):
 			continue
 		var c := FOE if f.team == 1 else ALLY
-		if subject.target == f:           # 只有主角正在打的那架有鎖定框
+		if view.rig.back_seat and f == sim.prey_now():
+			continue
+		if subject.target == f and not view.rig.back_seat:           # 只有主角正在打的那架有鎖定框
 			var s := clampf(9000.0 / view.cam.global_position.distance_to(pos), 11.0, 44.0)
 			draw_rect(Rect2(p - Vector2.ONE * s, Vector2.ONE * s * 2), c, false, 2.0)
 			if subject.lock > 0.3:
@@ -466,7 +468,10 @@ func _draw_markers() -> void:
 			draw_circle(p, 3.0, Color(c, 0.6))
 		else:
 			draw_colored_polygon([p + Vector2(-6, -22), p + Vector2(6, -22), p + Vector2(0, -14)], Color(c, 0.9))
-		if BattleSim.is_ace(f) and (f.team == 1 or subject.threat == null) or subject.threat == f or duel:      # 只標王牌和正在威脅主角的人
+		if view.rig.back_seat:           # 副駕：標定的目標另外畫；名字只留各國王牌和 SHADOW 22
+			if f != sim.prey_now() and (f.boss > 0 or f.drift):
+				_text(p + Vector2(-90, -30), f.callsign, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
+		elif BattleSim.is_ace(f) and (f.team == 1 or subject.threat == null) or subject.threat == f or duel:      # 只標王牌和正在威脅主角的人
 			_text(p + Vector2(-90, -30), f.callsign if f.team == 1 else f.nick, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
 	for b: Ground in sim.bombers():       # 轟炸機：顯示耐久，提醒要護送
 		if not view.cam.is_position_behind(b.pos):
@@ -504,7 +509,7 @@ func _draw_markers() -> void:
 			if not goal and not g.key and not g.asset:
 				continue                      # 一般單位自己看得到，不加標記
 			_diamond(p, 15.0 + 3.0 * sin(_t * 5.0) if g.asset else (14.0 if goal else 8.0), Color(c, 1.0 if goal or g.asset else 0.6))
-			if (goal or g.asset) and not named.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 100.0 and absf(q.y - p.y) < 26.0):
+			if (goal or g.asset) and g != (sim.prey_now() if view.rig.back_seat else null) and not named.any(func(q: Vector2) -> bool: return absf(q.x - p.x) < 100.0 and absf(q.y - p.y) < 26.0):
 				named.append(p)
 				_text(p + Vector2(-90, -18), g.name, 18, Color(c, 0.95), HORIZONTAL_ALIGNMENT_CENTER, 180)
 	for m in sim.missiles:
@@ -873,7 +878,7 @@ func _draw_top() -> void:
 		draw_rect(Rect2(_pause.position + Vector2(25 + i * 14, 19), Vector2(8, 26)), Color.WHITE)
 	_box(_mode, PANEL, Color(1, 1, 1, 0.2))
 	_text(_mode.position + Vector2(0, 41), "視角 %s" % CameraRig.MODE_NAMES[view.rig.mode], 23, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, _mode.size.x)
-	if view.rig.follow:
+	if view.rig.follow and not view.rig.back_seat:
 		_box(_auto, PANEL, WARN)
 		_text(_auto.position + Vector2(0, 41), "取消鎖定", 23, WARN, HORIZONTAL_ALIGNMENT_CENTER, _auto.size.x)
 

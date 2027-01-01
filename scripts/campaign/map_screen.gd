@@ -4,6 +4,7 @@ extends Control
 ## 右側面板有四頁：戰局、編隊、外交、日報。
 
 signal attack_requested(province: int)
+signal sortie_requested
 signal defend_requested
 signal evac_requested
 signal quick_requested
@@ -42,6 +43,8 @@ var _cards := VBoxContainer.new()
 var _map := Rect2()
 var _t := 0.0
 var _fresh := {}                ## 剛易主的省份 -> 剩餘發亮秒數
+var copilot := false            ## 副駕模式：總部的 AI 決定一切，玩家等出擊命令
+var _hq_hour := -1
 var campaign_seen: Campaign
 var _was: Array = []           ## 上一小時各省 [是否我方, 兵力或戰線]
 var _lit := {}                 ## 亮燈的省份 -> 顏色
@@ -143,7 +146,11 @@ func open(c: Campaign) -> void:
 	else:
 		_seen_alerts = c.alerts.size()
 		_seen_offers = c.offers.size()
-		if not c.alerts.is_empty():
+		if copilot:
+			speed = 2
+			_hq_hour = -1
+			_mark_speed()
+		elif not c.alerts.is_empty():
 			sel = c.alerts[0].to
 			speed = 0
 			_mark_speed()
@@ -207,12 +214,14 @@ func _run(dt: float) -> void:
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):      # 手指按著時不重建面板，否則按鈕會在放開前消失
 		return
 	var over := not c.alive() or c.provinces(c.nation).size() >= Campaign.HEGEMONY and not c.crowned
-	if speed > 0 and not over and moving.is_empty():
+	if speed > 0 and not over and moving.is_empty() and (not copilot or c.sortie.is_empty()):
 		c.tick(dt * SPEEDS[speed])
+	if copilot and not over:
+		_hq(c)
 	_ticker += dt
 	_headlines()
 	_clock.text = "第 %d 天　%02d:%02d　%s" % [c.day(), c.hour(), int(c.clock * 60.0) % 60 / 10 * 10, "夜" if c.night() else "晝"]
-	if c.alerts.size() > _seen_alerts or c.offers.size() > _seen_offers:      # 有急報就自動停下來
+	if not copilot and (c.alerts.size() > _seen_alerts or c.offers.size() > _seen_offers):      # 有急報就自動停下來
 		speed = 0
 		_mark_speed()
 		if c.alerts.size() > _seen_alerts:
@@ -239,6 +248,63 @@ func _run(dt: float) -> void:
 		_update_cards()
 
 
+## 總部每小時想一次；決定出擊時時間停下來，等玩家登機
+func _hq(c: Campaign) -> void:
+	if int(c.clock) == _hq_hour:
+		return
+	_hq_hour = int(c.clock)
+	if HighCommand.think(c):
+		sel = c.sortie.at
+		page = 0
+		c.save()
+		_sync()
+		_rebuild()
+
+
+## 副駕的主頁：出擊命令、登機鈕；沒有命令時顯示世界局勢
+func _page_seat(v: VBoxContainer) -> void:
+	var c := campaign
+	if c.sortie.is_empty():
+		if sel >= 0 and not c.mine(sel):
+			_enemy(v)
+			return
+		_overview(v)
+		_gap(v)
+		var rest: float = c.rested[BattleSim.ACE_SQUAD] - c.clock
+		_label(v, "燕子的座機整備中，還要 %d 小時。" % ceili(rest) if rest > 0.0 else ("正在移防到前線。" if not c.going[BattleSim.ACE_SQUAD].is_empty() else "等待總部命令……"), 22, GOLD)
+		return
+	var o: Dictionary = c.sortie
+	for a: Dictionary in c.alerts:
+		if o.kind != "attack" and a.to == o.at:
+			c.threat = a
+	var m := c.attack_mission(o.at) if o.kind == "attack" else (c.evac_mission() if o.kind == "evac" else c.defend_mission())
+	_label(v, "出擊命令", 20, GOLD)
+	_label(v, "%s　%s" % [Campaign.info(o.at).name, m.title()], 32)
+	_label(v, "高塔：「%s。」" % o.why, 20, Hud.ALLY)
+	_label(v, "%s%s　%s　%s" % [Campaign.WEATHER_NAMES[m.weather], "　夜間" if m.night else "", Theater.STYLE_NAMES[m.style if m.style != "" else Theater.style(o.at)], "推進 %d/%d" % [m.stage, c.depth(o.at)] if o.kind == "attack" else "剩 %d 小時" % maxi(0, ceili(o.until - c.clock))], 18)
+	var first := Theater.assets(m)
+	if not first.is_empty():
+		_label(v, "先打：" + "、".join(first.map(func(k: String) -> String: return Ground.TYPES[k][0])), 20, Hud.FOE)
+	if m.shadow_text() != "":
+		_label(v, "確認 %s" % m.shadow_text(), 20, Hud.FOE)
+	if m.boss >= 0:
+		_label(v, "敵方王牌「%s」：%s" % [Campaign.BOSSES[m.boss].nick, Campaign.BOSSES[m.boss].desc], 20, Hud.FOE)
+	var who := HighCommand.team(c, o.at, m)
+	_label(v, "同行：" + "、".join(range(who.size()).filter(func(q: int) -> bool: return who[q] != 0).map(unit_name)), 18, Hud.ALLY)
+	_button(v, "登機", RED, func() -> void: sortie_requested.emit(), 74.0)
+
+
+## 座機頁：用功勳升級後座裝備
+func _page_kit(v: VBoxContainer) -> void:
+	var c := campaign
+	_label(v, "夜燕　後座", 27)
+	_label(v, "功勳 %d　出擊 %d　勝 %d　命中 %d　閃過 %d" % [c.merit, c.log_seat.sorties, c.log_seat.wins, c.log_seat.hits, c.log_seat.dodges], 18, Hud.ALLY)
+	for i in 4:
+		var top := c.kit[i] >= Campaign.KIT_COST.size()
+		_hire_row(v, "%s　%d 級" % [Campaign.KIT_NAMES[i], c.kit[i]], Color.WHITE, "" if top else "升級 %d" % Campaign.KIT_COST[c.kit[i]], true, c.can_kit(i), c.buy_kit.bind(i))
+		_label(v, Campaign.KIT_DESC[i], 16, Color(1, 1, 1, 0.55))
+
+
 ## 大事件出號外；一次補很多新聞時（打完仗回來）只登最大的兩則
 func _headlines() -> void:
 	var c := campaign
@@ -259,7 +325,7 @@ func _headlines() -> void:
 func _update_cards() -> void:
 	for x in _cards.get_children():
 		x.queue_free()
-	for a: Dictionary in campaign.alerts:
+	for a: Dictionary in [] if copilot else campaign.alerts:
 		var b := _button(_cards, "！%s告急　剩 %d 小時" % [Campaign.info(a.to).name, maxi(0, ceili(a.until - campaign.clock))], RED, func() -> void:
 			sel = a.to
 			page = 0
@@ -595,7 +661,9 @@ func _rebuild() -> void:
 	tabs.add_theme_constant_override("separation", 5)
 	v.add_child(tabs)
 	for i in PAGES.size():
-		var b := _button(tabs, PAGES[i] + ("！" if i == 2 and not c.offers.is_empty() else ""), BLUE if i == page else GREY, func() -> void:
+		if copilot and i == 2:          # 外交由總部處理
+			continue
+		var b := _button(tabs, ("座機" if copilot and i == 1 else ("命令" if copilot and i == 0 else PAGES[i])) + ("！" if i == 2 and not c.offers.is_empty() else ""), BLUE if i == page else GREY, func() -> void:
 			page = i
 			reply = ""
 			_paint()
@@ -603,6 +671,8 @@ func _rebuild() -> void:
 		b.name = "Tab_%d" % i
 	_rule(v)
 	match page:
+		0 when copilot: _page_seat(v)
+		1 when copilot: _page_kit(v)
 		0: _page_war(v)
 		1: _page_units(v)
 		2: _page_diplomacy(v)
@@ -688,7 +758,7 @@ func _overview(v: VBoxContainer) -> void:
 		var wars := range(Campaign.NATIONS.size()).filter(func(x: int) -> bool: return c.at_war(n, x)).map(func(x: int) -> String: return Campaign.NATIONS[x].short)
 		_flag_row(v, n, "%s　%d 省　國力 %d%s" % [info.short, own, roundi(c.strength(n)), "　交戰：" + "、".join(wars) if not wars.is_empty() else "　未參戰"], 18, info.color.lightened(0.3))
 	_rule(v)
-	_label(v, "點省份看詳情。閃爍的是現在能進攻的敵省。\n陸海軍由參謀部自動作戰，你可以指定主攻方向、下令固守或撤退。", 18, Color(1, 1, 1, 0.65))
+	_label(v, "仗由總部指揮。輪到 ACE 隊出擊時，會通知你登機。" if copilot else "點省份看詳情。閃爍的是現在能進攻的敵省。\n陸海軍由參謀部自動作戰，你可以指定主攻方向、下令固守或撤退。", 18, Color(1, 1, 1, 0.65))
 
 
 ## 我方省份遭到攻擊：攔截、掩護撤退、交給守軍、直接放棄
@@ -752,6 +822,9 @@ func _enemy(v: VBoxContainer) -> void:
 		return
 	if c.strain[n] > 5.0:
 		_label(v, "%s空軍耗損嚴重，補充變慢 %d%%" % [who.short, roundi(c.weakness(n) * 100.0)], 18, Hud.GOOD)
+	if copilot:
+		_label(v, "精銳 %d 隊" % c.garrison[sel], 18, Color(1, 1, 1, 0.75))
+		return
 	if not c.can_attack(sel):
 		_label(v, "沒有和我方領土相鄰，還打不到。", 18, Color(1, 1, 1, 0.55))
 		return

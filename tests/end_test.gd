@@ -10,6 +10,7 @@ func _initialize() -> void:
 	var part := int(a[0]) if a.size() > 1 else 0
 	var parts := int(a[1]) if a.size() > 1 else 1
 	var main: Node3D = load("res://main.tscn").instantiate()
+	main.copilot = false
 	main.battle_seed = 7
 	root.add_child(main)
 	await process_frame

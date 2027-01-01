@@ -22,7 +22,9 @@ var battle_seed := -1          ## 測試時可指定
 var show_brief := false         ## 測試時也要播簡報
 var level := -1                ## 測試時可指定敵情強度 0~2
 var mission: Mission
+var copilot := true             ## 玩家是燕子的副駕，指揮由 AI 接手；false = 舊的指揮官模式（測試用）
 var campaign: Campaign          ## null = 單場出擊
+var _down_t := 0.0             ## 副駕跳傘後經過的秒數
 var target := -1               ## 正在進攻的省份
 var map: MapScreen
 var _world: World
@@ -118,14 +120,20 @@ func _new_battle() -> void:
 		_weather.set_weather("cloudy" if mission.weather == "cloud" else mission.weather, 1.0, true)
 		_weather.set_night(1.0 if mission.night else 0.0, true)
 	sim = BattleSim.new(battle_seed if battle_seed >= 0 else randi(), mission, roles)
+	if copilot:
+		roles[BattleSim.ACE_SQUAD] = Squad.Order.AUTO if roles[BattleSim.ACE_SQUAD] == Squad.Order.NONE else roles[BattleSim.ACE_SQUAD]
+		sim.board(campaign.kit if campaign else [1, 1, 1, 1])
+	_down_t = 0.0
 	radio = RadioDirector.new(sim)
 	view = BattleView.new()
 	add_child(view)
 	view.setup(sim, sfx)
 	view.night = 1.0 if mission.night else 0.0
-	hud = Hud.new()
+	hud = CopilotHud.new() if copilot else Hud.new()
 	_ui.add_child(hud)
 	hud.setup(sim, view)
+	if copilot and _cam_mode == CameraRig.Mode.DIRECTOR:
+		_cam_mode = CameraRig.Mode.COCKPIT
 	view.rig.set_mode(_cam_mode)
 	hud.mode_changed.connect(func(m: int) -> void:
 		_cam_mode = m
@@ -168,6 +176,16 @@ func _process(real: float) -> void:
 			view.render(0.0, real, 1.0)
 		return
 	var dt := real * view.rig.pace()
+	if copilot and not sim.seat.flying() and sim.result == BattleSim.Result.ONGOING:
+		_down_t += real
+		if _down_t > 3.5:              # 我們跳傘了：剩下的由別隊打完，快轉帶過
+			hud.show_toast("你和燕子跳傘獲救，聯隊繼續作戰……")
+			for i in 40:
+				if sim.result == BattleSim.Result.ONGOING:
+					sim.step(STEP)
+					for e in sim.drain():
+						view.handle(e)
+						hud.handle(e)
 	if sim.result == BattleSim.Result.ONGOING:
 		_acc += dt
 		_acc = minf(_acc, STEP * 3.0)       # 卡頓後最多補三步，寧可慢一點也不要越補越卡
@@ -428,6 +446,9 @@ func _next_mission() -> void:
 		_settle(false)
 		_show_map(campaign)
 		return
+	if copilot:
+		_show_map(null)
+		return
 	_scout()
 	_new_battle()
 	_show_briefing()
@@ -441,6 +462,7 @@ func _show_map(c: Campaign) -> void:
 	campaign = c
 	if map == null:
 		map = MapScreen.new()
+		map.copilot = copilot
 		map.campaign = c
 		_ui.add_child(map)
 		map.attack_requested.connect(func(i: int) -> void:
@@ -455,13 +477,41 @@ func _show_map(c: Campaign) -> void:
 			campaign = map.campaign
 			target = -1
 			_plan(campaign.evac_mission()))
+		map.sortie_requested.connect(_scramble)
 		map.quick_requested.connect(func() -> void:
 			campaign = null
 			_scout()
+			if copilot:
+				roles = [Squad.Order.AUTO, Squad.Order.NONE, Squad.Order.NONE, Squad.Order.AUTO, Squad.Order.AUTO, Squad.Order.NONE]
+				_brief()
+				return
 			_show_briefing())
 	else:
 		map.open(c)
 	map.show()
+
+
+## 副駕：總部已經決定去哪裡、帶誰，直接進簡報
+func _scramble() -> void:
+	campaign = map.campaign
+	var o: Dictionary = campaign.sortie
+	target = o.at if o.kind == "attack" else -1
+	for a: Dictionary in campaign.alerts:
+		if o.kind != "attack" and a.to == o.at:
+			campaign.threat = a
+	mission = campaign.attack_mission(o.at) if o.kind == "attack" else (campaign.evac_mission() if o.kind == "evac" else campaign.defend_mission())
+	for a: Dictionary in campaign.alerts:
+		if a.to != mission.place and mission.other_front.is_empty():
+			mission.other_front = {"to": a.to, "name": Campaign.info(a.to).name}
+	mission.gears = campaign.gears()
+	roles = HighCommand.team(campaign, o.at, mission)
+	map.hide()
+	_brief()
+
+
+## 這場副駕賺到的功勳
+func _merit(won: bool) -> int:
+	return sim.score.hits * 6 + sim.score.dodges * 3 + roundi(sim.score.lase * 8.0) + (30 if won else 8)
 
 
 func _plan(m: Mission) -> void:
@@ -496,6 +546,12 @@ func _settle(won: bool) -> void:
 				losses[f.flight] += 1
 			else:
 				downed += 1
+	if copilot:
+		campaign.merit += _merit(won)
+		campaign.log_seat.sorties += 1
+		campaign.log_seat.wins += int(won)
+		campaign.log_seat.hits += sim.score.hits
+		campaign.log_seat.dodges += sim.score.dodges
 	campaign.news.clear()
 	var foe: int = campaign.owner[campaign.threat.from] if mission.defend else campaign.owner[target]
 	campaign.wear(mission.place, regular, mission.tanks - sim.column_left() if mission.kind == Theater.Kind.PUSH else 0, won)
@@ -531,6 +587,31 @@ func _last_stage() -> bool:
 	return mission.stage + 1 >= campaign.depth(target)
 
 
+## 副駕的結算：只講你和燕子做了什麼
+func _copilot_result(v: VBoxContainer, won: bool) -> void:
+	var d: Dictionary = sim.score
+	var rate := roundi(100.0 * d.hits / maxi(d.shots, 1))
+	_label(v, "發射 %d　命中 %d（%d%%）　閃過飛彈 %d　導引穩定度 %d%%" % [d.shots, d.hits, rate, d.dodges, roundi(100.0 * d.lase / maxi(d.lased, 1))], 28, Hud.ALLY)
+	_label(v, "你和燕子的座機擊落 %d 架%s" % [sim.seat.kills, "，跳傘獲救" if sim.seat.fate == Fighter.Fate.EJECTED else "，平安落地"], 26)
+	# 隊友開口，燕子只回答一個字
+	var good := won and sim.seat.fate != Fighter.Fate.EJECTED
+	_label(v, "雨傘：「燕子，今天後座的%s嗎？」　燕子：「%s」" % ["還行" if good else "很吵", "是。" if good or sim.seat.fate == Fighter.Fate.EJECTED else "不是。"], 26, Hud.ALLY)
+	if campaign:
+		if won and not mission.defend:
+			_label(v, "%s併入我國領土" % mission.base_name if _last_stage() else "戰線向前推進：%s第 %d/%d 階段" % [mission.base_name, mission.stage + 1, campaign.depth(target)], 26, Hud.GOOD)
+		_label(v, "功勳 +%d（累計 %d），可以在地圖的「座機」頁升級後座裝備" % [_merit(won), campaign.merit + _merit(won)], 24, WARN_TEXT)
+		_button(_row(v), "回到世界地圖", func() -> void:
+			_settle(won)
+			_show_map(campaign))
+	else:
+		var h := _row(v)
+		_button(h, "再飛一場", func() -> void:
+			_close_panel()
+			_scout()
+			_brief())
+		_button(h, "回到世界地圖", func() -> void: _show_map(null), false)
+
+
 func _show_result() -> void:
 	var v := _open_panel(0.78)
 	v.add_theme_constant_override("separation", 14)
@@ -547,6 +628,9 @@ func _show_result() -> void:
 	elif sim.result == BattleSim.Result.LOSE:
 		title = "防線崩潰，任務失敗" if mission.defend and sim.front <= 0.0 else "全隊撤離，任務失敗" if count.call(Fighter.Fate.WITHDRAWN) > 0 else "攻擊隊全數被擊落，任務失敗"
 	_label(v, title, 50)
+	if copilot:
+		_copilot_result(v, won)
+		return
 	var downed := sim.fighters.filter(func(f: Fighter) -> bool: return f.team == 1 and f.fate in [Fighter.Fate.KIA, Fighter.Fate.EJECTED]).size()
 	_label(v, "擊落敵機 %d" % downed if mission.defend else "摧毀目標 %d/%d　擊落敵機 %d" % [sim.base_total() - sim.base_left(), sim.base_total(), downed], 26, Color(0.8, 0.88, 0.94))
 	_label(v, "損失 %d 架（出擊前預估 %.0f 架）" % [lost, mission.predict_loss(roles)], 32, Hud.GOOD if lost == 0 else WARN_TEXT)

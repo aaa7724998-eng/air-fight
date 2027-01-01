@@ -4,7 +4,8 @@ extends RefCounted
 ## 鏡頭軸線對準「主角 → 對手」，並依戰況換鏡位，而不是黏在機尾看機頭方向。
 
 enum Mode { DIRECTOR, CHASE, COCKPIT }
-enum Shot { DUEL, REAR, SIDE, FLYBY, MISSILE, COCKPIT, WRECK, STUNT }
+enum Shot { DUEL, REAR, SIDE, FLYBY, MISSILE, COCKPIT, WRECK, STUNT, POD }
+const POD_RING := 74.0           ## 莢艙準星圈的畫面半徑（720 高的畫面）
 
 const MODE_NAMES := ["導播", "追尾", "座艙"]
 const HEAD_YAW := 2.55          ## 頭加上身體最多能往後轉的角度
@@ -19,6 +20,12 @@ var subject: Fighter
 var follow: Fighter             ## 玩家指定的人；null = 自動挑
 var head := Quaternion.IDENTITY ## 飛行員頭部相對機身的朝向
 var gazing_at := "前方"
+var back_seat := false          ## 玩家是副駕：從後座看，視線跟著標定的目標
+var pod_error := 9.0            ## 莢艙準星偏離目標幾度
+var _pod := Vector2.ZERO        ## 莢艙準星的偏移（度）
+var _pod_v := Vector2.ZERO
+var _pod_at := Vector3.ZERO
+var _pod_left := 0.0
 
 var _axis := Vector3.FORWARD
 var _snap := true
@@ -85,7 +92,44 @@ func shake(amount: float) -> void:
 	_shake = maxf(_shake, clampf(amount, 0.0, 1.4))
 
 
+## 目標有沒有在準星圈裡，和畫面上看到的一致
+func pod_on() -> bool:
+	return tan(deg_to_rad(pod_error)) / tan(deg_to_rad(cam.fov * 0.5)) * 360.0 < POD_RING
+
+
+## 莢艙：拖曳修正準星
+func pod_move(rel: Vector2) -> void:
+	_pod -= Vector2(rel.x, rel.y) * cam.fov * 0.0011
+	_pod_v *= 0.9
+
+
+## 導引莢艙：機腹的望遠鏡頭。飛機的動作會讓準星飄走，玩家要一直把它拉回目標
+func _pod_shot(p: Vector3, dt: float, real: float) -> void:
+	var m := sim.guiding()
+	if m:
+		_pod_at = m.ground.pos
+		_pod_left = 0.9
+	else:
+		_pod_left -= real
+	var shake_ := subject.spin.length() * 2.2 + absf(subject.roll_v) * 0.9
+	_pod_v += Vector2(randf_range(-1, 1), randf_range(-1, 1)) * (5.0 + shake_ * 5.0) * dt
+	_pod_v = _pod_v.limit_length(2.6 + shake_ * 0.6)
+	_pod += _pod_v * dt * clampf(cam.fov / 22.0, 0.35, 1.0)      # 放大時飄得慢一點，不然壓不住
+	_pod = _pod.limit_length(7.0)
+	pod_error = _pod.length()
+	if m and pod_on():
+		sim.lase(dt)
+	var to := p.direction_to(_pod_at)
+	var side := to.cross(Vector3.UP).normalized()
+	var dir := to.rotated(Vector3.UP, deg_to_rad(-_pod.x)).rotated(side, deg_to_rad(-_pod.y)).normalized()
+	cam.global_position = p - subject.basis.y * 7.0
+	cam.global_basis = Basis.looking_at(dir, Vector3.UP)
+	cam.fov = lerpf(cam.fov, clampf(rad_to_deg(520.0 / maxf(p.distance_to(_pod_at), 200.0)), 9.0, 26.0), 1.0 - exp(-7.0 * real))
+
+
 func handle(e: Dictionary) -> void:
+	if back_seat and e.type != "down":
+		return
 	match e.type:
 		"down":
 			if e.who == subject:
@@ -237,7 +281,16 @@ func update(dt: float, real: float, a: float) -> void:
 	_drag_idle += real
 	if _drag_idle > 2.0:
 		_drag = _drag.lerp(Vector2.ZERO, 1.0 - exp(-3.0 * real))
-	if _should_cut():
+	if back_seat and subject.flying():
+		if shot != Shot.POD and sim.guiding() and subject.pos.distance_to(sim.guiding().ground.pos) > 500.0:
+			_begin(Shot.POD)
+			_pod = Vector2.from_angle(randf() * TAU) * 1.6      # 一開始就有點偏，要自己拉回來
+			_pod_v = Vector2.ZERO
+			_pod_left = 0.9
+			cam.fov = 40.0
+		elif shot == Shot.POD and _pod_left <= 0.0:
+			_begin(_choose_shot())
+	elif _should_cut() and not back_seat:
 		_next_cut()
 	var p := view.pose(subject, a)
 	match shot:
@@ -246,6 +299,8 @@ func update(dt: float, real: float, a: float) -> void:
 			_place(cam.global_position, _axis, 50.0, real)
 		Shot.COCKPIT:
 			_cockpit(p, dt, real, a)
+		Shot.POD:
+			_pod_shot(p, dt, real)
 		Shot.FLYBY:
 			_look(_spot.direction_to(p), 1.0)
 			_place(_spot, _axis, clampf(5000.0 / maxf(_spot.distance_to(p), 90.0), 14.0, 58.0), real)
@@ -316,8 +371,10 @@ func _stunt_shot(p: Vector3, dt: float, real: float, a: float) -> void:
 		_place(from, _axis, 50.0, real)
 
 
-## 特技鏡頭前兩秒放慢，讓人看清楚來龍去脈
+## 特技鏡頭前兩秒放慢，讓人看清楚來龍去脈；王牌時刻時間幾乎停住
 func pace() -> float:
+	if back_seat:
+		return 0.32 if sim.rage_t > 0.0 else 1.0
 	if shot != Shot.STUNT or mode != Mode.DIRECTOR:
 		return 1.0
 	return lerpf(0.4, 1.0, smoothstep(1.0, 2.2, _shot_t))
@@ -418,7 +475,7 @@ func _cockpit(p: Vector3, dt: float, real: float, a: float) -> void:
 	# 往後看時身體逐漸向側邊傾，避開座椅頭枕
 	var lean := Vector3(-signf(_yaw) * 0.26 * smoothstep(0.9, 2.1, absf(_yaw)), 0, 0)
 	var g := clampf(-subject.accel / 60.0, 0.0, 1.0)
-	var eye := PlaneMeshBuilder.EYE + lean + Vector3.DOWN * 0.03 * g
+	var eye: Vector3 = (_back_eye() if back_seat else PlaneMeshBuilder.EYE) + lean + Vector3.DOWN * 0.03 * g
 	cam.global_position = p + body * (eye * BattleView.PLANE_SCALE)
 	cam.global_basis = body * Basis(head)
 	cam.fov = lerpf(cam.fov, 66.0, 1.0 - exp(-6.0 * real))
@@ -427,7 +484,15 @@ func _cockpit(p: Vector3, dt: float, real: float, a: float) -> void:
 	_apply_shake(real)
 
 
+## 後座眼睛的位置；座機模型有雙座時用模型給的值
+func _back_eye() -> Vector3:
+	return (PlaneMeshBuilder as GDScript).get_script_constant_map().get("EYE_BACK", PlaneMeshBuilder.EYE)
+
+
 func _gaze_valid() -> bool:
+	if back_seat:
+		var o := sim.prey_now()
+		return (_gaze == 0) == (o == null) and (_gaze != 1 or _gaze_who == o) and (_gaze != 4 or subject.goal == o)
 	match _gaze:
 		1, 2: return _gaze_who != null and _gaze_who.flying()
 		3: return sim.incoming(subject) != null
@@ -436,6 +501,14 @@ func _gaze_valid() -> bool:
 
 
 func _pick_gaze() -> void:
+	if back_seat:                     # 副駕的視線跟著標定的目標，手指拖曳可以暫時看別處
+		var o := sim.prey_now()
+		_gaze = 0 if o == null else (4 if o is Ground else 1)
+		_gaze_who = o as Fighter if o is Fighter else null
+		if o is Ground:
+			subject.goal = o
+		_gaze_t = 0.5
+		return
 	var options: Array[Vector2] = [Vector2(0, 0.7)]       # (看哪裡, 權重)
 	if sim.incoming(subject):
 		options.append(Vector2(3, 5.0))

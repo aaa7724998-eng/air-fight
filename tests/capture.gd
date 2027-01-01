@@ -11,6 +11,7 @@ func _initialize() -> void:
 	out = a[0]
 	seed(int(a[1]))
 	main = load("res://main.tscn").instantiate()
+	main.copilot = false
 	main.battle_seed = int(a[1])
 	main.level = 2 if a[2] == "crowd" else (0 if a[2] == "full" else 1)
 	root.add_child(main)
