@@ -14,6 +14,7 @@ uniform int number = 0;           // 機身編號，0 = 不畫
 uniform int crest = 0;            // 各國王牌的記號：1 日晷 2 鐵冬 3 白后 4 信風 5 獨眼鯊
 uniform vec3 trim : source_color = vec3(1.0);
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+global uniform float thermal;
 instance uniform vec4 stick = vec4(0.0);      // 滾轉（正 = 右）、俯仰（正 = 拉）、偏航（正 = 右）、減速板 0~1
 varying vec3 at;
 varying vec3 face;
@@ -175,4 +176,5 @@ void fragment() {
 	METALLIC = metallic;
 	SPECULAR = 0.45;
 	if (crest == 5 && kind < 0.8 && COLOR.r > 0.9) EMISSION = vec3(1.0, 0.07, 0.03) * 1.6;      // 獨眼鯊的眼睛
+	EMISSION += vec3(1.7) * thermal;
 }

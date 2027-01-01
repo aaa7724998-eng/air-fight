@@ -3,6 +3,7 @@ render_mode cull_disabled;
 // 車輛、艦船、建築共用：頂點色加上風化、雨痕和貼地的陰影
 
 uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+global uniform float thermal;
 instance uniform float glow = 1.0;      // 自發光倍率，軌道高射砲充能時調高
 varying vec3 at;
 varying vec3 face;
@@ -27,4 +28,5 @@ void fragment() {
 	if (COLOR.a < 0.6) {      // 頂點色 alpha 0.5 = 自發光（噴口、升力口）
 		EMISSION = pow(COLOR.rgb, vec3(2.2)) * 2.6 * glow;
 	}
+	EMISSION += vec3(0.75 + 0.5 * blotch) * 1.6 * thermal;      // 熱影像裡發白
 }

@@ -388,6 +388,8 @@ static func build_canopy() -> ArrayMesh:
 
 ## 飛行員眼睛的位置（機體座標）
 const EYE := Vector3(0, 1.2, -3.3)
+## 後座武器官的眼睛，比前座高一階，看得過燕子的頭盔
+const EYE_BACK := Vector3(0, 1.39, -1.95)
 
 
 ## 第一人稱才顯示的座艙內裝：儀表板與會動的顯示器、遮光罩、側台、罩框、座椅
